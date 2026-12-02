@@ -122,7 +122,22 @@ if len(use) != 1 or "qidir [-i] [-n]" not in use[0]:
     fail(f"qidir: foydalaniş matni çiqmadi ({use!r})")
 checks.append("foydalaniş matni")
 
+# Zanjir (; && ||), $? va glob (*, ?)
+cmd("papka /tmp/g")
+cmd("yoz /tmp/g/b.txt ikki; yoz /tmp/g/a.txt bir; yoz /tmp/g/rasm.png x")
+check("zanjir ;", cmd("kir /tmp/g; joy"), ["  /tmp/g"])
+ls = cmd("fayllar *.txt && aks tayyor")
+if len(ls) != 3 or not ls[0].endswith(" a.txt") or not ls[1].endswith(" b.txt") or ls[2] != "tayyor":
+    fail(f"fayllar *.txt && aks tayyor: {ls!r}")
+checks.append("glob + &&")
+check("öqi a?.txt (saralangan)", cmd("öqi ?.txt"), ["bir", "ikki"])
+check("yolğon && x || aks ok", cmd("yolğon && aks yöq || aks ok"), ["ok"])
+check("$?", cmd("öqi yöq.txt; aks kod $?; rost; aks kod $?")[1:], ["kod 1", "kod 0"])
+check("nomaʼlum dastur $?", cmd("yöqdastur; aks $?")[1:], ["127"])
+check("qöştirnoq", cmd("aks 'a;b' \"*.txt\" *.png"), ["'a;b' \"*.txt\" rasm.png"])
+check("mos kelmasa", cmd("aks *.yöq"), ["*.yöq"])
+
 q.kill()
 q.wait()
 os.unlink(disk)
-print(f"OK seriya qobiq: {len(checks)} tekşiruv (nusxa, qidir -n/-i, bosh/oxir -n, hajm, köçir, ruxsatlar)")
+print(f"OK seriya qobiq: {len(checks)} tekşiruv (nusxa, qidir -n/-i, bosh/oxir -n, hajm, köçir, ruxsatlar; zanjir ; && ||, $?, glob)")

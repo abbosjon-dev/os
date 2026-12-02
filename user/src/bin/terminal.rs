@@ -4,6 +4,9 @@
 //!   a | b | c                 — quvur: çiqiş keyingisining kirişiga
 //!   dastur > fayl / >> fayl   — çiqişni faylga yoziş / qöşiş
 //!   dastur &                  — fonda işlatiş
+//!   a; b   a && b   a || b    — zanjir (ketma-ket / muvaffaqiyatda / xatoda)
+//!   aks $?                    — oxirgi çiqiş kodi
+//!   öqi *.txt  fayllar a?c    — glob: `*`, `?` (saralangan; mos kelmasa — özgarmaydi)
 //!   Ctrl+C                    — oldingi plandagi dasturni töxtatiş
 //!
 //! Tizim buyruqlari (parol, tiklaş, öçir, jarayonlar...) yadroga uzatiladi:
@@ -26,9 +29,15 @@ fn sgr(code: &'static str) -> &'static str {
     if RANG.load(core::sync::atomic::Ordering::Relaxed) { code } else { "" }
 }
 
-/// Xato xabari — qizil rangda.
+/// Joriy buyruq xato çiqardimi (içki buyruqlarning çiqiş kodi uçun: 1 / 0).
+static XATO: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Xato xabari — qizil rangda; buyruq çiqiş kodi 1 böladi.
 macro_rules! xato {
-    ($($arg:tt)*) => { println!("{}{}{}", sgr("\x1b[31m"), format_args!($($arg)*), sgr("\x1b[0m")) };
+    ($($arg:tt)*) => {{
+        XATO.store(true, core::sync::atomic::Ordering::Relaxed);
+        println!("{}{}{}", sgr("\x1b[31m"), format_args!($($arg)*), sgr("\x1b[0m"))
+    }};
 }
 
 /// [uz, ru, en], qöşimça nomlar, yordam [uz, ru, en]
@@ -57,8 +66,10 @@ const BUILTINS: &[Cmd] = &[
     (["bosh", "начало", "head"], &[], ["birinçi qatorlar: bosh [-n N] fayl", "первые строки: начало [-n N] файл", "first lines: head [-n N] file"]),
     (["oxir", "конец", "tail"], &[], ["oxirgi qatorlar: oxir [-n N] fayl", "последние строки: конец [-n N] файл", "last lines: tail [-n N] file"]),
     (["hajm", "счёт", "wc"], &["счет"], ["qator, söz va baytlar soni: hajm fayl", "число строк, слов и байт: счёт файл", "line, word and byte count: wc file"]),
-    (["çiqiş", "выход", "exit"], &["chiqish", "chiqiş", "ciqis"], ["çiqiş (qayta kiriş söraladi)", "выйти (снова запросит вход)", "log out"]),
+    (["çiqiş", "выход", "exit"], &["chiqish", "chiqiş", "ciqis"], ["çiqiş [kod] (qayta kiriş söraladi)", "выйти [код] (снова запросит вход)", "log out [code]"]),
     (["rang", "цвета", "colors"], &["ranglar"], ["16 rangli jadval (ANSI)", "таблица 16 цветов (ANSI)", "16-color table (ANSI)"]),
+    (["rost", "истина", "true"], &[], ["heç narsa qilmaydi, kod 0", "ничего не делает, код 0", "do nothing, exit code 0"]),
+    (["yolğon", "ложь", "false"], &["yolgon", "yolg'on"], ["heç narsa qilmaydi, kod 1", "ничего не делает, код 1", "do nothing, exit code 1"]),
 ];
 
 /// Yadroga uzatiladigan tizim buyruqlari
@@ -217,6 +228,208 @@ fn tab_line(line: &str, second: bool, cmds: &[String], files: &dyn Fn(&str) -> V
     }
 }
 
+// --- Buyruqlar zanjiri (`;`, `&&`, `||`), `$?` va glob (`*`, `?`) — sof funksiyalar ---
+
+/// Zanjir bölagi oldidagi bog'lovçi.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Join {
+    /// Birinçi bölak yoki `;` dan keyin — doim işlaydi
+    Seq,
+    /// `&&` — oldingisi muvaffaqiyatli (0) bölsa
+    And,
+    /// `||` — oldingisi xato bilan tugasa
+    Or,
+}
+
+/// Qatorni qöştirnoqlarni ('…', "…") hisobga olib `;`, `&&`, `||` böyiça böladi.
+/// Yakka `&` (fon) va `|` (quvur) bölakning özida qoladi. Böş bölaklar taşlanadi.
+fn split_chain(line: &str) -> Vec<(Join, String)> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut join = Join::Seq;
+    let mut quote: Option<char> = None;
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        let next = match (quote, c) {
+            (Some(q), _) => {
+                if c == q {
+                    quote = None;
+                }
+                None
+            }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                None
+            }
+            (None, ';') => Some(Join::Seq),
+            (None, '&') if it.peek() == Some(&'&') => {
+                it.next();
+                Some(Join::And)
+            }
+            (None, '|') if it.peek() == Some(&'|') => {
+                it.next();
+                Some(Join::Or)
+            }
+            _ => None,
+        };
+        match next {
+            Some(j) => {
+                let part = cur.trim();
+                if !part.is_empty() {
+                    out.push((join, String::from(part)));
+                }
+                cur.clear();
+                join = j;
+            }
+            None => cur.push(c),
+        }
+    }
+    let part = cur.trim();
+    if !part.is_empty() {
+        out.push((join, String::from(part)));
+    }
+    out
+}
+
+/// Bölakni oldingi holat kodiga qarab işlatiş kerakmi.
+fn should_run(join: Join, status: i64) -> bool {
+    match join {
+        Join::Seq => true,
+        Join::And => status == 0,
+        Join::Or => status != 0,
+    }
+}
+
+/// `$?` ni oxirgi çiqiş kodi bilan almaştiradi (bittalik qöştirnoq içida emas).
+fn expand_status(s: &str, status: i64) -> String {
+    let mut out = String::new();
+    let mut single = false;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\'' {
+            single = !single;
+        }
+        if c == '$' && !single && it.peek() == Some(&'?') {
+            it.next();
+            out.push_str(&format!("{}", status));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Glob moslig'i: `*` — istalgan (böş ham) ketma-ketlik, `?` — bitta belgi.
+/// Nuqta bilan boşlanadigan (yaşirin) nomlar faqat naqsh ham nuqtadan boşlansa mos keladi.
+fn glob_match(pat: &str, name: &str) -> bool {
+    if name.starts_with('.') && !pat.starts_with('.') {
+        return false;
+    }
+    let p: Vec<char> = pat.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    // Klassik ikki körsatkiçli algoritm (oxirgi `*` ga qaytiş)
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut star: Option<(usize, usize)> = None;
+    while j < n.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == n[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some((i, j));
+            i += 1;
+        } else if let Some((si, sj)) = star {
+            i = si + 1;
+            j = sj + 1;
+            star = Some((si, sj + 1));
+        } else {
+            return false;
+        }
+    }
+    while i < p.len() && p[i] == '*' {
+        i += 1;
+    }
+    i == p.len()
+}
+
+/// Bölakdagi argumentlarda `*`/`?` ni kengaytiradi. `list(papka)` — papkadagi nomlar
+/// ("" — joriy papka). Faqat oxirgi yöl qismi naqsh böla oladi; natija saralangan;
+/// mos kelmasa söz özgarmaydi (bash kabi). Qöştirnoq içidagi belgilar, buyruq nomi
+/// (birinçi söz va `|` dan keyingisi) kengaytirilmaydi. Boşqa matn aynan saqlanadi.
+fn expand_globs(seg: &str, list: &dyn Fn(&str) -> Vec<String>) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let mut wild = false;
+    let mut quote: Option<char> = None;
+    let mut is_cmd = true;
+    let flush = |word: &mut String, wild: &mut bool, is_cmd: &mut bool, out: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        let mut done = false;
+        if *wild && !*is_cmd {
+            let (dir, pat) = match word.rfind('/') {
+                Some(i) => (&word[..=i], &word[i + 1..]),
+                None => ("", word.as_str()),
+            };
+            if !pat.is_empty() && !dir.contains('*') && !dir.contains('?') {
+                let mut hits: Vec<String> = list(dir).into_iter().filter(|n| glob_match(pat, n)).map(|n| format!("{}{}", dir, n)).collect();
+                if !hits.is_empty() {
+                    hits.sort();
+                    out.push_str(&hits.join(" "));
+                    done = true;
+                }
+            }
+        }
+        if !done {
+            out.push_str(word);
+        }
+        *is_cmd = word == "|";
+        word.clear();
+        *wild = false;
+    };
+    for c in seg.chars() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+                word.push(c);
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                word.push(c);
+            }
+            None if c.is_whitespace() => {
+                flush(&mut word, &mut wild, &mut is_cmd, &mut out);
+                out.push(c);
+            }
+            None => {
+                if c == '*' || c == '?' {
+                    wild = true;
+                }
+                word.push(c);
+            }
+        }
+    }
+    flush(&mut word, &mut wild, &mut is_cmd, &mut out);
+    out
+}
+
+/// Zanjirni işlatadi: `exec(bölak)` — Some(kod) yoki None (`çiqiş` — töxtaş).
+/// Natija: (oxirgi holat kodi, davom etişmi).
+fn run_chain(line: &str, mut status: i64, exec: &mut dyn FnMut(&str, i64) -> Option<i64>) -> (i64, bool) {
+    for (join, part) in split_chain(line) {
+        if !should_run(join, status) {
+            continue;
+        }
+        match exec(&part, status) {
+            Some(code) => status = code,
+            None => return (status, false),
+        }
+    }
+    (status, true)
+}
+
 /// `terminal --self-test`: tarix va Tab mantiqini tekşiradi.
 fn self_test() -> i64 {
     let s = |v: &[&str]| v.iter().map(|x| String::from(*x)).collect::<Vec<String>>();
@@ -280,7 +493,67 @@ fn self_test() -> i64 {
     if find(BUILTINS, "kochir") != find(BUILTINS, "mv") || find(BUILTINS, "çiqiş") != Some(22) || find(BUILTINS, "wc") != Some(21) {
         return 16;
     }
-    println!("[ok] terminal tarix/tab: History push/prev/next, {} ta çeklov, complete() va tab_line(); nusxa/köçir/qidir/bosh/oxir/hajm", HISTORY_MAX);
+    // Glob
+    let gm = [
+        ("*.txt", "xat.txt", true), ("*.txt", "xat.txt.bak", false), ("*.txt", ".yaşirin.txt", false), (".*", ".yaşirin.txt", true),
+        ("a?c", "abc", true), ("a?c", "ac", false), ("a?c", "aöc", true), ("*", "", true), ("?", "", false), ("*", "fayl", true),
+        ("*", ".zamin", false), ("a*b*c", "aXbYbZc", true), ("a*b*c", "aXbYc_", false), ("", "", true), ("", "a", false),
+    ];
+    for (k, (p, n, want)) in gm.iter().enumerate() {
+        if glob_match(p, n) != *want {
+            println!("glob_match({:?}, {:?}) xato", p, n);
+            return 30 + k as i64;
+        }
+    }
+    let lst = |d: &str| if d.is_empty() { s(&["b.txt", "a.txt", ".c.txt", "rasm.png"]) } else if d == "Hujjatlar/" { s(&["x.txt"]) } else { Vec::new() };
+    let eg = [
+        ("öqi *.txt", "öqi a.txt b.txt"), ("fayllar Hujjatlar/*.txt  *.png", "fayllar Hujjatlar/x.txt  rasm.png"),
+        ("aks '*.txt' \"*.txt\"", "aks '*.txt' \"*.txt\""), ("öqi *.yöq", "öqi *.yöq"), ("*.txt a", "*.txt a"),
+        ("aks 1 | qidir *.png", "aks 1 | qidir rasm.png"), ("hisobla 2*3", "hisobla 2*3"), ("öqi Yöq/*.txt", "öqi Yöq/*.txt"),
+    ];
+    for (k, (inp, want)) in eg.iter().enumerate() {
+        let got = expand_globs(inp, &lst);
+        if got != *want {
+            println!("expand_globs({:?}) = {:?}", inp, got);
+            return 50 + k as i64;
+        }
+    }
+    // Zanjir
+    let sc = |l: &str| split_chain(l).into_iter().map(|(j, p)| format!("{:?}:{}", j, p)).collect::<Vec<String>>();
+    if sc("a; b") != s(&["Seq:a", "Seq:b"]) || sc("aks 'x;y' && b || c") != s(&["Seq:aks 'x;y'", "And:b", "Or:c"]) {
+        return 60;
+    }
+    if sc("salom & ; ;; aks \"a && b\" | qidir a") != s(&["Seq:salom &", "Seq:aks \"a && b\" | qidir a"]) || !sc("  ; ").is_empty() {
+        return 61;
+    }
+    let run = |line: &str, st: i64| {
+        let mut ran: Vec<String> = Vec::new();
+        let (code, go) = run_chain(line, st, &mut |p, st| {
+            ran.push(expand_status(p, st));
+            match p.split(' ').next() {
+                Some("yolğon") | Some("x") => Some(1),
+                Some("çiqiş") => None,
+                _ => Some(0),
+            }
+        });
+        (ran, code, go)
+    };
+    if run("yolğon && x || aks ok", 0) != (s(&["yolğon", "aks ok"]), 0, true) {
+        return 62;
+    }
+    if run("yolğon; aks $? '$?'", 0) != (s(&["yolğon", "aks 1 '$?'"]), 0, true) || run("aks $?", 7).0 != s(&["aks 7"]) {
+        return 63;
+    }
+    if run("rost || x && aks a", 0) != (s(&["rost", "aks a"]), 0, true) || run("x && aks a", 0) != (s(&["x"]), 1, true) {
+        return 64;
+    }
+    if run("aks 1; çiqiş; aks 2", 0) != (s(&["aks 1", "çiqiş"]), 0, false) {
+        return 65;
+    }
+    if find(BUILTINS, "true") != Some(24) || find(BUILTINS, "yolgon") != Some(25) {
+        return 66;
+    }
+    println!("[ok] terminal tarix/tab: History push/prev/next, {} ta çeklov, complete() va tab_line(); nusxa/köçir/qidir/bosh/oxir/hajm; glob_match {} + expand_globs {}, zanjir ; && || va $?", HISTORY_MAX, gm.len(), eg.len());
     0
 }
 
@@ -291,6 +564,8 @@ struct Shell {
     history: History,
     /// Standart kirişdan kelgan, hali işlanmagan baytlar
     inbuf: Vec<u8>,
+    /// Oxirgi buyruqning çiqiş kodi (`$?`)
+    status: i64,
 }
 
 impl Shell {
@@ -446,10 +721,24 @@ impl Shell {
         });
     }
 
+    /// Qatorni işlatadi (`;`, `&&`, `||` zanjiri). Natija: davom etişmi (`çiqiş` — yöq).
     fn run_line(&mut self, line: &str) -> bool {
+        let (status, go) = run_chain(line, self.status, &mut |part, st| {
+            let part = expand_status(part, st);
+            let part = expand_globs(&part, &|d| fs::entries(&self.resolve(d)).map(|l| l.into_iter().map(|e| e.name).collect()).unwrap_or_default());
+            self.run_one(&part)
+        });
+        self.status = status;
+        go
+    }
+
+    /// Bitta bölak (quvur, yönaltiriş, fon bilan). Natija: çiqiş kodi yoki None (`çiqiş`).
+    fn run_one(&mut self, line: &str) -> Option<i64> {
+        XATO.store(false, core::sync::atomic::Ordering::Relaxed);
+        let failed = || i64::from(XATO.load(core::sync::atomic::Ordering::Relaxed));
         let line = line.trim();
         if line.is_empty() {
-            return true;
+            return Some(0);
         }
         let (line, background) = match line.strip_suffix('&') {
             Some(l) => (l.trim(), true),
@@ -474,26 +763,38 @@ impl Shell {
                     }
                     Err(e) => xato!("  {}: {}", f, e),
                 }
-                return true;
+                return Some(failed());
             }
         }
         if stages.len() == 1 && redirect.is_none() && !background {
             let (name, args) = stages[0].split_once(' ').map_or((stages[0], ""), |(n, a)| (n, a.trim()));
             if let Some(i) = find(BUILTINS, name) {
-                return self.builtin(i, args);
+                return match i {
+                    22 => {
+                        // çiqiş [kod]
+                        self.status = args.parse::<i64>().unwrap_or(self.status);
+                        None
+                    }
+                    24 => Some(0),
+                    25 => Some(1),
+                    _ => {
+                        self.builtin(i, args);
+                        Some(failed())
+                    }
+                };
             }
             if find(ADMIN, name).is_some() {
                 if zamin::admin(stages[0]).is_err() {
                     xato!("  {}", tr(["ruxsat yöq", "доступ запрещён", "permission denied"]));
                 }
-                return true;
+                return Some(failed());
             }
         }
-        self.run_pipeline(&stages, redirect, background);
-        true
+        Some(self.run_pipeline(&stages, redirect, background))
     }
 
-    fn run_pipeline(&mut self, stages: &[&str], redirect: Option<(&str, bool)>, background: bool) {
+    /// Natija: oxirgi dasturning çiqiş kodi (topilmasa — 127, fonda — 0).
+    fn run_pipeline(&mut self, stages: &[&str], redirect: Option<(&str, bool)>, background: bool) -> i64 {
         // Har bir bosqiç uçun dasturni topamiz
         let mut programs = Vec::new();
         for st in stages {
@@ -501,13 +802,13 @@ impl Shell {
             let (name, args) = st.split_once(' ').map_or((st, ""), |(n, a)| (n, a.trim()));
             if name.is_empty() {
                 xato!("  {}", tr(["böş buyruq", "пустая команда", "empty command"]));
-                return;
+                return 1;
             }
             match self.find_program(name) {
                 Some(path) => programs.push((path, String::from(name), String::from(args))),
                 None => {
                     xato!("  {}: {}", tr(["nomaʼlum buyruq yoki dastur", "неизвестная команда или программа", "unknown command or program"]), name);
-                    return;
+                    return 127;
                 }
             }
         }
@@ -518,7 +819,7 @@ impl Shell {
                     Ok(file) => Some(file),
                     Err(e) => {
                         xato!("  {}: {}", f, e);
-                        return;
+                        return 1;
                     }
                 }
             }
@@ -573,12 +874,18 @@ impl Shell {
                 println!("  [{} {} {}]", pid, name, tr(["fonda", "в фоне", "in background"]));
                 self.background.push((pid, name));
             }
-            return;
+            return 0;
         }
         let last = pids.last().map(|(p, _)| *p).unwrap_or(0);
         zamin::set_foreground(last);
+        // Hamma bosqiçlar işga tuşmagan bölsa — xato
+        let mut code = if pids.len() == n { 0 } else { 1 };
         for (pid, name) in &pids {
-            match zamin::wait(*pid) {
+            let got = zamin::wait(*pid);
+            if *pid == last && pids.len() == n {
+                code = got.unwrap_or(1);
+            }
+            match got {
                 Ok(0) => {}
                 Ok(-9) => println!("  [{} {}]", name, tr(["töxtatildi", "остановлен", "stopped"])),
                 Ok(code) => println!("  [{} {}: {}]", name, tr(["çiqiş kodi", "код выхода", "exit code"]), code),
@@ -586,6 +893,7 @@ impl Shell {
             }
         }
         zamin::set_foreground(0);
+        code
     }
 
     fn builtin(&mut self, i: usize, args: &str) -> bool {
@@ -602,44 +910,42 @@ impl Shell {
                     "Программы: по имени; a | b — конвейер; > файл — перенаправление; & — в фоне",
                     "Programs: by name; a | b — pipe; > file — redirect; & — background",
                 ]));
+                println!("  {}", tr([
+                    "Zanjir: a; b — ketma-ket, a && b — muvaffaqiyatda, a || b — xatoda; $? — oxirgi kod; *.txt, a?c — fayl naqşlari",
+                    "Цепочки: a; b, a && b, a || b; $? — код последней команды; *.txt, a?c — шаблоны файлов",
+                    "Chains: a; b, a && b, a || b; $? — last exit code; *.txt, a?c — file patterns",
+                ]));
             }
             1 => println!("{}", args),
             2 => print!("\x1b[2J\x1b[H"),
             3 => {
-                let path = self.resolve(args);
-                match fs::entries(&path) {
-                    Ok(list) if list.is_empty() => println!("  {}", tr(["(böş papka)", "(пустая папка)", "(empty directory)"])),
-                    Ok(list) => {
-                        for e in list {
-                            let shown = if e.is_dir {
-                                format!("{}{}/{}", sgr("\x1b[1;34m"), e.name, sgr("\x1b[0m"))
-                            } else if e.mode & 0o111 != 0 {
-                                format!("{}{}{}", sgr("\x1b[32m"), e.name, sgr("\x1b[0m"))
-                            } else {
-                                e.name.clone()
-                            };
-                            let size = if e.is_dir { format!("{} {}", e.size, tr(["ta", "шт.", "items"])) } else { format!("{} B", e.size) };
-                            let po = 10usize.saturating_sub(e.owner.chars().count());
-                            let when = if e.mtime > 0 { zamin::time::short(&zamin::time::local(e.mtime)) } else { String::from("-") };
-                            println!("  {} {}{:po$} {:>10}  {}  {}", fs::mode_string(e.mode, e.is_dir), e.owner, "", size, when, shown, po = po);
-                        }
-                    }
-                    Err(e) => xato!("  {}: {}", path, e),
-                }
-            }
-            4 => {
-                let path = self.resolve(args);
-                match fs::read(&path) {
-                    Ok(data) => match core::str::from_utf8(&data) {
-                        Ok(t) => {
-                            print!("{}", t);
-                            if !t.is_empty() && !t.ends_with('\n') {
-                                println!();
+                // Bitta papka (böşliqli nom ham) yoki bir neçta yöl (`fayllar *.txt`)
+                let single = args.is_empty() || fs::entries(&self.resolve(args)).is_ok() || !args.contains(' ');
+                let items: Vec<&str> = if single { [args].to_vec() } else { args.split_whitespace().collect() };
+                for a in items {
+                    let path = self.resolve(a);
+                    match fs::entries(&path) {
+                        Ok(list) if list.is_empty() => println!("  {}", tr(["(böş papka)", "(пустая папка)", "(empty directory)"])),
+                        Ok(list) => {
+                            for e in list {
+                                print_entry(&e, &e.name);
                             }
                         }
-                        Err(_) => println!("  ({} B)", data.len()),
-                    },
-                    Err(e) => xato!("  {}: {}", path, e),
+                        Err(err) => {
+                            // Fayl: ota papkadan uning yozuvini topamiz
+                            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+                            match fs::entries(if dir.is_empty() { "/" } else { dir }).ok().and_then(|l| l.into_iter().find(|e| e.name == name)) {
+                                Some(e) => print_entry(&e, a),
+                                None => xato!("  {}: {}", path, err),
+                            }
+                        }
+                    }
+                }
+            }
+            4 if !args.contains(' ') || fs::read(&self.resolve(args)).is_ok() => self.cat(args),
+            4 => {
+                for a in args.split_whitespace() {
+                    self.cat(a);
                 }
             }
             5 => match args.split_once(' ') {
@@ -690,9 +996,11 @@ impl Shell {
             },
             11 => self.install(args),
             12 => {
-                self.run_pipeline(&[args], None, false);
+                let code = self.run_pipeline(&[args], None, false);
+                if code != 0 {
+                    XATO.store(true, core::sync::atomic::Ordering::Relaxed);
+                }
             }
-            22 => return false, // çiqiş
             23 => color_table(),
             16..=21 => self.file_cmd(i, args),
             15 => {
@@ -740,6 +1048,23 @@ impl Shell {
             _ => {}
         }
         true
+    }
+
+    /// `öqi fayl`: matnni çiqaradi (ikkilik fayl — faqat hajmi).
+    fn cat(&self, name: &str) {
+        let path = self.resolve(name);
+        match fs::read(&path) {
+            Ok(data) => match core::str::from_utf8(&data) {
+                Ok(t) => {
+                    print!("{}", t);
+                    if !t.is_empty() && !t.ends_with('\n') {
+                        println!();
+                    }
+                }
+                Err(_) => println!("  ({} B)", data.len()),
+            },
+            Err(e) => xato!("  {}: {}", path, e),
+        }
     }
 
     /// Fayl buyruqlari: nusxa (16), köçir (17), qidir (18), bosh (19), oxir (20), hajm (21).
@@ -839,6 +1164,21 @@ impl Shell {
     }
 }
 
+/// `fayllar` qatori: ruxsatlar, egasi, hajmi, vaqti va (rangli) nom.
+fn print_entry(e: &fs::Entry, shown_name: &str) {
+    let shown = if e.is_dir {
+        format!("{}{}/{}", sgr("\x1b[1;34m"), shown_name, sgr("\x1b[0m"))
+    } else if e.mode & 0o111 != 0 {
+        format!("{}{}{}", sgr("\x1b[32m"), shown_name, sgr("\x1b[0m"))
+    } else {
+        String::from(shown_name)
+    };
+    let size = if e.is_dir { format!("{} {}", e.size, tr(["ta", "шт.", "items"])) } else { format!("{} B", e.size) };
+    let po = 10usize.saturating_sub(e.owner.chars().count());
+    let when = if e.mtime > 0 { zamin::time::short(&zamin::time::local(e.mtime)) } else { String::from("-") };
+    println!("  {} {}{:po$} {:>10}  {}  {}", fs::mode_string(e.mode, e.is_dir), e.owner, "", size, when, shown, po = po);
+}
+
 /// `rang`: 16 rangli jadval — oddiy (30–37) va yorqin (90–97) old fon, 40–47 / 100–107 fon.
 fn color_table() {
     const NAMES: [[&str; 3]; 8] = [
@@ -890,7 +1230,7 @@ fn main() -> i64 {
     }
     RANG.store(zamin::env("TERM").as_deref() == Some("zamin-rang"), core::sync::atomic::Ordering::Relaxed);
     let history = fs::read(HISTORY_PATH).map(|d| History::from_text(&String::from_utf8_lossy(&d))).unwrap_or_else(|_| History::new());
-    let mut sh = Shell { cwd: String::from("~"), background: Vec::new(), history, inbuf: Vec::new() };
+    let mut sh = Shell { cwd: String::from("~"), background: Vec::new(), history, inbuf: Vec::new(), status: 0 };
     println!("{}", tr([
         "Zamin terminali. Buyruqlar röyxati uçun: yordam",
         "Терминал Zamin. Список команд: помощь",
@@ -899,10 +1239,10 @@ fn main() -> i64 {
     loop {
         sh.reap_background();
         sh.prompt();
-        let Some(line) = sh.read_line() else { return 0 }; // Ctrl+D — çiqiş
+        let Some(line) = sh.read_line() else { return sh.status }; // Ctrl+D — çiqiş
         sh.remember(&line);
         if !sh.run_line(&line) {
-            return 0;
+            return sh.status;
         }
     }
 }

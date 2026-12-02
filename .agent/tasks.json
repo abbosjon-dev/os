@@ -471,7 +471,8 @@
       "id": "T59",
       "title": "Terminal qobig'i: ';', '&&', '||' bilan buyruqlarni zanjirlash, $? holat kodi va '*'/'?' glob kengaytirish",
       "detail": "user/src/bin/terminal.rs da quvurlar (|) va > / >> bor, lekin ketma-ket buyruqlar va glob yo'q. Ish: (1) qatorni qo'shtirnoqlarni hisobga olib ';', '&&', '||' bo'yicha bo'lish; har bo'lak oldingi chiqish kodiga qarab ishga tushadi. (2) Oxirgi chiqish kodini saqlash va '$?' ni almashtirish; 'chiq'/'exit N' kodni o'rnatsin. (3) Argumentlardagi '*' va '?' ni joriy (yoki ko'rsatilgan) papka fayllari bilan kengaytirish, natija saralangan; mos kelmasa so'z o'zgarmaydi (bash kabi); qo'shtirnoq ichida kengaytirilmaydi. (4) 'yordam' matni va README dagi 'Zamin terminali' bo'limini yangilash. Mantiqni sof funksiyalarga ajratish (masalan, split_chain, glob_match) va terminalning o'z self-test buyrug'ida yoki yadro [test] ida sinash. Qabul mezoni: self-test glob_match ('*.txt', 'a?c', '*', bo'sh nom, nuqtali fayllar) va zanjirni ('false && x || echo ok' → ok, 'a; b', qo'shtirnoq ichidagi ';') tekshiradi; verify.sh full dagi grafik terminal sinovi 'ls *.txt && echo tayyor' chiqishini kutadi.",
-      "batch": 9
+      "batch": 9,
+      "status": "done"
     },
     {
       "id": "T60",

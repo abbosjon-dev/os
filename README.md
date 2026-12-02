@@ -1402,6 +1402,42 @@ test@zamin:~> köçir /tmp/b.txt /tmp/c.txt           # mv / перемести�
 
 ![Terminal: fayl buyruqlari](docs/terminal-buyruqlar.png)
 
+### Buyruqlar zanjiri (`;`, `&&`, `||`), `$?` va glob (`*`, `?`)
+
+```
+test@zamin:~> kir /tmp/g; joy                       # ; — ketma-ket
+  /tmp/g
+test@zamin:/tmp/g> fayllar *.txt && aks tayyor      # && — oldingisi muvaffaqiyatli bölsa
+  -rw-r--r-- test              4 B  2026-12-03 04:15  a.txt
+  -rw-r--r-- test              5 B  2026-12-03 04:15  b.txt
+tayyor
+test@zamin:/tmp/g> yolğon && aks yöq || aks ok      # || — oldingisi xato bilan tugasa
+ok
+test@zamin:/tmp/g> öqi yöq.txt; aks kod $?          # $? — oxirgi çiqiş kodi
+  /tmp/g/yöq.txt: topilmadi (-3)
+kod 1
+test@zamin:/tmp/g> aks 'a;b' "*.txt" *.png *.yöq    # qöştirnoq içida — aynan; mos kelmasa — özgarmaydi
+'a;b' "*.txt" rasm.png *.yöq
+```
+
+- Qator qöştirnoqlarni (`'…'`, `"…"`) hisobga olib `;`, `&&`, `||` böyiça bölinadi; yakka `|`
+  (quvur) va `&` (fon) bölak içida qoladi. Zanjir bash kabi çapdan öngga: `a && b || c` da `a`
+  xato bölsa `b` taşlab ötiladi, `c` işlaydi.
+- Çiqiş kodlari: dastur — `çiqiş(kod)` qiymati; nomaʼlum buyruq — 127; içki buyruqlar — xato
+  xabari çiqarsa 1, aks holda 0; `rost`/`true` — 0, `yolğon`/`false` (alias `yolgon`) — 1.
+  `$?` bittalik qöştirnoq içida almaştirilmaydi. `çiqiş N` terminalni N kodi bilan yopadi.
+- Glob: argumentlardagi `*` (istalgan, böş ham) va `?` (bitta belgi, ö/ş ham) joriy yoki
+  körsatilgan papka (`Hujjatlar/*.txt`) fayllari bilan almaştiriladi, natija saralangan.
+  Nuqtali (yaşirin) fayllar faqat naqsh ham nuqtadan boşlansa (`.*`) mos keladi. Buyruq nomi
+  (birinçi söz, `|` dan keyingisi) va qöştirnoq içidagi belgilar kengaytirilmaydi, mos kelmasa
+  söz özgarmaydi (`hisobla 2*3` ham buzilmaydi). `fayllar` va `öqi` endi bir neçta yöl oladi.
+- Mantiq sof funksiyalarda (`user/src/bin/terminal.rs`): `split_chain`, `should_run`,
+  `expand_status`, `glob_match`, `expand_globs`, `run_chain`; `terminal --self-test` 15 ta
+  `glob_match` (`*.txt`, `a?c`, `*` böş nomda, nuqtali fayllar...), 8 ta `expand_globs` va
+  zanjir holatlarini (`yolğon && x || aks ok` → ok, `a; b`, qöştirnoq içidagi `;`, `$?`,
+  `çiqiş` zanjirni töxtatişi) tekşiradi. `verify.sh full` dagi seriya qobiq sinovi toza
+  diskda `fayllar *.txt && aks tayyor`, `öqi ?.txt`, `||`, `$?` (1, 0, 127) ni tekşiradi.
+
 ### Buyruqlar tarixi va Tab bilan töldiriş
 
 - **↑ / ↓** — oldingi / keyingi buyruq; oxirida terilayotgan qator (qoralama) qaytadi.
