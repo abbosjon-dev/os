@@ -25,9 +25,14 @@ q = subprocess.Popen(
     stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
 
 
+# Fon oqimlarining yadro xabarlari (masalan, "[ntp ] ...") istalgan paytda seriya konsolga
+# tuşadi — buyruq aksi / çiqişi orasidan olib taşlanadi
+KLOG = re.compile(r"\[(ntp |dhcp|net |ipv6)\] [^\n]*\n")
+
+
 def text():
     with open(log_path, "rb") as f:
-        return f.read().decode("utf-8", "replace")
+        return KLOG.sub("", f.read().decode("utf-8", "replace"))
 
 
 def fail(msg):

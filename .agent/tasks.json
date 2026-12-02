@@ -478,13 +478,15 @@
       "id": "T60",
       "title": "Brauzer CSS: z-index (joylashgan elementlar tartibi), box-sizing: border-box va list-style-type",
       "detail": "position: relative/absolute/fixed bor, lekin z-index yo'q: ustma-ust bloklar faqat hujjat tartibida chiziladi. box-sizing yo'q, shuning uchun width + padding ko'pchilik sahifalarda (reset CSS '*{box-sizing:border-box}') kengayib ketadi. Ro'yxat belgilari ham boshqarilmaydi. Ish: css.rs da z-index (butun son, auto), box-sizing (content-box/border-box), list-style-type / list-style (disc, circle, square, decimal, lower-alpha, upper-roman, none) ni tahlil qilish. html.rs da: joylashgan elementlarni z-index bo'yicha barqaror saralab chizish (manfiy z-index oddiy oqimdan oldin), border-box da width/height ga padding va chegarani kiritish, <ol>/<ul> markerlarini turiga qarab chizish (start atributi bilan decimal/alpha/roman). Yangi sinov sahifasi zamin://qatlam (yoki zamin://html ga bo'lim). Qabul mezoni: css.rs self-testi uchala xossani va noto'g'ri qiymatlarni tekshiradi; layout self-testi border-box da tashqi kenglik = width ekanini va z-index 2 bo'lgan quti 1 dagidan keyin chizilishini tasdiqlaydi; zamin://qatlam skrinshoti docs/ da; verify.sh full o'tadi.",
-      "batch": 9
+      "batch": 9,
+      "status": "done"
     },
     {
       "id": "T61",
       "title": "Brauzer CSS: ::before / ::after psevdo-elementlari (content: matn, attr(), bo'sh blok) va letter-spacing",
       "detail": "Hozir css.rs:639 '::before' kabi tanlagichlarni tashlab yuboradi. Ko'p saytlar ikonka, tirnoq, ajratgich va 'clearfix' uchun ularni ishlatadi. Ish: tanlagich tahlilchisi ::before/::after (va eski :before/:after) ni qabul qilsin va qoidani psevdo-element sifatida saqlasin. Kaskaddan so'ng content: '…' / \"…\" (\\ escape, \\A qator), attr(name), counter-siz, none/normal qiymatlari bo'lsa, elementning birinchi/oxirgi bolasi sifatida sintetik qator ichi (yoki display: block bo'lsa blok) tugun yaratilsin. Unga mavjud rang, shrift, fon, padding, border-radius, inline-block uslublari qo'llansin. content: '' + display:block + width/height bo'sh bezak blokini chizsin. Qo'shimcha: letter-spacing (px/em, manfiy ham) matn o'lchash va chizishda qo'llanadi. Qabul mezoni: css.rs self-testi (::before/::after, :after eski yozuvi, attr(), escape, ::before:hover rad etilmaydi) va html.rs layout testi (psevdo matn DOM ga qo'shilgani, tartib: before → bolalar → after) o'tadi; zamin://html yoki yangi zamin://psevdo sahifasi skrinshoti docs/ da; verify.sh full o'tadi.",
-      "batch": 9
+      "batch": 9,
+      "status": "done"
     },
     {
       "id": "T62",

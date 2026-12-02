@@ -516,6 +516,44 @@ körsatiladi.) Rasm eskizlari keşlanadi: papka qayta yuklanganda qayta dekodlan
   `verify.sh` bu sahifani ham suratga olib `check_corners.py` dan o'tkazadi (GOP yo'lida ham).
 
   ![inline-block va visibility: zamin://inline](docs/web-inline.png)
+- **CSS `z-index`, `box-sizing` va `list-style-type`** — joylaşgan elementlar (`position:
+  relative / absolute / fixed`) endi `z-index` (butun son yoki `auto`) böyiça **qatlamlarda**
+  çiziladi: sahifa qatlamlari ösiş tartibida, har birida avval bezaklar (fon, çegara, soya), keyin
+  matn; teng `z` — hujjat tartibi (barqaror). Manfiy `z-index` oddiy oqimdan (0) oldin, yaʼni matn
+  ostida çiziladi. Element qatlamni eng yaqin `z-index` li joylaşgan ajdodidan oladi (içma-iç
+  bölsa — içkisi). `box-sizing`: standart **`content-box`** — `width` kontent eni, quti eni
+  `width + 2·(padding + çegara)`; **`border-box`** (`*{box-sizing:border-box}` reset uslublari) —
+  taşqi en aynan `width`. Foizli enda padding px bölagi sifatida qöşiladi, quti ota kengligidan
+  oşmaydi. `list-style-type` / `list-style` (meros): `disc`, `circle`, `square`, `decimal`,
+  `lower-alpha` / `upper-alpha` (`-latin`), `lower-roman` / `upper-roman`, `none`; `<ol start>`,
+  `type`, `reversed`, `<li value>` bilan birga işlaydi, `ul` ga ham raqamli tur berilişi mumkin.
+  Tuzatiş: absolute / float element taşqaridagi ajdodning `height` ini endi özlaştirmaydi.
+  Sinov: `zamin://qatlam`; yuklanişda `css::self_test_layers` (22: uçala xossa, `auto`, kasr va
+  harfli yaroqsiz qiymatlar, `padding-box`, meros) va `gui::self_test_layers` (border-box taşqi
+  en = width, content-box = width + padding, z-index çiziş tartibi −1 → 0 → 1 → 2, matn qatlami,
+  `I.`/`II.`, `none`, `c.` (`start=3 type=a`), `▪`). `verify.sh full` sahifani suratga olib
+  `check_corners.py` dan ötkazadi.
+
+  ![z-index, box-sizing, list-style-type: zamin://qatlam](docs/web-qatlam.png)
+- **CSS `::before` / `::after` psevdo-elementlari va `letter-spacing`** — tanlagiç tahlilçisi
+  `::before` / `::after` (eski `:before` / `:after` yozuvi, katta-kiçik harfsiz) ni qabul qiladi;
+  psevdo-element faqat zanjirning oxirgi bölagida bölişi mumkin, undan keyin faqat `:hover`
+  (`a::before:hover`). `::marker`, `::placeholder`, `::selection` kabilar avvalgidek taşlanadi.
+  Psevdo qoidalar elementning özi uçun qöllanmaydi; alohida kaskad (`css::compute_pseudo`)
+  elementning hisoblangan uslubidan meros oladi va `content` ni öqiydi: `"…"` / `'…'` (`\"`,
+  `\\`, `\A` — yangi qator, `\201C` kabi hex escape), `attr(nom)`, `open-quote` / `close-quote`
+  (“ ”), `counter()` — böş, `none` / `normal` — psevdo-element yöq. Natija — elementning birinçi
+  (`::before`) yoki oxirgi (`::after`) bolasi sifatida sintetik qator içi tugun (rang, shrift,
+  qalinlik, `text-transform` va h.k. bilan); `display: block` / `inline-block` bölsa — alohida
+  blok (fon, padding, radius bilan); `content: ''` + `display: block` + `height` — böş bezak
+  bloki (ajratgiç çiziq). Psevdo-elementlar DOM (JS) ga qöşilmaydi; uslublarda ular bölmasa
+  hisoblanmaydi (tezlik). `letter-spacing` (px / em, manfiy ham; meros) matn ölçaşda va
+  çizişda (belgima-belgi) qöllanadi. Sinov: `zamin://psevdo`; yuklanişda `css::self_test_pseudo`
+  (33: tanlagiçlar, `content` qiymatlari, kaskad ajratilişi, `has_pseudo`, `letter-spacing`) va
+  `html::self_test_pseudo` (tartib `[ichida qalin]` — before → bolalar → after, havola ` ↗`,
+  “iqtibos”, `attr(data-n)`, blok va bezak bloki, span `letter-spacing`).
+
+  ![::before, ::after, letter-spacing: zamin://psevdo](docs/web-psevdo.png)
 - **`<iframe>` — ichki hujjat haqiqiy chiziladi** — `srcdoc="…"` (belgilar bilan kodlangan yoki
   tirnoq ichida xom HTML) alohida hujjat sifatida **o'z CSS i bilan** tahlil qilinadi va ramka-quti
   ichida chiziladi: fon — ichki `body` foni (bo'lmasa oq), `width` (px yoki %) yoki CSS `width`,

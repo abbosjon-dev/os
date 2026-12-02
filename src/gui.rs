@@ -858,11 +858,55 @@ fn fmt_mtime(unix: u64) -> String {
 /// human_size va sozlama kodlaşi. Qaytaradi — tekşiruvlar soni.
 /// O'z-özini tekşiruv: display: inline-block maketi (qatorda yonma-yon, tor oynada öraş,
 /// fon/radius qutisi) va visibility: hidden (joy saqlanadi, özi çizilmaydi).
+/// Maket tekşiruvi: box-sizing (taşqi en), z-index çiziş tartibi, list-style-type belgilari.
+pub fn self_test_layers() -> Result<usize, &'static str> {
+    let run = |html: &str| {
+        let mut w = web_new();
+        w.doc = crate::html::parse(html);
+        web_layout(&w, 1000)
+    };
+    let k = (small() * 11 / 10) as f32 / 16.0;
+    // box-sizing: border-box — taşqi en = width; content-box — width + 2·padding
+    let (_, deco, _) = run("<div style='box-sizing:border-box;width:200px;padding:10px;background:#123456'>A</div>\
+        <div style='width:200px;padding:10px;background:#654321'>B</div>");
+    let w_of = |c: u32| deco.iter().find(|d| d.fill == Some(c)).map(|d| d.w);
+    if w_of(0x123456) != Some(gfx::px_round(200.0 * k)) {
+        return Err("border-box: quti taşqi eni width ga teng emas");
+    }
+    if w_of(0x654321) != Some(gfx::px_round(220.0 * k)) {
+        return Err("content-box: quti eni width + padding emas");
+    }
+    // z-index: hujjatda avval z=2, keyin z=1, z=-1 — çiziş: -1, 1, 2 (oddiy oqim 0 — orada)
+    let (items, deco, _) = run("<div style='position:relative;height:200px'>\
+        <div style='position:absolute;top:0;left:0;width:100px;z-index:2;background:#aa0000'>Q</div>\
+        <div style='position:absolute;top:10px;left:10px;width:100px;z-index:1;background:#00aa00'>R</div>\
+        <div style='position:absolute;top:0;left:0;width:50px;z-index:-1;background:#0000aa'>S</div></div><p>Oqim</p>");
+    let mut order: Vec<u32> = Vec::new();
+    for zl in z_layers(&items, &deco) {
+        order.extend(deco.iter().filter(|d| d.z == zl).filter_map(|d| d.fill).filter(|c| [0xaa0000, 0x00aa00, 0x0000aa].contains(c)));
+    }
+    if order != [0x0000aa, 0x00aa00, 0xaa0000] {
+        return Err("z-index: qutilar çiziş tartibi notöğri");
+    }
+    let zt = |t: &str| items.iter().find(|i| i.text.trim() == t).map(|i| i.z);
+    if zt("Q") != Some(2) || zt("R") != Some(1) || zt("S") != Some(-1) || zt("Oqim") != Some(0) {
+        return Err("z-index: matn qatlami notöğri");
+    }
+    // list-style-type: rim raqamlari, none, ol start + type=a, li dagi square
+    let (items, _, _) = run("<ul style='list-style-type:upper-roman'><li>a</li><li>b</li></ul><ol style='list-style:none'><li>c</li></ol>\
+        <ol start=3 type=a><li>d</li></ol><ul><li style='list-style-type:square'>e</li></ul><ul><li>f</li></ul>");
+    let has = |t: &str| items.iter().any(|i| i.text == t);
+    if !has("I.") || !has("II.") || !has("c.") || !has("▪") || !has("•") || has("1.") {
+        return Err("list-style-type: ro'yxat belgilari notöğri");
+    }
+    Ok(9)
+}
+
 pub fn self_test_inline() -> Result<usize, &'static str> {
     let mut n = 0;
     let page = |hid: &str| {
         alloc::format!(
-            "<style>.t{{display:inline-block;width:150px;padding:6px 10px;background:#2563eb;color:#fff;border-radius:8px}}.m{{vertical-align:middle;width:260px}}</style>\
+            "<style>.t{{display:inline-block;box-sizing:border-box;width:150px;padding:6px 10px;background:#2563eb;color:#fff;border-radius:8px}}.m{{vertical-align:middle;width:260px}}</style>\
              <div><a class=t>Birinçi</a> <a class=t>Ikkinçi</a> <span class='t m'>Üçinçi <span style='visibility:{}'>Yaşirin</span> oxir</span></div><p>Keyin</p>",
             hid
         )
@@ -9811,6 +9855,8 @@ struct WItem {
     bold: bool,
     det: u16,  // <summary> belgisi: bosilsa — <details> oçiladi/yopiladi
     clip: Option<(usize, usize, usize, usize)>, // overflow: hidden — qirqiş sohasi (sahifa px)
+    z: i16,    // z-index qatlami (çiziş tartibi; 0 — oddiy oqim)
+    ls: i16,   // letter-spacing (ekran px; har belgidan keyin)
 }
 
 /// Fonda yuklaş navbati: (raqam, manzil, olindimi, natija).
@@ -10213,6 +10259,61 @@ body{background:#f3f5f9;color:#1a2233}
 <p>A <span style="display:none">[olib taşlangan]</span> B — oraliq yöq.</p>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>
 "##,
+        "zamin://qatlam" => r##"<title>CSS z-index, box-sizing va ro'yxat belgilari</title>
+<style>
+body{background:#f3f5f9;color:#1a2233}
+.sahna{position:relative;height:150px;background:#ffffff;border:1px solid #c7ccd6;border-radius:10px;padding:10px;margin-bottom:14px}
+.k{position:absolute;width:190px;padding:10px;border-radius:12px;color:#ffffff;box-sizing:border-box}
+.qizil{top:40px;left:20px;z-index:3;background:#d6455d}
+.yasil{top:66px;left:190px;z-index:2;background:#2f9e62}
+.kok{top:92px;left:360px;z-index:1;background:#3a7bd5}
+.orqa{top:-8px;left:360px;width:330px;z-index:-1;background:#dfe4ee;color:#55607a;padding:22px 10px}
+.q{width:260px;padding:14px;border:4px solid #1e3a8a;background:#dbe7ff;border-radius:8px;margin-bottom:8px}
+.bb{box-sizing:border-box}
+.ust{display:inline-block;vertical-align:top;width:220px}
+</style>
+<h2>z-index: ustma-ust kartalar</h2>
+<p>Hujjatda tartib: qizil, yaşil, kök, kulrang. z-index: 3, 2, 1, −1 — qizil eng ustda, kulrang oqim ostida.</p>
+<div class="sahna"><p>Sahna — position: relative (langar). Kartalar uning çap yuqori burçagiga nisbatan joylaşgan.</p><div class="k qizil">z-index: 3 — eng ustda</div><div class="k yasil">z-index: 2</div><div class="k kok">z-index: 1</div></div>
+<div style="position:relative"><p>Bu oddiy oqim matni (z-index: auto) — kulrang karta (z-index: −1) uning ostida çizilgan, matn ustida qoladi.</p><div class="k orqa">z-index: −1 (oqim ostida)</div></div>
+<h2>box-sizing</h2>
+<div class="q">content-box: width 260px + padding 14px + çegara 4px → 296px</div>
+<div class="q bb">border-box: taşqi en aynan 260px (padding içkariga)</div>
+<h2>list-style-type</h2>
+<div><div class="ust"><ul style="list-style-type:square"><li>square</li><li>kvadrat</li></ul><ul style="list-style-type:circle"><li>circle</li><li>aylana</li></ul><ul style="list-style:none"><li>none — belgisiz</li><li>ikkinçi</li></ul></div>
+<div class="ust"><ol style="list-style-type:upper-roman"><li>upper-roman</li><li>ikkinçi</li><li>uçinçi</li></ol><ol start="4" style="list-style-type:lower-alpha"><li>lower-alpha, start=4</li><li>keyingi</li></ol></div>
+<div class="ust"><ol start="9"><li>decimal, start=9</li><li>önta</li></ol><ul style="list-style-type:decimal"><li>ul + decimal</li><li>ikki</li></ul></div></div>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>
+"##,
+        "zamin://psevdo" => r##"<title>CSS ::before, ::after va letter-spacing</title>
+<style>
+body{background:#f3f5f9;color:#1a2233}
+h2.r::before{content:attr(data-n) ". ";color:#3a7bd5}
+a.tashqi::after{content:" ↗";color:#8a94a6}
+.izoh::before{content:"Eslatma: ";font-weight:bold;color:#b06a00}
+.izoh{background:#fff4e0;border:1px solid #f0c890;border-radius:8px;padding:8px}
+.iq::before{content:open-quote;color:#d6455d}
+.iq::after{content:close-quote;color:#d6455d}
+.qadam li::before{content:"✓ ";color:#2f9e62;font-weight:bold}
+.qadam{list-style:none}
+.ajrat::after{content:"";display:block;height:4px;background:#3a7bd5;border-radius:2px}
+.keng{letter-spacing:6px;text-transform:uppercase;color:#55607a}
+.tor{letter-spacing:-1px}
+.blok::after{content:"— ::after blok (display: block) —";display:block;background:#e2e6ee;color:#55607a;padding:6px;border-radius:6px}
+</style>
+<h2 class="r" data-n="1">Sarlavha raqami — attr(data-n)</h2>
+<p>Taşqi havola belgisi: <a class="tasqi tashqi" href="zamin://bosh">Bosh sahifa</a> va <a class="tashqi" href="zamin://haqida">Brauzer haqida</a>.</p>
+<p class="izoh">psevdo-element matni qalin va rangli, elementning birinçi bolasi.</p>
+<p>Iqtibos: <span class="iq">Zamin — noldan yozilgan tizim</span> (open-quote / close-quote).</p>
+<h2 class="r" data-n="2">Belgili ro'yxat</h2>
+<ul class="qadam"><li>Yadro</li><li>Brauzer</li><li>Terminal</li></ul>
+<div class="ajrat">Bezak çiziği — böş content + display: block + height</div>
+<h2 class="r" data-n="3">letter-spacing</h2>
+<p class="keng">harflar orasi 6px</p>
+<p class="tor">Manfiy oraliq: −1px bilan zihroq matn</p>
+<div class="blok">Asosiy mazmun</div>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>
+"##,
         "zamin://overflow" => r##"<title>CSS overflow, white-space va opacity</title>
 <style>
 body{background:#f3f5f9;color:#1a2233}
@@ -10362,6 +10463,8 @@ a[href$=".pdf"]{color:#dc2626}
 <li><a href="zamin://overflow">CSS overflow, white-space, ellipsis va opacity sinovi</a></li>
 <li><a href="zamin://ozgaruvchi">CSS özgaruvçilar var(--x) va calc() sinovi</a></li>
 <li><a href="zamin://tanlagich">CSS tanlagiçlar: &gt; + ~, [atribut], :nth-child, :not() sinovi</a></li>
+<li><a href="zamin://qatlam">CSS z-index, box-sizing va list-style-type sinovi</a></li>
+<li><a href="zamin://psevdo">CSS ::before / ::after va letter-spacing sinovi</a></li>
 <li><a href="zamin://tarix">Tarix</a> — körilgan sahifalar</li>
 <li><a href="zamin://haqida">Brauzer haqida</a></li>
 <li><a href="https://example.com/">example.com</a> (HTTPS, haqiqiy internet)</li>
@@ -11173,10 +11276,11 @@ struct Deco {
     shadow: Option<(i32, i32, usize, i32, Color, u8)>,
     clip: Option<(usize, usize, usize, usize)>, // overflow: hidden — qirqiş sohasi
     alpha: u8,                                  // opacity (255 — şaffof emas)
+    z: i16,                                     // z-index qatlami
 }
 
 fn dfill(x: usize, y: usize, w: usize, h: usize, c: Color) -> Deco {
-    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255 }
+    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0 }
 }
 
 /// Sahifa joylaşuvi: elementlar, bezaklar va toʻliq balandlik.
@@ -11251,6 +11355,34 @@ pub fn layout_probe_rects(doc: Doc, width: usize) -> (Vec<(u16, usize, usize, us
         })
         .collect();
     (its, deco.into_iter().map(|d| (d.x, d.y, d.w, d.h, d.fill, d.alpha)).collect())
+}
+
+/// letter-spacing: CSS px → ekran px (manfiy ham, eng yaqin butunga).
+fn spx_ls(v: f32, k: f32) -> i16 {
+    let t = v * k;
+    (if t < 0.0 { t - 0.5 } else { t + 0.5 }) as i16
+}
+
+/// z-index: `items[i0..]` va `deco[d0..]` ga qatlam beradi (içma-iç — ichkisi allaqaçon belgilagan qoladi).
+fn set_z((i0, d0, z): (usize, usize, i16), items: &mut [WItem], deco: &mut [Deco]) {
+    let (ni, nd) = (items.len(), deco.len());
+    for it in items[i0.min(ni)..].iter_mut().filter(|i| i.z == 0) {
+        it.z = z;
+    }
+    for d in deco[d0.min(nd)..].iter_mut().filter(|d| d.z == 0) {
+        d.z = z;
+    }
+}
+
+/// Çiziş tartibi: qatlamlar (z) ösiş tartibida; teng z — hujjat tartibi (barqaror).
+fn z_layers(items: &[WItem], deco: &[Deco]) -> Vec<i16> {
+    let mut v: Vec<i16> = items.iter().map(|i| i.z).chain(deco.iter().map(|d| d.z)).collect();
+    v.sort_unstable();
+    v.dedup();
+    if v.is_empty() {
+        v.push(0);
+    }
+    v
 }
 
 /// position / float: oqimdan taşqari blokning (nusxa) quti maydonlarini tozalaydi — kenglikni lay() beradi.
@@ -11426,6 +11558,8 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
     let mut fade: Option<(usize, usize, u8, Color)> = None;
     // inline-block qatori joylandi — keyingi blok raqami
     let mut skip_to: Option<usize> = None;
+    // z-index: (items boşi, deco boşi, qatlam) — keyingi blokdan oldin belgilanadi
+    let mut zpend: Option<(usize, usize, i16)> = None;
     let mut bi = 0;
     while bi < vis.len() {
         if let Some(s) = skip_to.take() {
@@ -11440,7 +11574,14 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
         if let Some(f) = fade.take() {
             apply_fade(f, items, deco);
         }
+        if let Some(zp) = zpend.take() {
+            set_z(zp, items, deco);
+        }
         let b = vis[bi];
+        // z-index: şu blok (yoki oqimdan taşqari guruh) çiqargan hamma narsa uning qatlamida
+        if b.z != 0 {
+            zpend = Some((items.len(), deco.len(), b.z));
+        }
         // clear: float lardan pastga
         if b.clear & 1 != 0 && lf.1 > y {
             y = lf.1;
@@ -11655,7 +11796,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             // flex ustunining özi bölgan quti: eni ustun kengligida allaqaçon hisoblangan
             let own = if c.ser == b.fcol && b.fmode == 1 && b.fw.is_some() { None } else { c.maxw };
             let cw = match own {
-                Some((v, true)) => pcw(pw, v, c.wpx),
+                Some((v, true)) => pcw(pw, v, c.wpx).min(pw),
                 Some((v, false)) => lpx(v).min(pw),
                 None => pw,
             }
@@ -11668,7 +11809,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let inset = padp + bwp;
             y += lpx(c.mt);
             let shadow = c.shadow.map(|s| (spx(s.dx) as i32, spx(s.dy) as i32, lpx(s.blur), spx(s.spread) as i32, s.color, s.alpha));
-            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op });
+            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op, z: 0 });
             if c.dx != 0.0 || c.dy != 0.0 {
                 box_shifts.push((deco.len() - 1, spx(c.dx), spx(c.dy)));
             }
@@ -11858,7 +11999,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 };
                 items.push(WItem {
                     x, y, w, h, text: String::new(), col: text_col, px: small(), mono: false, link: b.spans.first().and_then(|s| s.link.clone()),
-                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None });
+                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
                 y += h + if last_in_box { 0 } else { gap_bot };
                 close_box(&mut y, deco, &mut open_box);
                 continue;
@@ -11894,7 +12035,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 x, y, w, h,
                 text: if found.is_some() { String::new() } else { alloc::format!("[rasm] {}", alt) },
                 col: mix(text_col, page_bg, 110),
-                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None });
+                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
             y += h + if last_in_box { 0 } else { gap_bot };
             close_box(&mut y, deco, &mut open_box);
             continue;
@@ -11908,14 +12049,16 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let open = doc.details.get(b.det as usize).copied().unwrap_or(false);
             let t = String::from(if open { "▼" } else { "▶" });
             let tw = gfx::text_width(&t, base_px);
-            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None });
+            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0 });
         }
         let x0 = if b.summary && !rtl { x0 + base_px + u / 3 } else { x0 };
         let xr = if b.summary && rtl { xr.saturating_sub(base_px + u / 3) } else { xr };
         // ro'yxat belgisi: ltr — matndan çapda, rtl — öngda
         let mark_x = |tw: usize| if rtl { xr + u / 3 } else { x0.saturating_sub(tw + u / 3) };
         if let HK::Li(d, n) = b.kind {
-            if n == 0 || b.mark.is_empty() && n == 0 {
+            if b.mark == crate::html::MARK_NONE {
+                // list-style-type: none — belgisiz
+            } else if b.mark.is_empty() && n == 0 {
                 // ichma-ich ro'yxatlar: ● ○ ■
                 let t = String::from(match (d.max(1) - 1) % 3 {
                     0 => "•",
@@ -11923,11 +12066,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     _ => "▪",
                 });
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
             } else {
                 let t = if b.mark.is_empty() { alloc::format!("{}.", n) } else { b.mark.clone() };
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 70), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 70), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
             }
         }
         if b.kind == HK::Pre {
@@ -11944,7 +12087,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     2 => (xr - x0).saturating_sub(w),
                     _ => 0,
                 };
-                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None });
+                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
                 yy += lhm;
             }
             y += h + if last_in_box { 0 } else { gap_bot };
@@ -12038,7 +12181,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     starts.push(line_start);
                 }
                 line_h = line_h.max(hh + u / 2);
-                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None });
+                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
                 x += ww + u / 3;
                 continue;
             }
@@ -12069,7 +12212,9 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     line_h = norm(base_px);
                     continue;
                 }
-                let ww = if s.code { gfx::text_width_mono(word, spx) } else { gfx::text_width(word, spx) }
+                // letter-spacing: har belgidan keyin qöşimça (manfiy — qisiş) oraliq
+                let lsp = spx_ls(s.ls, k);
+                let ww = ((if s.code { gfx::text_width_mono(word, spx) } else { gfx::text_width(word, spx) }) as isize + lsp as isize * word.chars().count() as isize).max(1) as usize
                     + if s.button || s.fx & crate::html::FX_KBD != 0 { u / 2 } else { 0 }
                     + if s.bold { 1 } else { 0 };
                 if x + ww > xr && x > x0 && !nowrap {
@@ -12087,7 +12232,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 // Tayanç çiziq (baseline) böyiça tekislaş: kiçik matn pastga suriladi
                 let off = base_px.saturating_sub(spx) * 4 / 5;
                 let yo = lead + if s.fx & crate::html::FX_SUP != 0 { y.saturating_sub(spx / 6) } else if s.fx & crate::html::FX_SUB != 0 { y + base_px * 2 / 5 } else { y + off };
-                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None });
+                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp });
                 x += ww;
             }
         }
@@ -12117,6 +12262,9 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
     }
     if let Some((i0, d0, dx, dy)) = pend.take() {
         shifts.push((i0, items.len(), d0, deco.len(), dx, dy));
+    }
+    if let Some(zp) = zpend.take() {
+        set_z(zp, items, deco);
     }
     if let Some(f) = fade.take() {
         apply_fade(f, items, deco);
@@ -12228,248 +12376,260 @@ fn draw_browser(win: &Window) {
         }
         None => gfx::set_clip(px0, py0, pw, ph),
     };
-    for d in deco {
-        if d.h > 0 && d.y + d.h >= sc && d.y < sc + ph {
-            if d.clip.is_some() {
-                clip_on(d.clip);
-            }
-            let top = d.y.max(sc);
-            let (dx, dy, dh) = (px0 + d.x, py0 + top - sc, d.y + d.h - top);
-            // Burçak radiusi — TÖLIQ quti böyiça (aylantirilganda ham özgarmaydi); yuqoridan
-            // qisman aylantirilgan quti körinmaydigan `skip` qatorlari bilan çiziladi, şunda
-            // qisman körinadigan yoy va çegara ham haqiqiy geometriya böyiça çiqadi.
-            let r = crate::css::radius_px(d.radius, d.w, d.h);
-            let skip = top - d.y;
-            // opacity: alfa < 255 — fon yarim şaffof (fill_round_rect_a), gradient/çegara sahifa foni bilan aralaşadi
-            let al = d.alpha as u32;
-            let fade = |c: Color| if al >= 255 { c } else { mix(page_bg, c, al + 1) };
-            if let Some((sx, sy, blur, spread, c, a)) = d.shadow {
-                // soya — butun quti böyiça (yuqorisi aylantirilgan bölsa ham), qirqiş sohasi çeklaydi
-                let ey = py0 as i32 + d.y as i32 - sc as i32;
-                gfx::box_shadow(dx as i32, ey, d.w, d.h, r, sx, sy, blur, spread, c, a as u32 * al / 255);
-            }
-            let mut stops = [(0u32, 0u16); crate::css::GRAD_MAX];
-            let fill = match (d.grad.as_ref().filter(|g| g.n >= 2), d.fill) {
-                (Some(g), _) => {
-                    let n = g.n as usize;
-                    for (o, st) in stops.iter_mut().zip(g.stops[..n].iter()) {
-                        *o = (fade(st.0), st.1);
-                    }
-                    gfx::BoxFill::Grad(g.angle, &stops[..n])
+    // z-index: qatlamlar ösiş tartibida (manfiy — oddiy oqimdan oldin); har qatlamda — bezaklar, keyin matn
+    for zl in z_layers(&items, &deco) {
+        for d in deco.iter().filter(|d| d.z == zl) {
+            if d.h > 0 && d.y + d.h >= sc && d.y < sc + ph {
+                if d.clip.is_some() {
+                    clip_on(d.clip);
                 }
-                (None, Some(c)) => gfx::BoxFill::Solid(c),
-                (None, None) => gfx::BoxFill::None,
-            };
-            match fill {
-                // (aylantirilganda ham pastki burçaklar yumaloq qoladi — töliq geometriya, skip bilan)
-                gfx::BoxFill::Solid(c) if al < 255 && d.bw == 0 => gfx::round_box_a(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::Solid(c), 0, c, al),
-                gfx::BoxFill::Solid(c) if al < 255 => gfx::round_box(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::Solid(fade(c)), d.bw, fade(d.bc)),
-                // oddiy töğri burçakli quti — tez yöl
-                gfx::BoxFill::Solid(c) if r == [[0, 0]; 4] && d.bw == 0 => fill_rect(dx, dy, d.w, dh, c),
-                _ => gfx::round_box(dx, dy, d.w, d.h, skip, r, fill, d.bw, fade(d.bc)),
-            }
-            if d.clip.is_some() {
-                clip_on(None);
+                let top = d.y.max(sc);
+                let (dx, dy, dh) = (px0 + d.x, py0 + top - sc, d.y + d.h - top);
+                // Burçak radiusi — TÖLIQ quti böyiça (aylantirilganda ham özgarmaydi); yuqoridan
+                // qisman aylantirilgan quti körinmaydigan `skip` qatorlari bilan çiziladi, şunda
+                // qisman körinadigan yoy va çegara ham haqiqiy geometriya böyiça çiqadi.
+                let r = crate::css::radius_px(d.radius, d.w, d.h);
+                let skip = top - d.y;
+                // opacity: alfa < 255 — fon yarim şaffof (fill_round_rect_a), gradient/çegara sahifa foni bilan aralaşadi
+                let al = d.alpha as u32;
+                let fade = |c: Color| if al >= 255 { c } else { mix(page_bg, c, al + 1) };
+                if let Some((sx, sy, blur, spread, c, a)) = d.shadow {
+                    // soya — butun quti böyiça (yuqorisi aylantirilgan bölsa ham), qirqiş sohasi çeklaydi
+                    let ey = py0 as i32 + d.y as i32 - sc as i32;
+                    gfx::box_shadow(dx as i32, ey, d.w, d.h, r, sx, sy, blur, spread, c, a as u32 * al / 255);
+                }
+                let mut stops = [(0u32, 0u16); crate::css::GRAD_MAX];
+                let fill = match (d.grad.as_ref().filter(|g| g.n >= 2), d.fill) {
+                    (Some(g), _) => {
+                        let n = g.n as usize;
+                        for (o, st) in stops.iter_mut().zip(g.stops[..n].iter()) {
+                            *o = (fade(st.0), st.1);
+                        }
+                        gfx::BoxFill::Grad(g.angle, &stops[..n])
+                    }
+                    (None, Some(c)) => gfx::BoxFill::Solid(c),
+                    (None, None) => gfx::BoxFill::None,
+                };
+                match fill {
+                    // (aylantirilganda ham pastki burçaklar yumaloq qoladi — töliq geometriya, skip bilan)
+                    gfx::BoxFill::Solid(c) if al < 255 && d.bw == 0 => gfx::round_box_a(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::Solid(c), 0, c, al),
+                    gfx::BoxFill::Solid(c) if al < 255 => gfx::round_box(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::Solid(fade(c)), d.bw, fade(d.bc)),
+                    // oddiy töğri burçakli quti — tez yöl
+                    gfx::BoxFill::Solid(c) if r == [[0, 0]; 4] && d.bw == 0 => fill_rect(dx, dy, d.w, dh, c),
+                    _ => gfx::round_box(dx, dy, d.w, d.h, skip, r, fill, d.bw, fade(d.bc)),
+                }
+                if d.clip.is_some() {
+                    clip_on(None);
+                }
             }
         }
-    }
-    for it in &items {
-        if it.y + it.h < sc || it.y > sc + ph {
-            continue;
-        }
-        let (x, y) = (px0 + it.x, (py0 + it.y).saturating_sub(sc));
-        // overflow: hidden — qirqilgan element (keyingi elementdan oldin sahifa sohasi tiklanadi)
-        clip_on(it.clip);
-        if let Some(i) = it.img.filter(|&i| i >= CANVAS_IMG) {
-            if let Some(cv) = web.doc.canvases.get(i - CANVAS_IMG) {
+        for it in items.iter().filter(|i| i.z == zl) {
+            if it.y + it.h < sc || it.y > sc + ph {
+                continue;
+            }
+            let (x, y) = (px0 + it.x, (py0 + it.y).saturating_sub(sc));
+            // overflow: hidden — qirqilgan element (keyingi elementdan oldin sahifa sohasi tiklanadi)
+            clip_on(it.clip);
+            if let Some(i) = it.img.filter(|&i| i >= CANVAS_IMG) {
+                if let Some(cv) = web.doc.canvases.get(i - CANVAS_IMG) {
+                    if it.y >= sc {
+                        gfx::blit_alpha(x, y, it.w, it.h, cv.w, cv.h, &cv.px);
+                    } else {
+                        let skip = sc - it.y;
+                        let sy = (skip * cv.h / it.h.max(1)).min(cv.h.saturating_sub(1));
+                        let dh = it.h.saturating_sub(skip);
+                        if dh > 0 {
+                            gfx::blit_alpha(x, py0, it.w, dh, cv.w, cv.h - sy, &cv.px[sy * cv.w..]);
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(i) = it.img {
+                let im = &web.images[i].1;
                 if it.y >= sc {
-                    gfx::blit_alpha(x, y, it.w, it.h, cv.w, cv.h, &cv.px);
+                    gfx::blit_scaled(x, y, it.w, it.h, im.w, im.h, &im.px);
                 } else {
-                    let skip = sc - it.y;
-                    let sy = (skip * cv.h / it.h.max(1)).min(cv.h.saturating_sub(1));
+                    // Yuqoridan qisman körinadi: manba qatorlarining pastki qismini çizamiz
+                    let skip = sc - it.y; // ekranda yaşiringan qator (piksel)
+                    let sy = (skip * im.h / it.h.max(1)).min(im.h.saturating_sub(1));
+                    let rest_h = im.h - sy;
                     let dh = it.h.saturating_sub(skip);
                     if dh > 0 {
-                        gfx::blit_alpha(x, py0, it.w, dh, cv.w, cv.h - sy, &cv.px[sy * cv.w..]);
+                        gfx::blit_scaled(x, py0, it.w, dh, im.w, rest_h, &im.px[sy * im.w..]);
                     }
                 }
+                continue;
             }
-            continue;
-        }
-        if let Some(i) = it.img {
-            let im = &web.images[i].1;
-            if it.y >= sc {
-                gfx::blit_scaled(x, y, it.w, it.h, im.w, im.h, &im.px);
-            } else {
-                // Yuqoridan qisman körinadi: manba qatorlarining pastki qismini çizamiz
-                let skip = sc - it.y; // ekranda yaşiringan qator (piksel)
-                let sy = (skip * im.h / it.h.max(1)).min(im.h.saturating_sub(1));
-                let rest_h = im.h - sy;
-                let dh = it.h.saturating_sub(skip);
-                if dh > 0 {
-                    gfx::blit_scaled(x, py0, it.w, dh, im.w, rest_h, &im.px[sy * im.w..]);
-                }
-            }
-            continue;
-        }
-        if it.input != NO_EL && !it.button {
-            let inp = &web.doc.inputs[it.input as usize];
-            let focused = web.focus == Some(it.input as usize);
-            let dark = luma(page_bg) < 128;
-            let (fbg, fbd, ftx) = if dark { (0x10151f, 0x3a4458, 0xe7edf6) } else { (0xffffff, 0xb8bec9, 0x1d1d1f) };
-            match inp.kind {
-                2 if inp.radio => {
-                    let r = it.px / 2;
-                    let (cx2, cy2) = (x + r, y + r);
-                    gfx::fill_circle(cx2, cy2, r, if inp.checked { accent() } else { fbd });
-                    gfx::fill_circle(cx2, cy2, r.saturating_sub(1), if inp.checked { accent() } else { fbg });
-                    if inp.checked {
-                        gfx::fill_circle(cx2, cy2, r * 2 / 5, OQ);
-                    }
-                }
-                7 => {
-                    let c = crate::css::parse_color(&inp.value).unwrap_or(0);
-                    gfx::fill_round_rect(x, y, it.w, it.h, u / 4, fbg);
-                    gfx::round_outline(x, y, it.w, it.h, u / 4, 1, fbd);
-                    gfx::fill_round_rect(x + 3, y + 3, it.w - 6, it.h - 6, u / 6, c);
-                }
-                8 => {
-                    let v: f32 = inp.value.trim().parse().unwrap_or(inp.min);
-                    let t = ((v - inp.min) / (inp.max - inp.min).max(0.0001)).clamp(0.0, 1.0);
-                    let my = y + it.h / 2;
-                    gfx::fill_round_rect(x, my - 2, it.w, 4, 2, fbd);
-                    let kx = x + (t * (it.w.saturating_sub(it.h)) as f32) as usize + it.h / 2;
-                    gfx::fill_round_rect(x, my - 2, kx - x, 4, 2, accent());
-                    gfx::fill_circle(kx, my, it.h / 2, OQ);
-                    gfx::fill_circle(kx, my, it.h / 2 - 2, accent());
-                }
-                9 => {
-                    let v: f32 = inp.value.trim().parse().unwrap_or(0.0);
-                    let t = ((v - inp.min) / (inp.max - inp.min).max(0.0001)).clamp(0.0, 1.0);
-                    gfx::fill_round_rect(x, y, it.w, it.h, it.h / 2, fbd);
-                    let fw = ((it.w as f32) * t) as usize;
-                    if fw > 0 {
-                        gfx::fill_round_rect(x, y, fw.max(it.h), it.h, it.h / 2, if t > 0.8 { 0x2fbf5f } else { accent() });
-                    }
-                }
-                2 => {
-                    let b = it.px;
-                    gfx::fill_round_rect(x, y, b, b, b / 5, if inp.checked { accent() } else { fbg });
-                    gfx::round_outline(x, y, b, b, b / 5, 1, if inp.checked { accent() } else { fbd });
-                    if inp.checked {
-                        let (fx, fy, q) = (x as f32, y as f32, b as f32);
-                        seg(fx + q * 0.22, fy + q * 0.52, fx + q * 0.42, fy + q * 0.72, (q / 9.0).max(1.2), OQ);
-                        seg(fx + q * 0.42, fy + q * 0.72, fx + q * 0.8, fy + q * 0.28, (q / 9.0).max(1.2), OQ);
-                    }
-                }
-                6 => {
-                    gfx::fill_round_rect(x, y, it.w, it.h, u / 4, fbg);
-                    gfx::round_outline(x, y, it.w, it.h, u / 4, 1, if web.select_open == Some(it.input as usize) { accent() } else { fbd });
-                    let label = inp.options.iter().find(|o| o.0 == inp.value).map(|o| o.1.clone()).unwrap_or_default();
-                    gfx::draw_text(x + u / 3, y + (it.h - it.px) / 2, &fit_text(&label, it.w.saturating_sub(u * 3 / 2), it.px), ftx, it.px);
-                    let (ax, ay) = ((x + it.w - u * 2 / 3) as f32, (y + it.h / 2) as f32);
-                    let d = it.px as f32 / 4.0;
-                    gfx::fill_poly(&[(ax - d, ay - d * 0.5), (ax + d, ay - d * 0.5), (ax, ay + d * 0.7)], ftx);
-                }
-                1 => {
-                    gfx::fill_round_rect(x, y, it.w, it.h, it.h / 3, if dark { 0x3a4458 } else { 0xe8ebf0 });
-                    gfx::round_outline(x, y, it.w, it.h, it.h / 3, 1, fbd);
-                    gfx::draw_text_centered(x + it.w / 2, y + (it.h - it.px) / 2, &inp.value, ftx, it.px);
-                }
-                _ => {
-                    // CSS ranglari (input[type=password] { background … }) bölsa — ular
-                    let (fbg, fbd, ftx) = (inp.bg.unwrap_or(fbg), inp.bc.unwrap_or(fbd), inp.fg.unwrap_or(ftx));
-                    gfx::fill_round_rect(x, y, it.w, it.h, u / 4, fbg);
-                    gfx::round_outline(x, y, it.w, it.h, u / 4, if focused { 2 } else { 1 }, if focused { accent() } else { fbd });
-                    let shown: String = if inp.kind == 3 { inp.value.chars().map(|_| '*').collect() } else { inp.value.clone() };
-                    let tx = x + u / 3;
-                    let ty = y + (it.h - it.px) / 2;
-                    let avail = it.w.saturating_sub(u * 2 / 3);
-                    if shown.is_empty() && !focused {
-                        gfx::draw_text(tx, ty, &fit_text(&inp.placeholder, avail, it.px), mix(ftx, fbg, 140), it.px);
-                    } else {
-                        // oxiri körinsin
-                        let v: Vec<char> = shown.chars().collect();
-                        let mut k = v.len();
-                        while k > 0 && gfx::text_width(&v[k - 1..].iter().collect::<String>(), it.px) <= avail {
-                            k -= 1;
+            if it.input != NO_EL && !it.button {
+                let inp = &web.doc.inputs[it.input as usize];
+                let focused = web.focus == Some(it.input as usize);
+                let dark = luma(page_bg) < 128;
+                let (fbg, fbd, ftx) = if dark { (0x10151f, 0x3a4458, 0xe7edf6) } else { (0xffffff, 0xb8bec9, 0x1d1d1f) };
+                match inp.kind {
+                    2 if inp.radio => {
+                        let r = it.px / 2;
+                        let (cx2, cy2) = (x + r, y + r);
+                        gfx::fill_circle(cx2, cy2, r, if inp.checked { accent() } else { fbd });
+                        gfx::fill_circle(cx2, cy2, r.saturating_sub(1), if inp.checked { accent() } else { fbg });
+                        if inp.checked {
+                            gfx::fill_circle(cx2, cy2, r * 2 / 5, OQ);
                         }
-                        let t: String = v[k..].iter().collect();
-                        let ex = gfx::draw_text(tx, ty, &t, ftx, it.px);
-                        if focused {
-                            fill_rect(ex + 1, y + 3, 2, it.h.saturating_sub(6), accent());
+                    }
+                    7 => {
+                        let c = crate::css::parse_color(&inp.value).unwrap_or(0);
+                        gfx::fill_round_rect(x, y, it.w, it.h, u / 4, fbg);
+                        gfx::round_outline(x, y, it.w, it.h, u / 4, 1, fbd);
+                        gfx::fill_round_rect(x + 3, y + 3, it.w - 6, it.h - 6, u / 6, c);
+                    }
+                    8 => {
+                        let v: f32 = inp.value.trim().parse().unwrap_or(inp.min);
+                        let t = ((v - inp.min) / (inp.max - inp.min).max(0.0001)).clamp(0.0, 1.0);
+                        let my = y + it.h / 2;
+                        gfx::fill_round_rect(x, my - 2, it.w, 4, 2, fbd);
+                        let kx = x + (t * (it.w.saturating_sub(it.h)) as f32) as usize + it.h / 2;
+                        gfx::fill_round_rect(x, my - 2, kx - x, 4, 2, accent());
+                        gfx::fill_circle(kx, my, it.h / 2, OQ);
+                        gfx::fill_circle(kx, my, it.h / 2 - 2, accent());
+                    }
+                    9 => {
+                        let v: f32 = inp.value.trim().parse().unwrap_or(0.0);
+                        let t = ((v - inp.min) / (inp.max - inp.min).max(0.0001)).clamp(0.0, 1.0);
+                        gfx::fill_round_rect(x, y, it.w, it.h, it.h / 2, fbd);
+                        let fw = ((it.w as f32) * t) as usize;
+                        if fw > 0 {
+                            gfx::fill_round_rect(x, y, fw.max(it.h), it.h, it.h / 2, if t > 0.8 { 0x2fbf5f } else { accent() });
+                        }
+                    }
+                    2 => {
+                        let b = it.px;
+                        gfx::fill_round_rect(x, y, b, b, b / 5, if inp.checked { accent() } else { fbg });
+                        gfx::round_outline(x, y, b, b, b / 5, 1, if inp.checked { accent() } else { fbd });
+                        if inp.checked {
+                            let (fx, fy, q) = (x as f32, y as f32, b as f32);
+                            seg(fx + q * 0.22, fy + q * 0.52, fx + q * 0.42, fy + q * 0.72, (q / 9.0).max(1.2), OQ);
+                            seg(fx + q * 0.42, fy + q * 0.72, fx + q * 0.8, fy + q * 0.28, (q / 9.0).max(1.2), OQ);
+                        }
+                    }
+                    6 => {
+                        gfx::fill_round_rect(x, y, it.w, it.h, u / 4, fbg);
+                        gfx::round_outline(x, y, it.w, it.h, u / 4, 1, if web.select_open == Some(it.input as usize) { accent() } else { fbd });
+                        let label = inp.options.iter().find(|o| o.0 == inp.value).map(|o| o.1.clone()).unwrap_or_default();
+                        gfx::draw_text(x + u / 3, y + (it.h - it.px) / 2, &fit_text(&label, it.w.saturating_sub(u * 3 / 2), it.px), ftx, it.px);
+                        let (ax, ay) = ((x + it.w - u * 2 / 3) as f32, (y + it.h / 2) as f32);
+                        let d = it.px as f32 / 4.0;
+                        gfx::fill_poly(&[(ax - d, ay - d * 0.5), (ax + d, ay - d * 0.5), (ax, ay + d * 0.7)], ftx);
+                    }
+                    1 => {
+                        gfx::fill_round_rect(x, y, it.w, it.h, it.h / 3, if dark { 0x3a4458 } else { 0xe8ebf0 });
+                        gfx::round_outline(x, y, it.w, it.h, it.h / 3, 1, fbd);
+                        gfx::draw_text_centered(x + it.w / 2, y + (it.h - it.px) / 2, &inp.value, ftx, it.px);
+                    }
+                    _ => {
+                        // CSS ranglari (input[type=password] { background … }) bölsa — ular
+                        let (fbg, fbd, ftx) = (inp.bg.unwrap_or(fbg), inp.bc.unwrap_or(fbd), inp.fg.unwrap_or(ftx));
+                        gfx::fill_round_rect(x, y, it.w, it.h, u / 4, fbg);
+                        gfx::round_outline(x, y, it.w, it.h, u / 4, if focused { 2 } else { 1 }, if focused { accent() } else { fbd });
+                        let shown: String = if inp.kind == 3 { inp.value.chars().map(|_| '*').collect() } else { inp.value.clone() };
+                        let tx = x + u / 3;
+                        let ty = y + (it.h - it.px) / 2;
+                        let avail = it.w.saturating_sub(u * 2 / 3);
+                        if shown.is_empty() && !focused {
+                            gfx::draw_text(tx, ty, &fit_text(&inp.placeholder, avail, it.px), mix(ftx, fbg, 140), it.px);
+                        } else {
+                            // oxiri körinsin
+                            let v: Vec<char> = shown.chars().collect();
+                            let mut k = v.len();
+                            while k > 0 && gfx::text_width(&v[k - 1..].iter().collect::<String>(), it.px) <= avail {
+                                k -= 1;
+                            }
+                            let t: String = v[k..].iter().collect();
+                            let ex = gfx::draw_text(tx, ty, &t, ftx, it.px);
+                            if focused {
+                                fill_rect(ex + 1, y + 3, 2, it.h.saturating_sub(6), accent());
+                            }
                         }
                     }
                 }
+                continue;
             }
-            continue;
-        }
-        let light = luma(page_bg) >= 128;
-        if it.button {
-            let (bf, bb) = if light { (0xe8ebf0, 0xb8bec9) } else { (0x3a4458, 0x5a6478) };
-            gfx::fill_round_rect(x, y.saturating_sub(it.px / 5), it.w.saturating_sub(u / 6), it.px * 7 / 5, it.px / 3, bf);
-            gfx::round_outline(x, y.saturating_sub(it.px / 5), it.w.saturating_sub(u / 6), it.px * 7 / 5, it.px / 3, 1, bb);
-        }
-        use crate::html::{FX_DOTTED, FX_ITALIC, FX_KBD, FX_MARK, FX_STRIKE, FX_SUB, FX_SUP, FX_UNDER};
-        let tx = if it.button || it.fx & FX_KBD != 0 { x + u / 4 } else { x };
-        let col = if it.button && !light && it.col == web_palette(&web.doc).1 { OQ } else { it.col };
-        let px = if it.fx & (FX_SUP | FX_SUB) != 0 { it.px * 3 / 4 } else { it.px };
-        let tw = it.w.saturating_sub(if it.text.ends_with(' ') { gfx::text_width(" ", px) } else { 0 });
-        if it.fx & FX_MARK != 0 {
-            fill_rect(x, y.saturating_sub(1), it.w, px + 4, if light { 0xfff1a8 } else { 0x6b5a00 });
-        }
-        if it.fx & FX_KBD != 0 {
-            gfx::fill_round_rect(x, y.saturating_sub(2), tw, px + 5, 3, if light { 0xeef0f3 } else { 0x262f40 });
-            gfx::round_outline(x, y.saturating_sub(2), tw, px + 5, 3, 1, if light { 0xb8bec9 } else { 0x4a5568 });
-        }
-        let col = if it.fx & FX_MARK != 0 && light { 0x1d1d1f } else { col };
-        let draw_one = |dx: usize| {
-            if it.mono {
-                gfx::draw_text_mono(tx + dx, y, &it.text, col, px);
-            } else {
-                gfx::draw_text(tx + dx, y, &it.text, col, px);
+            let light = luma(page_bg) >= 128;
+            if it.button {
+                let (bf, bb) = if light { (0xe8ebf0, 0xb8bec9) } else { (0x3a4458, 0x5a6478) };
+                gfx::fill_round_rect(x, y.saturating_sub(it.px / 5), it.w.saturating_sub(u / 6), it.px * 7 / 5, it.px / 3, bf);
+                gfx::round_outline(x, y.saturating_sub(it.px / 5), it.w.saturating_sub(u / 6), it.px * 7 / 5, it.px / 3, 1, bb);
             }
-        };
-        if it.fx & FX_ITALIC != 0 {
-            // Kursiv: matn gorizontal tasmalarga bölinib, yuqorisi öngga suriladi (qiyalik)
-            let bands = 4usize;
-            let bh = (px + 4).div_ceil(bands);
-            for k in 0..bands {
-                let by = y + k * bh;
-                let shift = (bands - 1 - k) * (px / 10).max(1) / 2;
-                let band = (px0, by.max(py0), pw, bh);
-                let r = match it.clip {
-                    Some((cx, cy, cw, ch)) => {
-                        let top = cy.max(sc);
-                        rect_isect(band, (px0 + cx, py0 + top - sc, cw, (cy + ch).saturating_sub(top)))
+            use crate::html::{FX_DOTTED, FX_ITALIC, FX_KBD, FX_MARK, FX_STRIKE, FX_SUB, FX_SUP, FX_UNDER};
+            let tx = if it.button || it.fx & FX_KBD != 0 { x + u / 4 } else { x };
+            let col = if it.button && !light && it.col == web_palette(&web.doc).1 { OQ } else { it.col };
+            let px = if it.fx & (FX_SUP | FX_SUB) != 0 { it.px * 3 / 4 } else { it.px };
+            let tw = it.w.saturating_sub(if it.text.ends_with(' ') { gfx::text_width(" ", px) } else { 0 });
+            if it.fx & FX_MARK != 0 {
+                fill_rect(x, y.saturating_sub(1), it.w, px + 4, if light { 0xfff1a8 } else { 0x6b5a00 });
+            }
+            if it.fx & FX_KBD != 0 {
+                gfx::fill_round_rect(x, y.saturating_sub(2), tw, px + 5, 3, if light { 0xeef0f3 } else { 0x262f40 });
+                gfx::round_outline(x, y.saturating_sub(2), tw, px + 5, 3, 1, if light { 0xb8bec9 } else { 0x4a5568 });
+            }
+            let col = if it.fx & FX_MARK != 0 && light { 0x1d1d1f } else { col };
+            let draw_one = |dx: usize| {
+                if it.ls != 0 {
+                    // letter-spacing: belgima-belgi
+                    let mut cx = (tx + dx) as isize;
+                    let mut b = [0u8; 4];
+                    for ch in it.text.chars() {
+                        let t = ch.encode_utf8(&mut b);
+                        let w = if it.mono { gfx::draw_text_mono(cx.max(0) as usize, y, t, col, px) } else { gfx::draw_text(cx.max(0) as usize, y, t, col, px) };
+                        cx = w as isize + it.ls as isize;
                     }
-                    None => band,
-                };
-                gfx::set_clip(r.0, r.1, r.2, r.3);
-                draw_one(shift);
+                } else if it.mono {
+                    gfx::draw_text_mono(tx + dx, y, &it.text, col, px);
+                } else {
+                    gfx::draw_text(tx + dx, y, &it.text, col, px);
+                }
+            };
+            if it.fx & FX_ITALIC != 0 {
+                // Kursiv: matn gorizontal tasmalarga bölinib, yuqorisi öngga suriladi (qiyalik)
+                let bands = 4usize;
+                let bh = (px + 4).div_ceil(bands);
+                for k in 0..bands {
+                    let by = y + k * bh;
+                    let shift = (bands - 1 - k) * (px / 10).max(1) / 2;
+                    let band = (px0, by.max(py0), pw, bh);
+                    let r = match it.clip {
+                        Some((cx, cy, cw, ch)) => {
+                            let top = cy.max(sc);
+                            rect_isect(band, (px0 + cx, py0 + top - sc, cw, (cy + ch).saturating_sub(top)))
+                        }
+                        None => band,
+                    };
+                    gfx::set_clip(r.0, r.1, r.2, r.3);
+                    draw_one(shift);
+                    if it.bold {
+                        draw_one(shift + 1);
+                    }
+                }
+                clip_on(it.clip);
+            } else {
+                draw_one(0);
                 if it.bold {
-                    draw_one(shift + 1);
+                    draw_one(1); // haqiqiy qalinlik: bir piksel surib qayta chiziş
                 }
             }
-            clip_on(it.clip);
-        } else {
-            draw_one(0);
-            if it.bold {
-                draw_one(1); // haqiqiy qalinlik: bir piksel surib qayta chiziş
+            let lc = mix(it.col, page_bg, 90);
+            if it.underline || it.fx & FX_UNDER != 0 || (it.link.is_some() && !it.button) {
+                fill_rect(x, y + px + 1, tw, 1, lc);
             }
-        }
-        let lc = mix(it.col, page_bg, 90);
-        if it.underline || it.fx & FX_UNDER != 0 || (it.link.is_some() && !it.button) {
-            fill_rect(x, y + px + 1, tw, 1, lc);
-        }
-        if it.fx & FX_DOTTED != 0 {
-            let mut dx = 0;
-            while dx < tw {
-                fill_rect(x + dx, y + px + 1, 1, 1, lc);
-                dx += 3;
+            if it.fx & FX_DOTTED != 0 {
+                let mut dx = 0;
+                while dx < tw {
+                    fill_rect(x + dx, y + px + 1, 1, 1, lc);
+                    dx += 3;
+                }
             }
-        }
-        if it.fx & FX_STRIKE != 0 {
-            fill_rect(x, y + px * 11 / 20, tw, 1, col);
+            if it.fx & FX_STRIKE != 0 {
+                fill_rect(x, y + px * 11 / 20, tw, 1, col);
+            }
         }
     }
     clip_on(None);

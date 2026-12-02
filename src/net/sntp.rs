@@ -156,22 +156,29 @@ pub fn sync() -> Option<u64> {
 
 /// Fon oqimi: tarmoq sozlangandan keyin sinxronlaydi, keyin har soatda yangilaydi.
 pub extern "C" fn worker(_: usize) {
-    // Tarmoq (DHCP yoki statik) tayyor bölişini kutamiz — eng köpi 60 s
-    let t0 = crate::timer::uptime_ms();
-    while !super::is_configured() && crate::timer::uptime_ms() - t0 < 60_000 {
+    // Tarmoq (DHCP yoki statik) tayyor bölişini kutamiz. Tarmoqsiz (masalan, NIC yöq) — jim
+    // kutadi: urinişning maʼnosi yöq, konsolga (seriya qobiq içiga) keraksiz xabar çiqmaydi.
+    while !super::is_configured() {
         crate::task::sleep_ms(500);
     }
+    // Xato xabari faqat birinçi marta (yoki muvaffaqiyatdan keyin) — har 5 daqiqada takrorlanmaydi
+    let mut failed_before = false;
     loop {
-        if auto() {
+        if auto() && super::is_configured() {
             match sync() {
                 Some(t) => {
+                    failed_before = false;
                     let d = crate::time::utc(t);
                     crate::println!(
                         "[ntp ] vaqt sinxronlandi: {}-{:02}-{:02} {:02}:{:02}:{:02} UTC (stratum {})",
                         d.year, d.month, d.day, d.hour, d.minute, d.second, LAST_STRATUM.load(Ordering::Relaxed)
                     );
                 }
-                None => crate::println!("[ntp ] NTP server javob bermadi ({}) — joriy soat qoladi", server_label()),
+                None if !failed_before => {
+                    failed_before = true;
+                    crate::println!("[ntp ] NTP server javob bermadi ({}) — joriy soat qoladi", server_label());
+                }
+                None => {}
             }
         }
         // Keyingi urinish: muvaffaqiyatda 1 soat, aks holda 5 daqiqa

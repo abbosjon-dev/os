@@ -64,6 +64,42 @@ pub struct Sty {
     pub valign: u8,
     // visibility: hidden / collapse — joy saqlanadi, özi çizilmaydi (meros bölib ötadi; visible bilan qaytadi)
     pub invis: bool,
+    // z-index (meros bölib ötmaydi): None — auto; faqat joylaşgan (position != static) elementlarda ta'sir qiladi
+    pub z: Option<i16>,
+    // box-sizing: border-box (meros bölib ötmaydi); false — content-box: width ga padding va çegara qöşiladi
+    pub bbox: bool,
+    // list-style-type (meros bölib ötadi): LS_* (0 — teg böyiça standart)
+    pub lst: u8,
+    // letter-spacing (meros bölib ötadi): harflar orasiga qöşiladigan CSS px (manfiy ham)
+    pub ls: f32,
+}
+
+/// list-style-type qiymatlari (`Sty::lst`).
+pub const LS_DEFAULT: u8 = 0;
+pub const LS_DISC: u8 = 1;
+pub const LS_CIRCLE: u8 = 2;
+pub const LS_SQUARE: u8 = 3;
+pub const LS_DECIMAL: u8 = 4;
+pub const LS_LOWER_ALPHA: u8 = 5;
+pub const LS_UPPER_ALPHA: u8 = 6;
+pub const LS_LOWER_ROMAN: u8 = 7;
+pub const LS_UPPER_ROMAN: u8 = 8;
+pub const LS_NONE: u8 = 9;
+
+/// list-style-type / list-style kalit sözi → LS_* (nomaʼlum — None).
+pub fn list_style(v: &str) -> Option<u8> {
+    Some(match v {
+        "disc" => LS_DISC,
+        "circle" => LS_CIRCLE,
+        "square" => LS_SQUARE,
+        "decimal" | "decimal-leading-zero" => LS_DECIMAL,
+        "lower-alpha" | "lower-latin" => LS_LOWER_ALPHA,
+        "upper-alpha" | "upper-latin" => LS_UPPER_ALPHA,
+        "lower-roman" => LS_LOWER_ROMAN,
+        "upper-roman" => LS_UPPER_ROMAN,
+        "none" => LS_NONE,
+        _ => return None,
+    })
 }
 
 /// Gradient rang töxtaşlari soni çegarasi.
@@ -97,6 +133,7 @@ impl Sty {
             flex: 0, gap: 0.0, gcols: 0, justify: 0, grow: 0.0,
             pos: 0, ins: [None; 4], float: 0, clear: 0, grad: None, shadow: None,
             h: None, minh: None, lh: 0.0, tt: 0, ws: 0, ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, cw: 0.0, ib: false, valign: 0, invis: false,
+            z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -105,7 +142,7 @@ impl Sty {
             bg: None, block: None, mt: 0.0, mb: 0.0, pad: 0.0, bw: 0.0, bc: None, radius: [0.0; 4], maxw: None, center: false,
             flex: 0, gap: 0.0, gcols: 0, justify: 0, grow: 0.0,
             pos: 0, ins: [None; 4], float: 0, clear: 0, grad: None, shadow: None, h: None, minh: None,
-            ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, ib: false, valign: 0,
+            ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, ib: false, valign: 0, z: None, bbox: false,
             ..*self
         }
     }
@@ -125,7 +162,12 @@ pub struct Compound {
     pub root: bool,   // :root — hujjat ildizi (html yoki eng yuqori element)
     pub attrs: Vec<AttrSel>,
     pub pseudo: Vec<Pseudo>,
+    pub pe: u8,       // psevdo-element: 0 — yöq, PE_BEFORE, PE_AFTER (faqat zanjirning oxirgi bölagida)
 }
+
+/// `::before` / `::after` psevdo-elementlari (`Compound::pe`).
+pub const PE_BEFORE: u8 = 1;
+pub const PE_AFTER: u8 = 2;
 
 /// [nom], [nom=q], [nom~=q], [nom^=q], [nom$=q], [nom*=q], [nom|=q] (i — registrsiz).
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -636,9 +678,25 @@ fn parse_compound(s: &str, depth: u8) -> Option<Compound> {
                 i = e + 1;
             }
             b':' => {
-                // Holatga bogʻliq / nomaʼlum psevdo-klass (:focus, ::before …) — faqat şu tanlagiç taşlanadi
+                // Holatga bogʻliq / nomaʼlum psevdo-klass (:focus, ::placeholder …) — faqat şu tanlagiç taşlanadi
                 i += 1;
+                let double = b.get(i) == Some(&b':');
+                if double {
+                    i += 1;
+                }
                 let name = ident(&mut i)?.to_ascii_lowercase();
+                // ::before / ::after (eski yozuv :before / :after ham) — psevdo-elementdan keyin
+                // faqat holat psevdo-klasslari (:hover) kelişi mumkin
+                if c.pe != 0 && !(name == "hover" && !double) {
+                    return None;
+                }
+                if matches!(name.as_str(), "before" | "after") && b.get(i) != Some(&b'(') {
+                    c.pe = if name == "before" { PE_BEFORE } else { PE_AFTER };
+                    continue;
+                }
+                if double {
+                    return None; // ::marker, ::placeholder, ::selection … qöllanmaydi
+                }
                 let arg = if b.get(i) == Some(&b'(') {
                     let e = sel_close(b, i)?;
                     let a = &s[i + 1..e];
@@ -711,7 +769,8 @@ fn parse_selectors(s: &str) -> Vec<Vec<Compound>> {
                 }
             }
         }
-        if !ch.is_empty() {
+        // psevdo-element faqat oxirgi bölakda bölişi mumkin
+        if !ch.is_empty() && ch[..ch.len() - 1].iter().all(|c| c.pe == 0) {
             out.push(ch);
         }
     }
@@ -943,7 +1002,7 @@ pub fn matches(chain: &[Compound], el: &ElRef, ancestors: &[ElRef]) -> bool {
 fn spec_c(c: &Compound) -> u32 {
     let ids = c.id.is_some() as u32;
     let cls = (c.classes.len() + c.attrs.len()) as u32 + c.hover as u32 + c.root as u32;
-    let mut s = (ids << 20) + (cls << 10) + c.tag.is_some() as u32;
+    let mut s = (ids << 20) + (cls << 10) + c.tag.is_some() as u32 + (c.pe != 0) as u32;
     for p in &c.pseudo {
         s += match p {
             Pseudo::Not(l) => l.iter().map(spec_c).max().unwrap_or(0),
@@ -1611,6 +1670,36 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 _ => s.ins = [v; 4],
             }
         }
+        "letter-spacing" => {
+            if low == "normal" || low == "initial" {
+                s.ls = 0.0;
+            } else if let Some(v) = length(&low, s.size) {
+                s.ls = v.clamp(-20.0, 50.0);
+            }
+        }
+        "z-index" => {
+            if low == "auto" {
+                s.z = None;
+            } else if let Ok(v) = low.parse::<i32>() {
+                s.z = Some(v.clamp(-9999, 9999) as i16);
+            }
+        }
+        "box-sizing" => match low.as_str() {
+            "border-box" => s.bbox = true,
+            "content-box" => s.bbox = false,
+            _ => {}
+        },
+        "list-style-type" => {
+            if let Some(t) = list_style(&low) {
+                s.lst = t;
+            }
+        }
+        "list-style" => {
+            // qisqa yozuv: tur, joylaşuv, rasm — faqat turni olamiz ("none" — belgisiz)
+            if let Some(t) = low.split_whitespace().find_map(list_style) {
+                s.lst = t;
+            }
+        }
         "float" => {
             s.float = match low.as_str() {
                 "left" | "inline-start" => 1,
@@ -1997,6 +2086,101 @@ pub fn compute(parent: &Sty, rules: &[Rule], el: &ElRef, ancestors: &[ElRef], in
 /// `compute` + maxsus xossalar: ota o'zgaruvçilaridan (`pvars`) meros oladi, öz `--nom` larini
 /// qöşadi va var() larni qiymat qöllanişidan oldin almaştiradi. Qaytaradi: uslub va bolalar uçun tóplam.
 pub fn compute_v(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[ElRef], inline: Option<&str>) -> (Sty, Vars) {
+    let (s, vars, _) = cascade(parent, pvars, rules, el, ancestors, inline, 0);
+    (s, vars)
+}
+
+/// `::before` / `::after` (`which` — PE_BEFORE / PE_AFTER) uslubi va `content` matni.
+/// `el_sty` — elementning öz hisoblangan uslubi (psevdo-element undan meros oladi).
+/// None — qoida yöq yoki `content` yöq / `none` / `normal` (psevdo-element yaratilmaydi).
+pub fn compute_pseudo(el_sty: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[ElRef], which: u8) -> Option<(Sty, String)> {
+    let (s, _, content) = cascade(el_sty, pvars, rules, el, ancestors, None, which);
+    let text = parse_content(&content?, el.attrs)?;
+    Some((s, text))
+}
+
+/// Qoidalarda `::before` / `::after` bormi (yöq bölsa psevdo-element hisoblanmaydi).
+pub fn has_pseudo(rules: &[Rule]) -> bool {
+    rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.pe != 0)))
+}
+
+/// `content` qiymati → matn: "…" / '…' (\" , \\ , \A — yangi qator, \201C — hex), attr(nom),
+/// open-quote / close-quote (“ ”), counter() — böş. `none` / `normal` — None.
+pub fn parse_content(v: &str, attrs: &[(String, String)]) -> Option<String> {
+    let v = v.trim();
+    if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("normal") || v.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let c: Vec<char> = v.chars().collect();
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if ch.is_whitespace() {
+            i += 1;
+        } else if ch == '"' || ch == '\'' {
+            i += 1;
+            while i < c.len() && c[i] != ch {
+                if c[i] == '\\' && i + 1 < c.len() {
+                    i += 1;
+                    let mut hex = String::new();
+                    while i < c.len() && hex.len() < 6 && c[i].is_ascii_hexdigit() {
+                        hex.push(c[i]);
+                        i += 1;
+                    }
+                    if hex.is_empty() {
+                        out.push(c[i]);
+                        i += 1;
+                    } else {
+                        let code = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}');
+                        out.push(code);
+                        if i < c.len() && c[i] == ' ' {
+                            i += 1; // hex escape dan keyingi bitta bo'şliq — ajratgiç
+                        }
+                    }
+                } else {
+                    out.push(c[i]);
+                    i += 1;
+                }
+            }
+            i += 1; // yopuvçi qöştirnoq
+        } else {
+            // funksiya yoki kalit söz
+            let start = i;
+            while i < c.len() && !c[i].is_whitespace() && c[i] != '(' {
+                i += 1;
+            }
+            let name: String = c[start..i].iter().collect::<String>().to_ascii_lowercase();
+            let mut arg = String::new();
+            if i < c.len() && c[i] == '(' {
+                i += 1;
+                while i < c.len() && c[i] != ')' {
+                    arg.push(c[i]);
+                    i += 1;
+                }
+                i += 1;
+            }
+            match name.as_str() {
+                "attr" => {
+                    let a = arg.trim().to_ascii_lowercase();
+                    if let Some((_, val)) = attrs.iter().find(|(k, _)| *k == a) {
+                        out.push_str(val);
+                    }
+                }
+                "open-quote" => out.push('“'),
+                "close-quote" => out.push('”'),
+                "none" | "normal" => return None,
+                _ => {} // counter(), url(), no-open-quote …
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Kaskad: `pe` — 0 (elementning özi, psevdo-element qoidalari taşlanadi) yoki PE_BEFORE / PE_AFTER
+/// (faqat şunday qoidalar). Qaytaradi: uslub, özgaruvçilar va oxirgi `content` qiymati.
+#[allow(clippy::too_many_arguments)]
+fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[ElRef], inline: Option<&str>, pe: u8) -> (Sty, Vars, Option<String>) {
     let mut s = parent.inherit();
     let inl = inline.map(parse_decls).unwrap_or_default();
     let mut decls: Vec<(&str, &str)> = Vec::new();
@@ -2006,9 +2190,13 @@ pub fn compute_v(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancesto
         if !media_ok(&r.media) {
             continue;
         }
-        if let Some(sp) = r.sel.iter().filter(|ch| matches(ch, el, ancestors)).map(|ch| specificity(ch)).max() {
+        let sel = r.sel.iter().filter(|ch| ch.last().map_or(0, |c| c.pe) == pe);
+        if let Some(sp) = sel.filter(|ch| matches(ch, el, ancestors)).map(|ch| specificity(ch)).max() {
             hits.push((!r.ua, sp, ri));
         }
+    }
+    if pe != 0 && hits.is_empty() {
+        return (s, pvars.clone(), None);
     }
     hits.sort_by_key(|h| (h.0, h.1));
     for &(_, _, ri) in &hits {
@@ -2017,8 +2205,13 @@ pub fn compute_v(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancesto
     decls.extend(inl.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let custom: Vec<(String, String)> = decls.iter().filter(|(k, _)| k.starts_with("--")).map(|(k, v)| (String::from(*k), String::from(*v))).collect();
     let vars = merge_vars(pvars, custom);
+    let mut content: Option<String> = None;
     for (k, v) in decls {
         if k.starts_with("--") {
+            continue;
+        }
+        if k == "content" {
+            content = if v.contains("var(") { subst_var(v, &vars, 0) } else { Some(String::from(v)) };
             continue;
         }
         if v.contains("var(") || v.contains("VAR(") {
@@ -2029,6 +2222,9 @@ pub fn compute_v(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancesto
             apply(&mut s, k, v, parent.size);
         }
     }
+    // box-sizing: content-box (standart) — width kontent eni: quti eni = width + padding + çegara.
+    // Maket `maxw` ni taşqi (border-box) en sifatida işlatadi.
+    content_box(&mut s);
     // bolalar uçun taxminiy konteyner eni
     let base = if parent.cw > 0.0 { parent.cw } else { viewport().0 };
     let w = match s.maxw {
@@ -2036,7 +2232,20 @@ pub fn compute_v(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancesto
         None => base,
     };
     s.cw = (w - 2.0 * (s.pad + s.bw)).max(1.0);
-    (s, vars)
+    (s, vars, content)
+}
+
+/// content-box: `width` ga ikki yondagi padding va çegarani qöşadi (px — `maxw`, foiz — `wpx` px bölagi).
+pub fn content_box(s: &mut Sty) {
+    if s.bbox {
+        return;
+    }
+    let extra = 2.0 * (s.pad.max(0.0) + s.bw);
+    match s.maxw {
+        Some((v, false)) if extra > 0.0 => s.maxw = Some((v + extra, false)),
+        Some((_, true)) if extra > 0.0 => s.wpx += extra,
+        _ => {}
+    }
 }
 
 /// camelCase (JS: `style.backgroundColor`) → kebab-case (`background-color`).
@@ -2316,7 +2525,7 @@ pub fn self_test_selectors() -> Result<usize, &'static str> {
 /// O'z-özini tekşiruv: display: inline-block, vertical-align va visibility (joy saqlanadi, meros).
 pub fn self_test_inline() -> Result<usize, &'static str> {
     let mut n = 0;
-    let rules = parse_sheet(".nav a { display: inline-block; width: 120px; padding: 6px; vertical-align: middle } .yoq { visibility: hidden }");
+    let rules = parse_sheet(".nav a { display: inline-block; box-sizing: border-box; width: 120px; padding: 6px; vertical-align: middle } .yoq { visibility: hidden }");
     let none: [String; 0] = [];
     let nav = [String::from("nav")];
     let yoq = [String::from("yoq")];
@@ -2346,5 +2555,120 @@ pub fn self_test_inline() -> Result<usize, &'static str> {
         return Err("visibility: hidden / collapse / visible xato");
     }
     n += 1;
+    Ok(n)
+}
+
+/// O'z-özini tekşiruv: z-index, box-sizing va list-style-type / list-style (yaroqsiz qiymatlar ham).
+pub fn self_test_layers() -> Result<usize, &'static str> {
+    let mut n = 0;
+    let sty = |decl: &str| {
+        let mut st = Sty::root();
+        for (k, v) in parse_decls(decl) {
+            apply(&mut st, &k, &v, 16.0);
+        }
+        content_box(&mut st);
+        st
+    };
+    // z-index
+    for (decl, z) in [("z-index:2", Some(2i16)), ("z-index:-1", Some(-1)), ("z-index:auto", None), ("z-index:3;z-index:auto", None), ("z-index:99999", Some(9999)), ("z-index:1.5", None), ("z-index:abc", None), ("z-index:4;z-index:x", Some(4))] {
+        if sty(decl).z != z {
+            return Err("z-index: qiymat notöğri öqildi");
+        }
+        n += 1;
+    }
+    if sty("z-index:5").inherit().z.is_some() {
+        return Err("z-index meros bölib ötdi");
+    }
+    // box-sizing: content-box (standart) — quti eni = width + 2·(padding + çegara)
+    if sty("width:100px;padding:10px;border:2px solid red").maxw != Some((124.0, false)) {
+        return Err("content-box: width ga padding/çegara qöşilmadi");
+    }
+    if sty("box-sizing:border-box;width:100px;padding:10px;border:2px solid red").maxw != Some((100.0, false)) {
+        return Err("border-box: taşqi en width ga teng emas");
+    }
+    let pc = sty("width:50%;padding:8px");
+    if pc.maxw != Some((50.0, true)) || pc.wpx != 16.0 || sty("box-sizing:border-box;width:50%;padding:8px").wpx != 0.0 {
+        return Err("content-box: foizli en uçun px bölagi notöğri");
+    }
+    if sty("box-sizing:padding-box;width:100px;padding:5px").maxw != Some((110.0, false)) || sty("box-sizing:border-box").inherit().bbox || sty("padding:9px").maxw.is_some() {
+        return Err("box-sizing: yaroqsiz qiymat / meros / width siz holat notöğri");
+    }
+    n += 4;
+    // list-style-type / list-style
+    for (decl, t) in [
+        ("list-style-type:square", LS_SQUARE), ("list-style-type:upper-roman", LS_UPPER_ROMAN), ("list-style-type:lower-alpha", LS_LOWER_ALPHA),
+        ("list-style:none", LS_NONE), ("list-style:circle inside", LS_CIRCLE), ("list-style:inside decimal", LS_DECIMAL),
+        ("list-style-type:qiyşiq", LS_DEFAULT), ("list-style-type:disc;list-style-type:xyz", LS_DISC), ("list-style:url(a.png)", LS_DEFAULT),
+    ] {
+        if sty(decl).lst != t {
+            return Err("list-style-type: qiymat notöğri öqildi");
+        }
+        n += 1;
+    }
+    if sty("list-style-type:upper-roman").inherit().lst != LS_UPPER_ROMAN {
+        return Err("list-style-type meros bölib ötmadi");
+    }
+    n += 1;
+    Ok(n)
+}
+
+/// O'z-özini tekşiruv: ::before / ::after (eski :before / :after), content (matn, escape, attr(),
+/// none), ::before:hover, rad etiladigan psevdo-elementlar va letter-spacing.
+pub fn self_test_pseudo() -> Result<usize, &'static str> {
+    let mut n = 0;
+    let pe_of = |sel: &str| -> Option<u8> {
+        let r = parse_sheet(&alloc::format!("{} {{ color: red }}", sel));
+        r.first().and_then(|r| r.sel.first()).and_then(|ch| ch.last()).map(|c| c.pe)
+    };
+    for (sel, want) in [
+        ("p::before", Some(PE_BEFORE)), ("a.x::after", Some(PE_AFTER)), ("li:after", Some(PE_AFTER)), (".k:before", Some(PE_BEFORE)),
+        ("a::before:hover", Some(PE_BEFORE)), ("::after", Some(PE_AFTER)), ("p::placeholder", None), ("p::before::after", None),
+        ("p::before span", None), ("p::marker", None), ("p::BEFORE", Some(PE_BEFORE)),
+    ] {
+        if pe_of(sel) != want {
+            return Err("psevdo-element tanlagiçi notöğri tahlil qilindi");
+        }
+        n += 1;
+    }
+    let attrs = [(String::from("title"), String::from("Zamin")), (String::from("data-n"), String::from("7"))];
+    for (v, want) in [
+        ("\"→ \"", Some("→ ")), ("'a' attr(title) \"!\"", Some("aZamin!")), ("\"\\201C\"", Some("“")), ("\"x\\A y\"", Some("x\ny")),
+        ("\"q\\\"q\"", Some("q\"q")), ("''", Some("")), ("none", None), ("normal", None), ("attr(yoq)", Some("")),
+        ("open-quote attr(data-n) close-quote", Some("“7”")), ("counter(c) \".\"", Some(".")), ("\"\\2014 \\00A0\"", Some("—\u{a0}")),
+    ] {
+        if parse_content(v, &attrs).as_deref() != want {
+            return Err("content qiymati notöğri öqildi");
+        }
+        n += 1;
+    }
+    // Kaskad: psevdo qoidalar elementning özi uçun qöllanmaydi; uslub elementdan meros
+    let rules = parse_sheet("p { color: #112233 } p::before { content: '» '; font-weight: bold } p:after { content: attr(title); color: #445566 } p::before:hover { content: 'H' }");
+    let el = ElRef { tag: "p", attrs: &attrs, ..ElRef::default() };
+    let root = Sty::root();
+    let st = compute(&root, &rules, &el, &[], None);
+    if st.color != Some(0x112233) || st.bold {
+        return Err("psevdo-element qoidasi elementning özi uçun qöllandi");
+    }
+    let b = compute_pseudo(&st, &no_vars(), &rules, &el, &[], PE_BEFORE).ok_or("::before hisoblanmadi")?;
+    let a = compute_pseudo(&st, &no_vars(), &rules, &el, &[], PE_AFTER).ok_or("::after hisoblanmadi")?;
+    if b.1 != "» " || !b.0.bold || b.0.color != Some(0x112233) || a.1 != "Zamin" || a.0.color != Some(0x445566) {
+        return Err("::before / ::after uslubi yoki content notöğri");
+    }
+    if compute_pseudo(&st, &no_vars(), &parse_sheet("p::before { color: red }"), &el, &[], PE_BEFORE).is_some() || !has_pseudo(&rules) || has_pseudo(&parse_sheet("p { color: red }")) {
+        return Err("content siz psevdo-element / has_pseudo notöğri");
+    }
+    n += 4;
+    // letter-spacing
+    let ls = |d: &str| {
+        let mut s = Sty::root();
+        for (k, v) in parse_decls(d) {
+            apply(&mut s, &k, &v, 16.0);
+        }
+        s
+    };
+    if ls("letter-spacing:2px").ls != 2.0 || ls("letter-spacing:0.5em").ls != 8.0 || ls("letter-spacing:-1px").ls != -1.0 || ls("letter-spacing:normal").ls != 0.0 || ls("letter-spacing:abc").ls != 0.0 || ls("letter-spacing:3px").inherit().ls != 3.0 {
+        return Err("letter-spacing notöğri");
+    }
+    n += 6;
     Ok(n)
 }

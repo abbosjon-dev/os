@@ -753,6 +753,22 @@ fn self_tests() {
         Ok(n) => println!("  [ok] CSS display: inline-block, vertical-align va visibility: hidden (joy saqlanadi, meros) ({} sinov)", n),
         Err(e) => panic!("CSS inline-block/visibility tekşiruvi yiqildi: {}", e),
     }
+    match css::self_test_layers() {
+        Ok(n) => println!("  [ok] CSS z-index, box-sizing (content-box / border-box) va list-style-type / list-style, yaroqsiz qiymatlar ({} sinov)", n),
+        Err(e) => panic!("CSS z-index/box-sizing/list-style tekşiruvi yiqildi: {}", e),
+    }
+    match gui::self_test_layers() {
+        Ok(n) => println!("  [ok] qatlam maketi: border-box taşqi en = width, content-box = width + padding, z-index çiziş tartibi (-1, 0, 1, 2), ro'yxat belgilari (I., II., none, c., ▪) ({} sinov)", n),
+        Err(e) => panic!("qatlam maket tekşiruvi yiqildi: {}", e),
+    }
+    match css::self_test_pseudo() {
+        Ok(n) => println!("  [ok] CSS ::before / ::after (:after eski yozuvi, ::before:hover), content: matn, \\ escape, \\A, attr(), quotes, none; letter-spacing ({} sinov)", n),
+        Err(e) => panic!("CSS psevdo-element tekşiruvi yiqildi: {}", e),
+    }
+    match html::self_test_pseudo() {
+        Ok(n) => println!("  [ok] psevdo-elementlar hujjatda: before → bolalar → after, havola ↗, “iqtibos”, attr(data-n), display: block blok, böş bezak bloki, letter-spacing ({} sinov)", n),
+        Err(e) => panic!("psevdo-element maket tekşiruvi yiqildi: {}", e),
+    }
     match gui::self_test_inline() {
         Ok(n) => println!("  [ok] inline-block maketi: 3 quti bir qatorda (x o'sadi), 400 px da öraş, fon/radius, visibility: hidden joyi saqlanadi ({} sinov)", n),
         Err(e) => panic!("inline-block maket tekşiruvi yiqildi: {}", e),

@@ -34,6 +34,7 @@ pub struct Span {
     pub underline: bool,
     pub input: u16, // forma maydoni (Doc::inputs indeksi) yoki NO_EL
     pub fx: u16,    // effektlar: FX_* bitlari
+    pub ls: f32,    // letter-spacing (CSS px)
 }
 
 pub const FX_ITALIC: u16 = 1;
@@ -128,6 +129,7 @@ pub struct Block {
     pub bop: u8,
     // Ichma-ich konteynerlar: eng yaqin qutidan (bgk) taşqaridagi quti ajdodlar — taşqaridan içkariga
     pub outer: Vec<Cbox>,
+    pub z: i16,                  // z-index qatlami (eng yaqin joylaşgan ajdodniki; 0 — oddiy oqim)
 }
 
 /// Konteyner (quti) xossalari: fon, çegara, padding, kenglik, chekinişlar, soya, alfa, relative siljiş.
@@ -345,8 +347,7 @@ impl Doc {
                 if new_blocks.is_empty() {
                     let mut b = tmpl.clone();
                     let sp = tmpl.spans.iter().find(|s| !s.br && s.input == NO_EL).cloned().unwrap_or(Span {
-                        text: String::new(), link: None, bold: false, code: false, br: false, color: None, size: tmpl.size, el: base_el, button: false, underline: false, input: NO_EL, fx: 0,
-                    });
+                        text: String::new(), link: None, bold: false, code: false, br: false, color: None, size: tmpl.size, el: base_el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
                     let lines: Vec<&str> = text.split('\n').collect();
                     b.spans.clear();
                     for (k, l) in lines.iter().enumerate() {
@@ -1106,6 +1107,7 @@ struct P {
     depth: u8,                       // iframe ichma-ichligi
     need: (bool, bool, bool),        // css::needs: atributlar, oldingi qöşnilar, keyingilar soni
     root_kids: Vec<Sib>,             // ildiz darajasidagi elementlar
+    pse: bool,                       // uslublarda ::before / ::after bor
     next_after: u32,                 // oçilayotgan elementdan keyingi aka-ukalar soni (oldindan körilgan)
 }
 
@@ -1264,7 +1266,9 @@ impl P {
             }
         }
         // height / min-height: eng yaqin blok darajasidagi ajdod (qator elementlari uçun e'tiborsiz)
-        let (hser, hmin, hfix) = match self.stack.iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| (o.sty.h.is_some() || o.sty.minh.is_some()) && blockish(o)) {
+        // (oqimdan taşqari — absolute/fixed/float — element çegarasidan taşqaridagi ajdod balandligi unga tegişli emas)
+        let in_flow = self.stack.iter().rposition(|o| o.sty.pos >= 2 || o.sty.float != 0).unwrap_or(0);
+        let (hser, hmin, hfix) = match self.stack[in_flow..].iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| (o.sty.h.is_some() || o.sty.minh.is_some()) && blockish(o)) {
             Some(o) => {
                 let res = |v: Option<(f32, bool)>| v.map(|(x, pc)| if pc { css::viewport().1 * x / 100.0 } else { x }).unwrap_or(0.0);
                 (o.serial, res(o.sty.h).max(res(o.sty.minh)), o.sty.h.is_some())
@@ -1276,6 +1280,8 @@ impl P {
             Some(o) => (o.serial, o.sty.ellip || st.ellip),
             None => (0, false),
         };
+        // z-index: eng yaqin joylaşgan (position != static) va z-index li ajdod — qatlam
+        let z = self.stack.iter().rev().find(|o| o.sty.pos != 0 && o.sty.z.is_some()).and_then(|o| o.sty.z).unwrap_or(0);
         let opq = |f: f32| (f.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         let op = opq(self.stack.iter().map(|o| o.sty.opacity).product());
         let bop = opq(self.stack.iter().filter(|o| o.serial <= bgk).map(|o| o.sty.opacity).product());
@@ -1306,7 +1312,7 @@ impl P {
             ibg: ib.0, ibc: ib.1, ibw: ib.2, ibwpx: ib.3, iva: ib.4, ijust: ib.5,
             oser, okind, ow, owpx, oins, pk, aser, rdx, rdy, bdx, bdy, clear: st.clear,
             hser, hmin, hfix, lh: line_factor(&st),
-            ws: st.ws, clip, ellip, op, bop, outer,
+            ws: st.ws, clip, ellip, op, bop, outer, z,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -1530,7 +1536,7 @@ impl P {
             s = text_transform(&s, st.tt, prev);
         }
         let underline = st.underline.unwrap_or(false) && link.is_some();
-        b.spans.push(Span { text: s, link, bold: st.bold, code, br: false, color: st.color, size: st.size, el, button, underline, input, fx });
+        b.spans.push(Span { text: s, link, bold: st.bold, code, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls });
     }
     /// Forma maydonini ro'yxatga oladi. `el` — tayyor element (yöq bölsa id/onclick dan yaratiladi).
     fn add_input(&mut self, kind: u8, tag: &str, value: String, el: Option<u16>) -> u16 {
@@ -1587,7 +1593,7 @@ impl P {
         let st = self.top();
         let el = self.doc.inputs[idx as usize].el;
         let b = self.cur.as_mut().unwrap();
-        b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: false, input: idx, fx: 0 });
+        b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: false, input: idx, fx: 0, ls: 0.0 });
     }
     /// Havola matni (media / iframe kartoçkalari uçun).
     /// <audio>/<video> kartoçkasi: video — poster rasmi (bölsa), audio — ijro tugmasi
@@ -1603,7 +1609,7 @@ impl P {
                 blk.src = poster;
                 blk.iw = mw;
                 blk.ih = mh;
-                blk.spans.push(Span { text: alloc::format!("▶ {}", fname), link: link.clone(), bold: false, code: false, br: false, color: None, size: 14.0, el: self.el(), button: false, underline: false, input: NO_EL, fx: 0 });
+                blk.spans.push(Span { text: alloc::format!("▶ {}", fname), link: link.clone(), bold: false, code: false, br: false, color: None, size: 14.0, el: self.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
                 self.doc.blocks.push(blk);
             }
             self.start(Kind::P);
@@ -1624,13 +1630,13 @@ impl P {
         let st = self.top();
         let el = self.el();
         if let Some(b) = self.cur.as_mut() {
-            b.spans.push(Span { text: String::from(text), link, bold: true, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: true, input: NO_EL, fx: 0 });
+            b.spans.push(Span { text: String::from(text), link, bold: true, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: true, input: NO_EL, fx: 0, ls: 0.0 });
         }
     }
     fn br(&mut self) {
         if let Some(b) = self.cur.as_mut() {
             let size = b.size;
-            b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0 });
+            b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
         }
     }
     fn open(&mut self, name: &str, tag: &str) {
@@ -1742,6 +1748,58 @@ impl P {
         }
         self.stack.push(Open { tag: String::from(name), id, classes, sty: st, el, link, serial, input: NO_EL, rspan, nb, vars, attrs, nth, after, kids: Vec::new() });
     }
+    /// `::before` / `::after` (`which`): joriy (steq tepasidagi) element uçun uslub va `content`
+    /// hisoblanadi; bor bölsa — sintetik qator içi (yoki display: block / inline-block bölsa — blok)
+    /// tugun: elementning birinçi / oxirgi bolasi. DOM ro'yxatiga (JS) qöşilmaydi.
+    fn pseudo(&mut self, which: u8) {
+        let Some(n) = self.stack.len().checked_sub(1) else { return };
+        if self.stack[n].sty.hidden {
+            return;
+        }
+        let got = {
+            let prevs: Vec<Vec<ElRef>> = (0..=n)
+                .map(|lv| {
+                    if !self.need.1 {
+                        return Vec::new();
+                    }
+                    let kids = self.kids_of(lv);
+                    let upto = (self.stack[lv].nth as usize).saturating_sub(1).min(kids.len());
+                    kids[upto.saturating_sub(512)..upto].iter().map(|s| ElRef { tag: &s.tag, id: &s.id, classes: &s.classes, attrs: &s.attrs, ..ElRef::default() }).collect()
+                })
+                .collect();
+            let refs: Vec<ElRef> = self
+                .stack
+                .iter()
+                .enumerate()
+                .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k] })
+                .collect();
+            let o = &self.stack[n];
+            css::compute_pseudo(&o.sty, &o.vars, &self.rules, &refs[n], &refs[..n], which)
+        };
+        let Some((st, text)) = got else { return };
+        if st.hidden {
+            return;
+        }
+        let tag = String::from(if which == css::PE_BEFORE { "::before" } else { "::after" });
+        let blk = st.block == Some(true) || st.ib;
+        if blk {
+            self.flush();
+        }
+        self.serial += 1;
+        let (el, vars, nb) = (self.el(), self.top_vars(), self.doc.blocks.len());
+        self.stack.push(Open { tag: tag.clone(), id: String::new(), classes: Vec::new(), sty: st, el, link: None, serial: self.serial, input: NO_EL, rspan: 1, nb, vars, attrs: Vec::new(), nth: 0, after: u32::MAX, kids: Vec::new() });
+        if !text.is_empty() {
+            // CSS matni — HTML belgilar sifatida emas (& aynan qoladi)
+            self.text(&text.replace('&', "&amp;"));
+        }
+        if blk {
+            self.flush();
+        }
+        self.close(&tag);
+        if blk {
+            self.flush();
+        }
+    }
     /// rowspan: joriy qatorda yuqoridan çozilgan kataklar uçun bo'ş joy egallovçi kataklar.
     /// `all` — qator oxiri (qolgan hamma ustunlar), aks holda faqat joriy ustundagilar.
     fn rs_fill(&mut self, all: bool) {
@@ -1785,7 +1843,7 @@ impl P {
             (b.bg, b.bgk, b.pad, b.bw, b.bc, b.radius, b.maxw, b.wpx, b.center) = (None, 0, 0.0, 0.0, None, [0.0; 4], None, 0.0, false);
             (b.grad, b.shadow) = (None, None);
             b.outer = Vec::new();
-            b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0 });
+            b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
             self.doc.blocks.push(b);
         }
     }
@@ -1815,7 +1873,7 @@ impl P {
                 let empty = !self.doc.blocks[nb.min(self.doc.blocks.len())..].iter().any(|b| b.el == el || self.doc.within(b.el, el));
                 if empty {
                     let mut b = self.new_block(Kind::P);
-                    b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el, button: false, underline: false, input: NO_EL, fx: 0 });
+                    b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
                     self.doc.blocks.push(b);
                 }
             }
@@ -1824,6 +1882,26 @@ impl P {
             self.stack.truncate(k);
         }
     }
+}
+
+/// Belgisiz ro'yxat elementi (`list-style-type: none`) — `Block::mark` dagi maxsus qiymat.
+pub const MARK_NONE: &str = "\u{0}";
+
+/// list-style-type (css::LS_*) böyiça belgi; LS_DEFAULT — None (teg böyiça: ul — •, ol — type).
+fn list_style_mark(lst: u8, n: i32) -> Option<String> {
+    let num = |ty: char| alloc::format!("{}.", list_marker(n, ty));
+    Some(match lst {
+        css::LS_DISC => String::from("•"),
+        css::LS_CIRCLE => String::from("◦"),
+        css::LS_SQUARE => String::from("▪"),
+        css::LS_DECIMAL => num('1'),
+        css::LS_LOWER_ALPHA => num('a'),
+        css::LS_UPPER_ALPHA => num('A'),
+        css::LS_LOWER_ROMAN => num('i'),
+        css::LS_UPPER_ROMAN => num('I'),
+        css::LS_NONE => String::from(MARK_NONE),
+        _ => return None,
+    })
 }
 
 /// Ro'yxat belgisi: 1, a, A, i, I turlari.
@@ -2097,8 +2175,11 @@ fn parse_doc(src: &str, extra_css: &str, depth: u8) -> Doc {
 
 fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc {
     let rules: Vec<Rule> = rules.to_vec();
-    let mut p = P { doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX };
+    let mut p = P { doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, pse: false };
     p.need = css::needs(&p.rules);
+    p.pse = css::has_pseudo(&p.rules);
+    // content: attr(…) — element atributlari saqlanişi kerak
+    p.need.0 |= p.pse && p.rules.iter().any(|r| r.decls.iter().any(|(k, v)| k == "content" && v.to_ascii_lowercase().contains("attr(")));
     p.doc.need = p.need;
     // Yaşirin <html> va <body> (teglar bölmasa ham uslublari qöllanadi)
     if implicit_body {
@@ -2146,7 +2227,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     let link = p.stack.iter().rev().find_map(|o| o.link.clone());
-                    blk.spans.push(Span { text: String::from("svg"), link, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0 });
+                    blk.spans.push(Span { text: String::from("svg"), link, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
                     p.doc.blocks.push(blk);
                 }
                 p.note_child("svg", t);
@@ -2224,6 +2305,10 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 continue;
             }
             if closing {
+                // ::after — elementning oxirgi bolasi sifatida (yopilişdan oldin)
+                if p.pse && p.stack.last().is_some_and(|o| o.tag == name) {
+                    p.pseudo(css::PE_AFTER);
+                }
                 match name.as_str() {
                     "video" | "audio" => {
                         p.close(&name);
@@ -2318,7 +2403,8 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 }
                 "ul" | "menu" => {
                     p.flush();
-                    p.lists.push((false, 0, '1', false));
+                    let start: i32 = attr(t, "start").and_then(|v| v.trim().parse().ok()).unwrap_or(1);
+                    p.lists.push((false, start - 1, '1', false));
                 }
                 "ol" => {
                     p.flush();
@@ -2339,16 +2425,22 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 "li" => {
                     let depth = p.lists.len().max(1) as u8;
                     let force = attr(t, "value").and_then(|v| v.trim().parse::<i32>().ok());
+                    let lst = p.top().lst;
                     let (n, mark) = match p.lists.last_mut() {
-                        Some((true, c, ty, rev)) => {
+                        Some((ordered, c, ty, rev)) => {
                             *c = match force {
                                 Some(v) => v,
                                 None if *rev => *c - 1,
                                 None => *c + 1,
                             };
-                            ((*c).max(1) as u16, alloc::format!("{}.", list_marker(*c, *ty)))
+                            match (list_style_mark(lst, *c), *ordered) {
+                                // list-style-type CSS da berilgan — u ustun (ol/ul farqi yöq)
+                                (Some(m), _) => ((*c).max(1) as u16, m),
+                                (None, true) => ((*c).max(1) as u16, alloc::format!("{}.", list_marker(*c, *ty))),
+                                (None, false) => (0, String::new()),
+                            }
                         }
-                        _ => (0, String::new()),
+                        _ => (0, list_style_mark(lst, 1).unwrap_or_default()),
                     };
                     p.start(Kind::Li(depth, n));
                     if let Some(b) = p.cur.as_mut() {
@@ -2442,7 +2534,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     let mut blk = p.new_block(Kind::Img);
                     blk.iw = attr(t, "width").and_then(|v| v.trim().parse().ok()).unwrap_or(300);
                     blk.ih = attr(t, "height").and_then(|v| v.trim().parse().ok()).unwrap_or(150);
-                    blk.spans.push(Span { text: String::from("canvas"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0 });
+                    blk.spans.push(Span { text: String::from("canvas"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
                     if p.doc.canvases.len() < 16 {
                         blk.src = alloc::format!("canvas:{}", p.doc.canvases.len());
                         let cv = crate::canvas::Canvas::new(p.el(), blk.iw as usize, blk.ih as usize);
@@ -2486,7 +2578,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         blk.src = src_url;
                         blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                         blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
-                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0 });
+                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
                         p.void_pos(&mut blk, "img", t);
                         p.doc.blocks.push(blk);
                     }
@@ -2563,6 +2655,10 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 }
                 _ if blockish => p.flush(),
                 _ => {}
+            }
+            // ::before — elementning birinçi bolasi sifatida (böş elementlarda yöq)
+            if !void && p.pse {
+                p.pseudo(css::PE_BEFORE);
             }
             if void {
                 p.note_child(&name, t);
@@ -2747,7 +2843,7 @@ pub fn plain(text: &str) -> Doc {
     let mut d = Doc::empty();
     d.blocks.push(Block {
         kind: Kind::Pre,
-        spans: alloc::vec![Span { text: String::from(text), link: None, bold: false, code: true, br: false, color: None, size: 14.0, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0 }],
+        spans: alloc::vec![Span { text: String::from(text), link: None, bold: false, code: true, br: false, color: None, size: 14.0, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 }],
         bg: None,
         align: 0,
         rtl: false,
@@ -2763,7 +2859,7 @@ pub fn plain(text: &str) -> Doc {
         ibg: 0, ibc: 0, ibw: None, ibwpx: 0.0, iva: 0, ijust: 0,
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
-        ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(),
+        ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0,
     });
     d
 }
@@ -3320,4 +3416,50 @@ pub fn self_test_nested() -> Result<usize, &'static str> {
         return Err("nested: qöşni bloklar bitta qutiga birlaşmadi");
     }
     Ok(n + 1)
+}
+
+/// O'z-özini tekşiruv: ::before / ::after hujjatga qöşilişi (tartib: before → bolalar → after),
+/// attr(), display: block li psevdo-blok, böş content + height bezak bloki, letter-spacing spanda.
+pub fn self_test_pseudo() -> Result<usize, &'static str> {
+    let d = parse("<style>.t::before{content:'[';color:#aa0000}.t::after{content:']'}a.ext::after{content:' ↗'}\
+        .q:before{content:open-quote}.q:after{content:close-quote}h2.b::before{content:attr(data-n) '. '}\
+        .blk::after{content:'Oxirgi blok';display:block;background:#123456}\
+        .bez::after{content:'';display:block;height:10px;background:#654321}.keng{letter-spacing:3px}</style>\
+        <p class=t>ichida <b>qalin</b></p><p><a class=ext href=x>havola</a></p><p class=q>iqtibos</p>\
+        <h2 class=b data-n=4>Sarlavha</h2><div class=blk>Asosiy</div><div class=bez>Bezak</div><p class=keng>KENG</p>");
+    let all: Vec<String> = d.blocks.iter().map(|b| b.spans.iter().map(|s| s.text.as_str()).collect::<String>()).collect();
+    let find = |t: &str| all.iter().find(|x| x.contains(t)).cloned().unwrap_or_default();
+    if find("ichida") != "[ichida qalin]" {
+        return Err("::before / ::after tartibi notöğri");
+    }
+    let red = d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text == "[").map(|s| s.color);
+    if red != Some(Some(0xaa0000)) {
+        return Err("::before uslubi (rang) qöllanmadi");
+    }
+    if find("havola") != "havola ↗" {
+        return Err("::after havolada notöğri");
+    }
+    if find("iqtibos") != "“iqtibos”" {
+        return Err(":before/:after quotes notöğri");
+    }
+    if find("Sarlavha") != "4. Sarlavha" {
+        return Err("attr() notöğri");
+    }
+    let bi = all.iter().position(|x| x == "Asosiy").ok_or("blok elementi yöq")?;
+    if all.get(bi + 1).map(|s| s.as_str()) != Some("Oxirgi blok") || d.blocks[bi + 1].bg != Some(0x123456) {
+        return Err("display: block psevdo-element alohida blok emas");
+    }
+    let zi = all.iter().position(|x| x == "Bezak").ok_or("bezak elementi yöq")?;
+    if d.blocks.get(zi + 1).map(|b| (b.bg, b.hmin > 0.0)) != Some((Some(0x654321), true)) {
+        return Err("böş content + height bezak bloki yaratilmadi");
+    }
+    if d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text.contains("KENG")).map(|s| s.ls) != Some(3.0) {
+        return Err("letter-spacing spanga ötmadi");
+    }
+    // ::before li qoidalarsiz sahifa — öçiq (tezlik), oddiy matn özgarmaydi
+    let plain = parse("<p class=t>x</p>");
+    if plain.blocks.first().map(|b| b.spans.iter().map(|s| s.text.as_str()).collect::<String>()) != Some(String::from("x")) {
+        return Err("psevdo qoidasiz sahifa özgardi");
+    }
+    Ok(8)
 }
