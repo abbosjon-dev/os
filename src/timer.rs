@@ -66,16 +66,21 @@ pub fn uptime_ms() -> u64 {
     counter() / (frequency() / 1000)
 }
 
-/// Haqiqiy vaqt manbai. Tartib: PL031 (DTB dagi `arm,pl031`) → UEFI GetTime (yuklaniş
-/// paytidagi qiymat + ARM taymer hisoblagiçi bilan ösiş) → 0 (soat yöq).
+/// Haqiqiy vaqt manbai. Tartib: PL031 (DTB dagi `arm,pl031`) → NTP (net::sntp, tarmoq
+/// orqali sinxronlanganda) → UEFI GetTime (yuklaniş paytidagi qiymat + ARM taymer
+/// hisoblagiçi bilan ösiş) → 0 (soat yöq).
 /// ACPI yölida (Netcup) DTB yaşirilgan va ACPI dan yasalgan DTB da RTC yöq — UEFI işlatiladi.
 static RTC_BASE: AtomicUsize = AtomicUsize::new(0);
 static EFI_UNIX: AtomicU64 = AtomicU64::new(0);
 static EFI_CNT: AtomicU64 = AtomicU64::new(0);
+/// NTP: oxirgi sinxronlaşdagi Unix vaqt va öşa paytdagi hisoblagiç (0 — hali yöq).
+static NTP_UNIX: AtomicU64 = AtomicU64::new(0);
+static NTP_CNT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TimeSource {
     Pl031,
+    Ntp,
     Uefi,
     None,
 }
@@ -84,6 +89,7 @@ impl TimeSource {
     pub fn name(self) -> &'static str {
         match self {
             TimeSource::Pl031 => "PL031",
+            TimeSource::Ntp => "NTP",
             TimeSource::Uefi => "UEFI",
             TimeSource::None => "yöq",
         }
@@ -113,16 +119,39 @@ pub fn configure_rtc(fdt: Option<&crate::dtb::Fdt>, efi_time: Option<(u64, u64)>
     TimeSource::None
 }
 
+/// NTP natijasini qayd qiladi (net::sntp). Bundan keyin `unix_time` uni işlatadi (PL031 bölmasa).
+pub fn set_ntp_time(unix: u64) {
+    NTP_CNT.store(counter(), Ordering::Relaxed);
+    NTP_UNIX.store(unix, Ordering::Relaxed);
+}
+
+/// Hozir qaysi manba işlatilmoqda.
+pub fn source() -> TimeSource {
+    if RTC_BASE.load(Ordering::Relaxed) != 0 {
+        TimeSource::Pl031
+    } else if NTP_UNIX.load(Ordering::Relaxed) != 0 {
+        TimeSource::Ntp
+    } else if EFI_UNIX.load(Ordering::Relaxed) != 0 {
+        TimeSource::Uefi
+    } else {
+        TimeSource::None
+    }
+}
+
 /// Hozirgi vaqt (Unix soniyalar, UTC). Soat bölmasa — 0.
 pub fn unix_time() -> u64 {
     let b = RTC_BASE.load(Ordering::Relaxed);
     if b != 0 {
         return unsafe { core::ptr::read_volatile(b as *const u32) as u64 };
     }
+    let f = frequency().max(1);
+    let n = NTP_UNIX.load(Ordering::Relaxed);
+    if n != 0 {
+        return n + counter().wrapping_sub(NTP_CNT.load(Ordering::Relaxed)) / f;
+    }
     let u = EFI_UNIX.load(Ordering::Relaxed);
     if u == 0 {
         return 0;
     }
-    let f = frequency().max(1);
     u + counter().wrapping_sub(EFI_CNT.load(Ordering::Relaxed)) / f
 }

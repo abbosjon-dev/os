@@ -2300,6 +2300,8 @@ fn desktop() {
                             let w = windows.last_mut().unwrap();
                             if w.tab == 3 {
                                 net_key(w, code, shift);
+                            } else if w.tab == 6 {
+                                time_key(code, shift);
                             } else {
                                 udlg_key(w, code, shift);
                             }
@@ -6304,14 +6306,259 @@ fn make_wallpaper(idx: usize, w: usize, h: usize) -> crate::image::Image {
     crate::image::Image { w, h, px }
 }
 
-const SETTINGS_TABS: [(&str, Color); 6] = [
+const SETTINGS_TABS: [(&str, Color); 7] = [
     ("Umumiy", 0x8a93a6),
     ("Ekran", 0x2f88ff),
     ("Övoz", 0xff375f),
     ("Tarmoq", 0x34c759),
     ("Foydalanuvçilar", 0xff9f0a),
     ("Xavfsizlik", 0xbf5af2),
+    ("Sana va vaqt", 0x64d2ff),
 ];
+
+// ---------------- Sozlamalar → Sana va vaqt (NTP, vaqt mintaqasi) ----------------
+
+/// Vaqt mintaqalari (UTC dan farq, daqiqa) va namunaviy şahar.
+const TZ_LIST: [(i32, &str); 31] = [
+    (-720, ""), (-660, ""), (-600, "Gavayi"), (-540, "Alyaska"), (-480, "Los-Anjeles"), (-420, "Denver"),
+    (-360, "Mexiko"), (-300, "Nyu-York"), (-240, "Karakas"), (-180, "San-Paulu"), (-120, ""), (-60, "Azor"),
+    (0, "London"), (60, "Berlin"), (120, "Qohira"), (180, "Moskva"), (210, "Tehron"), (240, "Dubay"),
+    (270, "Kobul"), (300, "Toşkent"), (330, "Dehli"), (345, "Katmandu"), (360, "Olmaota"), (420, "Bangkok"),
+    (480, "Pekin"), (540, "Tokio"), (570, "Adelaida"), (600, "Sidney"), (720, "Oklend"), (780, "Tonga"),
+    (840, "Kiritimati"),
+];
+
+struct TimeForm {
+    server: String,
+    focus: bool,
+    msg: Option<(String, bool)>, // (matn, xatomi)
+    loaded: bool,
+}
+
+static TFORM: crate::sync::SpinLock<TimeForm> =
+    crate::sync::SpinLock::new(TimeForm { server: String::new(), focus: false, msg: None, loaded: false });
+
+fn tz_label(m: i32) -> String {
+    let a = m.unsigned_abs();
+    let off = if a % 60 == 0 {
+        alloc::format!("UTC{}{}", if m < 0 { '−' } else { '+' }, a / 60)
+    } else {
+        alloc::format!("UTC{}{}:{:02}", if m < 0 { '−' } else { '+' }, a / 60, a % 60)
+    };
+    match TZ_LIST.iter().find(|t| t.0 == m) {
+        Some((_, c)) if !c.is_empty() => alloc::format!("{} ({})", off, c),
+        _ => off,
+    }
+}
+
+/// Geometriya: 0 — NTP almaştirgiç, 1 — server maydoni, 2 — ◀, 3 — ▶, 4 — "Hozir sinxronlaş".
+fn time_rect(win: &Window, k: usize) -> (usize, usize, usize, usize) {
+    let u = body();
+    let (_, x, y0, _) = settings_geo(win);
+    let rw = (win.x + win.w).saturating_sub(x + u);
+    let lbl = small() * 4 / 5 + u / 3; // maydon ustidagi yozuv
+    let h = u * 3 / 2;
+    let y = y0 + u * 2;
+    let y1 = y + h + u + lbl;
+    let y2 = y1 + h + u + lbl;
+    let y3 = y2 + h + u;
+    match k {
+        0 => (x, y + u / 8, u * 5 / 2, u * 5 / 4),
+        1 => (x, y1, rw.min(u * 18), h),
+        2 => (x, y2, h, h),
+        3 => (x + h + u * 11, y2, h, h),
+        _ => (x, y3, u * 9, h),
+    }
+}
+
+fn draw_time(win: &Window) {
+    let u = body();
+    let (_, x, _, _) = settings_geo(win);
+    let rw = (win.x + win.w).saturating_sub(x + u);
+    let fpx = small() * 9 / 10;
+    let lpx = small() * 4 / 5;
+    let mut f = TFORM.lock();
+    if !f.loaded {
+        f.server = crate::net::sntp::server();
+        f.loaded = true;
+    }
+    // 0) Avtomatik (NTP) almaştirgiçi
+    let auto = crate::net::sntp::auto();
+    let (sx, sy, sw, sh) = time_rect(win, 0);
+    gfx::fill_round_rect(sx, sy, sw, sh, sh / 2, if auto { accent() } else { 0x3a4458 });
+    let kr = sh / 2 - 3;
+    gfx::fill_circle(if auto { sx + sw - sh / 2 } else { sx + sh / 2 }, sy + sh / 2, kr, OQ);
+    gfx::draw_text(sx + sw + u * 2 / 3, sy + (sh - fpx) / 2, "Avtomatik (NTP orqali sinxronlaş)", OQ, fpx);
+    // 1) NTP server maydoni
+    let (fx, fy, fw, fh) = time_rect(win, 1);
+    gfx::draw_text(fx, fy - lpx - u / 4, "NTP server (Enter — saqlaş)", 0x9fb0c3, lpx);
+    gfx::fill_round_rect(fx, fy, fw, fh, u / 3, 0x0f141d);
+    gfx::round_outline(fx, fy, fw, fh, u / 3, if f.focus { 2 } else { 1 }, if f.focus { accent() } else { 0x3a4458 });
+    let t = fit_text(&f.server, fw.saturating_sub(u), fpx);
+    let ty = fy + (fh - fpx) / 2;
+    gfx::draw_text(fx + u / 2, ty, &t, OQ, fpx);
+    if f.focus {
+        let cxp = fx + u / 2 + gfx::text_width(&t, fpx) + 1;
+        fill_rect(cxp.min(fx + fw - 3), ty, 2, fpx, accent());
+    }
+    if let Some(ip) = crate::net::sntp::dhcp_server() {
+        let note = alloc::format!("DHCP server bergan: {}.{}.{}.{} (ustun)", ip[0], ip[1], ip[2], ip[3]);
+        let n = fit_text(&note, (x + rw).saturating_sub(fx + fw + u * 2 / 3), lpx);
+        gfx::draw_text(fx + fw + u * 2 / 3, fy + (fh - lpx) / 2, &n, 0x6f7f95, lpx);
+    }
+    // 2–3) Vaqt mintaqasi: ◀ [UTC+5 (Toşkent)] ▶
+    let (ax, ay, aw, ah) = time_rect(win, 2);
+    let (bx, _, _, _) = time_rect(win, 3);
+    gfx::draw_text(ax, ay - lpx - u / 4, "Vaqt mintaqasi", 0x9fb0c3, lpx);
+    for (k, arrow) in [(2usize, "‹"), (3, "›")] {
+        let (px, py, pw, ph) = time_rect(win, k);
+        fill_round_rect_a(px, py, pw, ph, ph / 2, 0xffffff, 26);
+        gfx::draw_text_centered(px + pw / 2, py + (ph - small()) / 2, arrow, OQ, small());
+    }
+    fill_round_rect_a(ax + aw + u / 3, ay, bx.saturating_sub(ax + aw + u * 2 / 3), ah, u / 3, 0xffffff, 12);
+    let tz = tz_label(time::tz_minutes());
+    gfx::draw_text_centered((ax + aw + bx) / 2, ay + (ah - fpx) / 2, &tz, OQ, fpx);
+    // 4) Hozir sinxronlaş + xabar
+    let (cx, cy, cw, ch) = time_rect(win, 4);
+    let on = crate::net::is_configured();
+    if on {
+        gfx::fill_round_rect(cx, cy, cw, ch, ch / 2, accent());
+    } else {
+        fill_round_rect_a(cx, cy, cw, ch, ch / 2, 0xffffff, 30);
+    }
+    gfx::draw_text_centered(cx + cw / 2, cy + (ch - fpx) / 2, "Hozir sinxronlaş", OQ, fpx);
+    let (mtxt, mcol) = match &f.msg {
+        Some((m, true)) => (m.clone(), 0xff6b60),
+        Some((m, false)) => (m.clone(), 0x30d158),
+        None if f.focus => (String::from("Enter — saqlaş · Esc — bekor"), 0x6f7f95),
+        None => (String::new(), 0),
+    };
+    drop(f);
+    if !mtxt.is_empty() {
+        let mx0 = cx + cw + u * 2 / 3;
+        let t = fit_text(&mtxt, (x + rw).saturating_sub(mx0), lpx);
+        gfx::draw_text(mx0, cy + (ch - lpx) / 2, &t, mcol, lpx);
+    }
+    // Joriy holat
+    let now = time::now();
+    let src = crate::timer::source();
+    let src_txt = match (src, crate::net::sntp::last_sync()) {
+        (crate::timer::TimeSource::Ntp, Some((ago, st))) => alloc::format!("NTP · {} · {} s oldin, stratum {}", crate::net::sntp::server_label(), ago, st),
+        (crate::timer::TimeSource::Pl031, _) => String::from("PL031 (apparat soati)"),
+        (crate::timer::TimeSource::Uefi, _) => String::from("UEFI GetTime (firmware soati)"),
+        (s, _) => String::from(s.name()),
+    };
+    let sync_txt = match crate::net::sntp::last_sync() {
+        Some((ago, _)) => alloc::format!("{} s oldin", ago),
+        None if !auto => String::from("öçiq"),
+        None if !on => String::from("tarmoq yöq"),
+        None => String::from("hali bölmadi"),
+    };
+    kv_table(x, cy + ch + u, rw, &[
+        ("Joriy vaqt", alloc::format!("{} ({})", time::format_datetime(&now), time::tz_name())),
+        ("Manba", src_txt),
+        ("Oxirgi NTP sinxronlaş", sync_txt),
+    ]);
+}
+
+fn time_save_msg(f: &mut TimeForm, what: &str) {
+    f.msg = Some(if crate::config::save_current() {
+        (alloc::format!("{} — diskka saqlandi", what), false)
+    } else {
+        (alloc::format!("{} — qöllandi (disk yöq, saqlanmadi)", what), false)
+    });
+}
+
+fn time_click(win: &mut Window, cx: usize, cy: usize) -> bool {
+    let hit = |k: usize| {
+        let (x, y, w, h) = time_rect(win, k);
+        cx >= x && cx < x + w && cy >= y && cy < y + h
+    };
+    let mut f = TFORM.lock();
+    let (sx, sy, _, sh) = time_rect(win, 0);
+    if hit(0) || (cy >= sy && cy < sy + sh && cx >= sx && cx < sx + body() * 16) {
+        let on = !crate::net::sntp::auto();
+        crate::net::sntp::set_auto(on);
+        if on {
+            crate::net::sntp::request_sync();
+        }
+        f.focus = false;
+        time_save_msg(&mut f, if on { "Avtomatik sinxronlaş yoqildi" } else { "Avtomatik sinxronlaş öçirildi" });
+        return true;
+    }
+    if hit(1) {
+        f.focus = true;
+        f.msg = None;
+        return true;
+    }
+    for (k, step) in [(2usize, -1isize), (3, 1)] {
+        if hit(k) {
+            let cur = time::tz_minutes();
+            let i = TZ_LIST.iter().position(|t| t.0 == cur).unwrap_or(19) as isize;
+            let n = (i + step).rem_euclid(TZ_LIST.len() as isize) as usize;
+            time::set_tz_minutes(TZ_LIST[n].0);
+            f.focus = false;
+            time_save_msg(&mut f, &alloc::format!("Mintaqa: {}", tz_label(TZ_LIST[n].0)));
+            return true;
+        }
+    }
+    if hit(4) {
+        f.focus = false;
+        f.msg = Some(if !crate::net::is_configured() {
+            (String::from("Tarmoq sozlanmagan"), true)
+        } else {
+            crate::net::sntp::request_sync();
+            (alloc::format!("Sörov yuborildi: {}", crate::net::sntp::server_label()), false)
+        });
+        return true;
+    }
+    if f.focus {
+        f.focus = false;
+        return true;
+    }
+    false
+}
+
+fn time_key(code: u16, shift: bool) {
+    let mut f = TFORM.lock();
+    if !f.focus {
+        return;
+    }
+    match code {
+        1 => {
+            f.focus = false;
+            f.server = crate::net::sntp::server();
+            f.msg = None;
+        }
+        28 => {
+            let s = String::from(f.server.trim());
+            let ok = !s.is_empty() && s.len() <= 63 && !s.starts_with(['.', '-']) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+            if !ok {
+                f.msg = Some((String::from("Server nomi notöğri (harf, raqam, '.', '-')"), true));
+                return;
+            }
+            crate::net::sntp::set_server(&s);
+            f.server = crate::net::sntp::server();
+            f.focus = false;
+            time_save_msg(&mut f, &alloc::format!("NTP server: {}", s));
+            if crate::net::sntp::auto() {
+                crate::net::sntp::request_sync();
+            }
+        }
+        14 => {
+            f.server.pop();
+            f.msg = None;
+        }
+        _ => {
+            if let Some(ch) = keycode_char(code, shift).map(|c| c.to_ascii_lowercase()).filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-') {
+                if f.server.len() < 63 {
+                    f.server.push(ch);
+                    f.msg = None;
+                }
+            }
+        }
+    }
+}
 
 /// Sozlamalar geometriyasi: (yon panel eni, mazmun x, mazmun y, qator balandligi).
 fn settings_geo(win: &Window) -> (usize, usize, usize, usize) {
@@ -6460,6 +6707,7 @@ fn draw_settings_body(win: &Window) {
         }
         3 => draw_net(win),
         4 => draw_users(win),
+        6 => draw_time(win),
         5 => {
             let items = [
                 ("W^X", "Kod — faqat öqiş, maʼlumot — bajarilmaydi"),
@@ -7212,6 +7460,7 @@ fn settings_click(win: &mut Window, cx: usize, cy: usize) -> bool {
             if let Some(f) = win.nform.as_mut() {
                 f.focus = None;
             }
+            TFORM.lock().focus = false;
             return true;
         }
     }
@@ -7225,6 +7474,9 @@ fn settings_click(win: &mut Window, cx: usize, cy: usize) -> bool {
         return true;
     }
     if win.tab == 3 && net_click(win, cx, cy) {
+        return true;
+    }
+    if win.tab == 6 && time_click(win, cx, cy) {
         return true;
     }
     if win.tab == 2 {

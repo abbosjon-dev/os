@@ -114,6 +114,10 @@ pub fn load() -> Option<Settings> {
             crate::drivers::virtio_snd::set_muted(v == "ha");
         } else if k.starts_with("tarmoq") && !in_section {
             // tarmoq rejimi va manzillari — pastda ipcfg::from_text bilan
+        } else if k == "ntp" && !in_section {
+            crate::net::sntp::set_auto(v != "yöq");
+        } else if k == "ntp_server" && !in_section {
+            crate::net::sntp::set_server(v);
         } else if k == "mintaqa" && !in_section {
             if let Ok(m) = v.parse::<i32>() {
                 crate::time::set_tz_minutes(m);
@@ -134,9 +138,11 @@ pub fn save(s: &Settings) -> bool {
         return false;
     }
     let mut text = format!(
-        "# Zamin OS sozlamalari\ntil={}\nmintaqa={}\nfon={}\nrang={}\nfon_yol={}\novoz={}\novozsiz={}\n",
+        "# Zamin OS sozlamalari\ntil={}\nmintaqa={}\nntp={}\nntp_server={}\nfon={}\nrang={}\nfon_yol={}\novoz={}\novozsiz={}\n",
         lang_code(s.lang),
         crate::time::tz_minutes(),
+        if crate::net::sntp::auto() { "ha" } else { "yöq" },
+        crate::net::sntp::server_raw(),
         UI_WALL.load(core::sync::atomic::Ordering::Relaxed),
         UI_ACCENT.load(core::sync::atomic::Ordering::Relaxed),
         UI_WALL_PATH.lock().as_str(),

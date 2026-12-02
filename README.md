@@ -794,6 +794,31 @@ Sozlamalar → Övoz da tugmaça 30 % joyida (`panel_vol.py`), diskda `ovoz=30`,
 yuklanişda 30 %, `Alt+Q` → `Tab` → `←←` bilan 20 %, panel qirralari va burçaklarida
 töq piksel yöq (`check_corners.py --quick`).
 
+### Sozlamalar → Sana va vaqt (NTP, vaqt mintaqasi)
+
+![Sana va vaqt](docs/settings-time.png)
+
+VPS larda apparat soati (PL031) yöq, UEFI `GetTime` esa xost soatiga bog'liq. Zamin OS endi vaqtni
+**tarmoq orqali** oladi — öz SNTPv4 mijozi (`src/net/sntp.rs`, RFC 4330):
+
+- UDP/123 ga 48 baytlik sörov; javobdagi *transmit timestamp* (1900 epoxasi, 32.32 kasr) → Unix
+  vaqt, yarim aylanma keçikiş qöşiladi. 2036 era çegarasi (RFC 4330 §3) töğri işlanadi;
+  stratum 0 (Kiss-o'-Death), LI=3 (sinxronlanmagan server), qisqa paket va nol vaqt rad etiladi;
+- server: DHCP **option 42** bölsa — öşa, bölmasa sozlamadagi nom (standart `pool.ntp.org`, DNS
+  orqali). Internet yöq muhitda sörov ~3 s da jim tugaydi — tizim osilib qolmaydi;
+- vaqt manbalari tartibi: **PL031 → NTP → UEFI**; muvaffaqiyatli sinxronlaşdan keyin har soatda,
+  xatoda 5 daqiqada qayta urinadi. Jurnal: `[ntp ] vaqt sinxronlandi: … UTC (stratum 2)`.
+
+Sozlamalarda yangi **Sana va vaqt** bölimi: "Avtomatik (NTP)" almaştirgiçi, NTP server maydoni
+(Enter — saqlaş va darhol sinxronlaş), vaqt mintaqasi `‹ UTC+5 (Toşkent) ›` (UTC−12 … UTC+14,
+:30/:45 li mintaqalar bilan), "Hozir sinxronlaş" tugmasi va joriy holat (vaqt, manba, oxirgi
+sinxronlaş). Hammasi diskka (`ntp=`, `ntp_server=`, `mintaqa=`) yoziladi; panel soati darhol
+yangilanadi.
+
+`verify.sh vaqt` (full içida): VPS yölida (UEFI + ACPI, PL031 yöq) xostdagi soxta SNTP server
+(`scripts/agent/fake_ntp.py`, mehmon uçun 10.0.2.2) bilan sinxronlaş (2030-01-01 00:00 UTC),
+mintaqa va server GUI dan özgartirilib diskda tekşiriladi.
+
 ### Qulf ekrani
 
 ![Qulf ekrani](docs/lockscreen.png)

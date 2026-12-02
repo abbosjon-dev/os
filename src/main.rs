@@ -196,7 +196,7 @@ pub extern "C" fn kernel_main(dtb_addr: usize) -> ! {
     heap::init();
     tprintln!(msg::HEAP_READY, heap::stats().1 >> 20);
 
-    // Haqiqiy vaqt: PL031 (DTB) → UEFI GetTime + taymer hisoblagiçi → 0
+    // Haqiqiy vaqt: PL031 (DTB) → NTP (tarmoq tayyor bölganda, net::sntp) → UEFI GetTime + taymer → 0
     let src = timer::configure_rtc(fdt.as_ref(), efi.and_then(|e| e.efi_time()));
     println!("  Vaqt manbai: {}, {} UTC", src.name(), time::format_datetime(&time::utc(timer::unix_time())));
 
@@ -302,6 +302,7 @@ pub extern "C" fn kernel_main(dtb_addr: usize) -> ! {
             net::init();
             task::spawn_kernel("dhcp", net::dhcp::worker, 0).expect("dhcp oqimi");
             task::spawn_kernel("ipv6", net::ipv6::worker, 0).expect("ipv6 oqimi");
+            task::spawn_kernel("ntp", net::sntp::worker, 0).expect("ntp oqimi");
         }
         None => tprintln!(msg::NET_NONE),
     }
@@ -650,6 +651,10 @@ fn self_tests() {
     match time::self_test() {
         Ok(n) => println!("  [ok] EFI_TIME → Unix: kabisa yil, 2038 dan keyin, oy oxiri, xato sanalar ({} sinov)", n),
         Err(e) => panic!("EFI_TIME → Unix aylantiriş tekşiruvi yiqildi: {}", e),
+    }
+    match net::sntp::self_test() {
+        Ok(n) => println!("  [ok] SNTP: sörov, javob tahlili (1970 epoxasi, kasr, 2036 era çegarasi), Kiss-o'-Death/LI=3/qisqa paket rad etildi, mintaqa siljişi ({} sinov)", n),
+        Err(e) => panic!("SNTP tekşiruvi yiqildi: {}", e),
     }
 
     // X.509: sertifikat tahlilçisi (muddat va host nomi tekşiruvi)

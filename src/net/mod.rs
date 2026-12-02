@@ -9,6 +9,7 @@ pub mod dns;
 pub mod http;
 pub mod ipcfg;
 pub mod ipv6;
+pub mod sntp;
 pub mod tcp;
 pub mod tls;
 pub mod udp;

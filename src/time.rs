@@ -31,7 +31,12 @@ fn leap(y: u64) -> bool {
 
 /// Unix soniyalar (UTC) → mahalliy sana-vaqt.
 pub fn local(unix: u64) -> DateTime {
-    utc((unix as i64 + tz_minutes() as i64 * 60).max(0) as u64)
+    local_in(unix, tz_minutes())
+}
+
+/// Berilgan mintaqada (UTC dan farq, daqiqa) — sof funksiya (self-test uçun ham).
+pub fn local_in(unix: u64, tz_min: i32) -> DateTime {
+    utc((unix as i64 + tz_min as i64 * 60).max(0) as u64)
 }
 
 /// Unix soniyalar → sana-vaqt (UTC, mintaqasiz).

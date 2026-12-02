@@ -28,7 +28,7 @@ fn build(xid: u32, msg_type: u8, requested: Option<Ip>, server: Option<Ip>) -> V
         p.extend_from_slice(&s);
     }
     // Sörov: netmask, router, DNS
-    p.extend_from_slice(&[55, 3, 1, 3, 6]);
+    p.extend_from_slice(&[55, 4, 1, 3, 6, 42]); // niqob, şlyuz, DNS, NTP
     p.push(255); // oxiri
     p
 }
@@ -39,6 +39,7 @@ struct Offer {
     gateway: Ip,
     mask: Ip,
     dns: Ip,
+    ntp: Ip,
 }
 
 fn parse(p: &[u8], xid: u32) -> Option<(u8, Offer)> {
@@ -46,7 +47,7 @@ fn parse(p: &[u8], xid: u32) -> Option<(u8, Offer)> {
         return None;
     }
     let yiaddr: Ip = p[16..20].try_into().ok()?;
-    let mut o = Offer { ip: yiaddr, server: [0; 4], gateway: [0; 4], mask: [255, 255, 255, 0], dns: [0; 4] };
+    let mut o = Offer { ip: yiaddr, server: [0; 4], gateway: [0; 4], mask: [255, 255, 255, 0], dns: [0; 4], ntp: [0; 4] };
     let mut msg_type = 0;
     let mut i = 240;
     while i + 2 <= p.len() {
@@ -61,6 +62,7 @@ fn parse(p: &[u8], xid: u32) -> Option<(u8, Offer)> {
             1 if len >= 4 => o.mask = val[..4].try_into().unwrap(),
             3 if len >= 4 => o.gateway = val[..4].try_into().unwrap(),
             6 if len >= 4 => o.dns = val[..4].try_into().unwrap(),
+            42 if len >= 4 => o.ntp = val[..4].try_into().unwrap(),
             _ => {}
         }
         i += 2 + len;
@@ -91,6 +93,7 @@ pub fn configure() -> bool {
             let Some((_, _, data)) = udp::recv_wait(CLIENT_PORT, 1000) else { break };
             if let Some((5, ack)) = parse(&data, xid) {
                 udp::unbind(CLIENT_PORT);
+                super::sntp::set_dhcp_server(ack.ntp);
                 return super::apply_dhcp(ack.ip, ack.gateway, ack.mask, ack.dns);
             }
         }

@@ -463,7 +463,9 @@
       "id": "T58",
       "title": "VPS + Sozlamalar → Sana va vaqt: SNTP bilan sinxronlash va vaqt mintaqasini tanlash",
       "detail": "VPS da PL031 yo'q, UEFI GetTime esa noaniq bo'lishi mumkin. Yangi src/net/sntp.rs: UDP/123 orqali SNTPv4 so'rovi (RFC 4330, 48 bayt), javobdagi transmit timestamp → Unix vaqt (1900 epoxa, 32.32 kasr), stratum va leap tekshiruvi. Server: DHCP option 42 bo'lsa o'sha, bo'lmasa sozlamadagi nom (standart pool.ntp.org, mavjud DNS orqali). Natija src/timer.rs dagi manba tartibiga 'NTP' sifatida qo'shiladi (PL031 → NTP → UEFI) va keyin har soatda yangilanadi. Sozlamalar ilovasiga 'Sana va vaqt' bo'limi qo'shiladi: joriy vaqt va manba (PL031/UEFI/NTP), 'Avtomatik (NTP)' almashtirgichi, NTP server maydoni, vaqt mintaqasi ro'yxati (UTC−12…UTC+14, standart Toshkent UTC+5). Sozlamalar diskka (config.rs) saqlanadi; panel soati va fayl vaqtlari darhol yangilanadi. Qabul mezoni: self-test '[ok] SNTP' tayyor javob paketini tahlil qiladi (epoxa o'tishi, 2036 era chegarasi, stratum 0 = KoD rad etiladi, noto'g'ri uzunlik) va mintaqa o'zgarganda vaqt siljishini tekshiradi; verify.sh full o'tadi. Internet yo'q muhitda NTP so'rovi vaqt chegarasi bilan jim tugashi kerak (osilib qolmasin). Sozlamalar → Sana va vaqt bo'limining skrinshoti docs/ ga qo'shiladi.",
-      "batch": 9
+      "batch": 9,
+      "status": "done",
+      "done_at": "2026-12-02T23:10:06"
     },
     {
       "id": "T59",

@@ -408,6 +408,41 @@ fi
 if [ "$MODE" = "tarmoq" ]; then
     net_test; exit $?
 fi
+# --- Sozlamalar → Sana va vaqt: mintaqa ‹ › , NTP server maydoni, NTP almaştirgiç → disk ---
+vaqt_test() {
+    local kernel=${CARGO_TARGET_DIR:-target}/aarch64-unknown-none-softfloat/debug/kernel
+    local d=$LOG_DIR/vaqt; mkdir -p "$d" /tmp/claude-0; rm -f "$d"/*.png "$d"/*.log
+    # Soxta SNTP server (xostda UDP/123; mehmon uni 10.0.2.2 da köradi) — 2030-01-01 00:00:00 UTC
+    python3 scripts/agent/fake_ntp.py 123 1893456000 "$d/ntp-server.log" >"$d/ntp-server.err" 2>&1 &
+    local ntpd=$!
+    sleep 0.5
+    kill -0 $ntpd 2>/dev/null || { echo "FAIL vaqt: soxta NTP server UDP/123 ni oça olmadi ($(tail -1 "$d/ntp-server.err"))"; return 1; }
+    # VPS yöli (UEFI + ACPI, PL031 yöq — Netcup kabi): mintaqa Toşkent (+5) → › Dehli → › Katmandu → ‹ Dehli;
+    # server maydoniga 10.0.2.2 (Enter — saqlaş va darhol sinxronlaş); NTP öçirib-yoqiş
+    local f="@settings;w,2;@set_tab6;w,1;@time_tz_next;w,1;@time_tz_next;w,1;@time_tz_prev;w,1;@time_field;bs,30;t,10.0.2.2;kp,ret;w,1;@time_auto;w,1;@time_auto;w,12;m,@park"
+    CLICKS="w,8;$f" timeout 300 python3 scripts/agent/shot.py "$kernel" "$d/vaqt.png" fresh --vps >"$d/shot.log" 2>&1
+    kill $ntpd 2>/dev/null; wait $ntpd 2>/dev/null
+    local l=$d/vaqt.png.log
+    [ -s "$d/vaqt.png" ] || { echo "FAIL vaqt: surat olinmadi (qarang $d/shot.log)"; return 1; }
+    grep -qaiE 'panic|yiqildi' "$l" && { echo "FAIL vaqt: $(grep -aiE -m1 'panic|yiqildi' "$l" | cut -c1-200)"; return 1; }
+    grep -qaE "\[ok\] SNTP: .*\([0-9]+ sinov\)" "$l" || { echo "FAIL vaqt: SNTP self-test yöq"; return 1; }
+    grep -qa 'Vaqt manbai: UEFI' "$l" || { echo "FAIL vaqt: VPS yölida boşlang'iç manba UEFI emas"; return 1; }
+    # standart server (pool.ntp.org) — internetsiz muhitda osilmasdan "javob bermadi" bilan tugaydi
+    grep -qaE '\[ntp \] (NTP server javob bermadi \(pool\.ntp\.org\)|vaqt sinxronlandi)' "$l" || { echo "FAIL vaqt: NTP oqimi standart server bilan natija yozmadi (osilib qoldimi?)"; return 1; }
+    grep -qaE '\[ntp \] vaqt sinxronlandi: 2030-01-01 00:00:0[0-2] UTC \(stratum 2\)' "$l" || { echo "FAIL vaqt: 10.0.2.2 dagi NTP server bilan sinxronlanmadi (qarang $l)"; return 1; }
+    [ -s "$d/ntp-server.log" ] || { echo "FAIL vaqt: NTP serverga sörov kelmadi"; return 1; }
+    python3 - /tmp/claude-0/shot-disk.img <<'PY' || { echo "FAIL vaqt: sozlama diskka yozilmadi (mintaqa=330, ntp=ha, ntp_server=10.0.2.2 kutilgan)"; return 1; }
+import sys
+t = open(sys.argv[1], "rb").read(17 * 512)[512:].split(b"\0")[0].decode()
+need = ["mintaqa=330", "ntp=ha", "ntp_server=10.0.2.2"]
+sys.exit(0 if all(n in t.splitlines() for n in need) else 1)
+PY
+    cp "$d/vaqt.png" docs/settings-time.png
+    echo "OK vaqt: SNTP self-test; VPS (UEFI, PL031 yöq): pool.ntp.org — internetsiz jim tugadi, Sozlamalar → Sana va vaqt: server 10.0.2.2 → NTP 2030-01-01 00:00 UTC (stratum 2), mintaqa ›,›,‹ → UTC+5:30, NTP öçir/yoq → diskka"
+}
+if [ "$MODE" = "vaqt" ]; then
+    vaqt_test; exit $?
+fi
 if [ "$MODE" = "pci" ]; then
     pci_test; exit $?
 fi
@@ -605,6 +640,9 @@ ipv6_test || exit 1
 
 # --- Statik IPv4 + IPv6 (Sozlamalar → Tarmoq) ---
 net_test || exit 1
+
+# --- Sana va vaqt: SNTP, vaqt mintaqasi (Sozlamalar) ---
+vaqt_test || exit 1
 
 # --- DTB + virtio-pci (GICv2/GICv3) ---
 pci_test || exit 1

@@ -120,6 +120,18 @@ def metrics(w, h):
     g["svol_track"] = (vtx, vty, vtw, max(u // 3, 4))
     g["svol_kr"] = u * 2 // 3
     g["set_tab2"] = (sx + sbw // 2, sy + title_h + u // 2 + 2 * ih + ih // 2)
+    # Sozlamalar → Sana va vaqt (gui.rs time_rect): NTP almaştirgiç, server maydoni, mintaqa ‹ ›, sinxronlaş
+    g["set_tab6"] = (sx + sbw // 2, sy + title_h + u // 2 + 6 * ih + ih // 2)
+    lbl, th = small * 4 // 5 + u // 3, u * 3 // 2
+    ty = y0 + u * 2
+    ty1 = ty + th + u + lbl
+    ty2 = ty1 + th + u + lbl
+    ty3 = ty2 + th + u
+    g["time_auto"] = (cx + u * 5 // 4, ty + u // 8 + u * 5 // 8)
+    g["time_field"] = (cx + u * 2, ty1 + th // 2)
+    g["time_tz_prev"] = (cx + th // 2, ty2 + th // 2)
+    g["time_tz_next"] = (cx + th + u * 11 + th // 2, ty2 + th // 2)
+    g["time_sync"] = (cx + u * 9 // 2, ty3 + th // 2)
     # Menyu panelidagi holat belgilari (gui.rs status_rx / status_x): 0 batareya, 1 karnay, 2 Wi-Fi
     sm = small
     wd = max(text_width(d, sm) for d in ("Duş", "Seş", "Çor", "Pay", "Jum", "Şan", "Yak"))
