@@ -455,7 +455,9 @@
       "id": "T57",
       "title": "VPS: katta RAM (-m 8G) va ko'p yadro (-smp 8) da UEFI+ACPI yuklanishini tekshirish va tuzatish",
       "detail": "Netcup ARM VPS larda bir necha GiB RAM va 4+ vCPU bo'ladi, lekin barcha sinovlar -m 512M/1G da ishlaydi. src/main.rs:146-153 (EFI ram_lo/ram_hi → bitta hudud), src/memory/frame.rs (bitmap yadro oxiriga yoziladi: 8 GiB uchun ~256 KiB), src/memory/mmu.rs (1 GiB bloklar, IOREMAP_FIRST=128) va src/efi.rs dagi xotira xaritasi bilan ishlashni ko'rib chiqish. EFI xaritasidagi RAM teshiklari va 4 GiB dan yuqoridagi hududlar band/bo'sh deb to'g'ri belgilanishi, bitmap esa EFI runtime/ACPI hududlari ustiga tushmasligi kerak. Kernel heap va Tizim monitori umumiy xotirani to'g'ri ko'rsatsin. PSCI CPU_ON 8 ta yadroni ham ishga tushirsin (MADT dagi MPIDR lar). verify.sh vps ga yangi konfiguratsiya qo'shish: UEFI + ACPI + GICv3, -m 8G -smp 8, virtio-*-pci. Qabul mezoni: jurnalda 'RAM … 8192 MiB' va 8 ta yadro chiqadi, barcha [test] lar [ok], frame allokatori self-testi 4 GiB dan yuqoridagi sahifani ajratib/bo'shatib, unga yozib/o'qib tekshiradi, til tanlash ekranigacha yetadi; verify.sh full o'tadi.",
-      "batch": 9
+      "batch": 9,
+      "status": "done",
+      "done_at": "2026-12-02T22:26:53"
     },
     {
       "id": "T58",

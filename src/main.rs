@@ -182,7 +182,8 @@ pub extern "C" fn kernel_main(dtb_addr: usize) -> ! {
     mmu::enable_pan();
 
     // 3) Fizik sahifa allokatori
-    frame::init(ram_start, ram_size, kend);
+    let avoid = efi.map_or(&[][..], |e| &e.reserved[..e.reserved_count as usize]);
+    frame::init(ram_start, ram_size, kend, avoid);
     if let Some(e) = efi {
         for &[a, b] in &e.reserved[..e.reserved_count as usize] {
             frame::reserve(a as usize, b as usize);
@@ -677,6 +678,13 @@ fn self_tests() {
     match drivers::virtio_scsi::self_test() {
         Ok(n) => println!("  [ok] virtio-scsi CDB: READ/WRITE(10) va (16) LBA/uzunlik maydonlari, LUN manzili, sense kaliti ({} sinov)", n),
         Err(e) => panic!("virtio-scsi CDB sinovi yiqildi: {}", e),
+    }
+
+    // Katta RAM: 4 GiB dan yuqoridagi fizik sahifa (Netcup VPS: 4–8 GiB)
+    match frame::self_test_high() {
+        Ok(Some(pa)) => println!("  [ok] frame allokatori: 4 GiB dan yuqoridagi sahifa {:#x} ajratildi, yozildi/öqildi, böşatildi (nollandi)", pa),
+        Ok(None) => println!("  [ok] frame allokatori: RAM 4 GiB gaça — yuqori hudud sinovi kerak emas"),
+        Err(e) => panic!("frame allokatori (4 GiB dan yuqori) yiqildi: {}", e),
     }
 
     // JavaScript interpretatori va HTML/CSS tahlilçisi

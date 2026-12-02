@@ -32,17 +32,17 @@ SECTIONS
         __bss_end = .;
     }
 
-    /* Yuklaniş steklari (har bir yadroning PID 0 vazifasi): 4 ta 64 KiB oyna,
+    /* Yuklaniş steklari (har bir yadroning PID 0 vazifasi): 8 ta 64 KiB oyna,
        64 KiB ga tekislangan; har birida faqat yuqori 32 KiB işlatiladi. Stek
        körsatkiçi oynaning pastki 4 KiB iga tuşsa — stek töldi (qarang: arch/vectors.s). */
     . = ALIGN(0x10000);
     __boot_stacks = .;
-    . += 4 * 0x10000;
+    . += 8 * 0x10000;
 
     /* Favqulodda steklar (har bir yadroga): yadro steki tölganda xato şu yerda işlanadi. */
     . = ALIGN(0x10000);
     __emergency_stacks = .;
-    . += 4 * 0x10000;
+    . += 8 * 0x10000;
 
     /* EFI yuklovçi maʼlumotlari (qarang: efi.rs): .bss dan taşqarida — `_start` nollamaydi. */
     . = ALIGN(0x1000);

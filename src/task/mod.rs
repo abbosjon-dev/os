@@ -26,8 +26,9 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 pub type Pid = usize;
 
 const MAX_TASKS: usize = 64;
-/// Eng köp protsessor yadrolari (QEMU virt: -smp 4).
-pub const MAX_CPUS: usize = 4;
+/// Eng köp protsessor yadrolari (Netcup ARM VPS: 8 vCPU gaça). linker.ld dagi
+/// __boot_stacks/__emergency_stacks va arch/vectors.s dagi `and #7` bilan mos bölişi şart.
+pub const MAX_CPUS: usize = 8;
 const KSTACK_PAGES: usize = 15; // 60 KiB (JS interpretatori kabi çuqur rekursiya uçun)
 /// Stek oynasi: 64 KiB (eng pastki 4 KiB — qörğon sahifa). Qarang: arch/vectors.s
 const KSTACK_WINDOW: usize = 64 * 1024;

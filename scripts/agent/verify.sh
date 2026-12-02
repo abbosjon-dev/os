@@ -60,9 +60,10 @@ fi
 #   4-parametr CPU (standart max): neoverse-n1 — Netcup ARM (Ampere Altra) ga öxşaş, v8.2:
 #   RNDR/PAuth/BTI/MTE yöq — yadro 'max' imkoniyatlariga yaşirin tayanmasligi tekşiriladi.
 vps_test() {
-    local g=${1:-3} smp=${2:-4} mx=${3:-} cpu=${4:-max}
+    local g=${1:-3} smp=${2:-4} mx=${3:-} cpu=${4:-max} mem=${5:-1G}
     local tag="GICv$g, $smp CPU${mx:+, ${mx#,}}"
     [ "$cpu" = max ] || tag="$tag, -cpu $cpu"
+    [ "$mem" = 1G ] || tag="$tag, $mem RAM"
     local kernel=${CARGO_TARGET_DIR:-target}/aarch64-unknown-none-softfloat/debug/kernel
     local fw="" f
     for f in /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/AAVMF/AAVMF_CODE.fd; do
@@ -70,7 +71,7 @@ vps_test() {
     done
     [ -n "$fw" ] || { echo "SKIP vps: UEFI firmware yöq (qemu-efi-aarch64)"; return 2; }
     local esp sys log=$LOG_DIR/verify-vps.log
-    [ "$g$smp$mx$cpu" = 34max ] || log=$LOG_DIR/verify-vps-gic$g-smp$smp${mx//[^a-z]/}${cpu/#max/}.log
+    [ "$g$smp$mx$cpu$mem" = 34max1G ] || log=$LOG_DIR/verify-vps-gic$g-smp$smp${mx//[^a-z]/}${cpu/#max/}${mem/#1G/}.log
     esp=$(mktemp /tmp/zamin-esp-XXXX.img); sys=$(mktemp /tmp/zamin-vps-XXXX.img)
     if ! sh scripts/efi/mkesp.sh "$kernel" "$esp" >"$LOG_DIR/verify-mkesp.log" 2>&1; then
         echo "FAIL vps ($tag): ESP yasalmadi ($(tail -1 "$LOG_DIR/verify-mkesp.log"))"; rm -f "$esp" "$sys"; return 1
@@ -80,7 +81,7 @@ vps_test() {
     local fifo; fifo=$(mktemp -u /tmp/zamin-vps-in-XXXX); mkfifo "$fifo"
     sleep 200 >"$fifo" &
     local holder=$!
-    timeout 150 qemu-system-aarch64 -machine virt,gic-version=$g$mx -cpu "$cpu" -m 1G -smp $smp -nographic \
+    timeout 150 qemu-system-aarch64 -machine virt,gic-version=$g$mx -cpu "$cpu" -m "$mem" -smp $smp -nographic \
         -bios "$fw" \
         -drive "file=$esp,if=none,format=raw,id=esp" -device virtio-blk-pci,drive=esp,bootindex=0 \
         -drive "file=$sys,if=none,format=raw,id=sys" -device virtio-blk-pci,drive=sys \
@@ -122,6 +123,9 @@ vps_test() {
             elif ! grep -qaE '  CPU: MIDR 0x[0-9a-f]+ .*ID_AA64: PAN' "$log"; then res="FAIL vps ($tag): ID_AA64* hisoboti yöq"
             elif [ "$cpu" = neoverse-n1 ] && ! grep -qaE 'CPU: MIDR 0x414fd0c[0-9a-f] \(Neoverse-N1\).*RNDR yöq, PAuth yöq, BTI yöq, MTE yöq' "$log"; then res="FAIL vps ($tag): Neoverse-N1 ID_AA64* imkoniyatlari kutilganidek emas"
             elif [ "$cpu" = neoverse-n1 ] && ! grep -qaE '\[ok\]' "$log"; then res="FAIL vps ($tag): self-test [ok] yöq"
+            elif [ "$mem" = 8G ] && ! grep -qaE '\[mem \] RAM: 0x40000000\.\.0x240000000 \(8192 MiB\)' "$log"; then res="FAIL vps ($tag): 8 GiB RAM töliq aniqlanmadi"
+            elif [ "$mem" = 8G ] && ! grep -qaE 'frame allokatori: 4 GiB dan yuqoridagi sahifa 0x[0-9a-f]{9} ajratildi' "$log"; then res="FAIL vps ($tag): 4 GiB dan yuqoridagi sahifa sinovi ötmadi"
+            elif [ "$mem" = 8G ] && ! grep -qaE "SGI: ($((smp - 1))|$smp) ta yadro" "$log"; then res="FAIL vps ($tag): kamida $((smp - 1)) ta yadro SGI qabul qilmadi"
             else res="OK vps ($tag): UEFI (BOOTAA64.EFI) → $(if [ -z "$mx" ]; then echo "ACPI (MADT, GTDT, SPCR, MCFG)"; else echo DTB; fi) → GICv$g (taymer, SGI, seriya klaviatura), virtio-pci (blk, net, gpu, input), sozlaş ekrani ($(grep -acE '\[ok\]|— OK' "$log") self-test)"; fi
             break
         fi
@@ -141,6 +145,7 @@ vps_all() {
     vps_test 2 2 || return 1
     vps_test 3 4 ",acpi=off" || return 1
     vps_test 3 4 "" neoverse-n1 || return 1
+    vps_test 3 8 "" max 8G || return 1      # Netcup: 4–8 GiB, 4–8 vCPU
     vps_usb_test || return 1
     vps_gop_test || return 1
     obraz_test scsi || return 1

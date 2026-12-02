@@ -1119,7 +1119,7 @@ Hisob buyruqlari: `kimman` (kimligingiz), `parol` (parolni özgartiriş),
 
 ## Köp yadrolilik (SMP)
 
-Zamin OS protsessorning barça yadrolarini işlatadi (`cargo run` — 4 ta yadro):
+Zamin OS protsessorning barça yadrolarini işlatadi (`cargo run` — 4 ta yadro, eng köpi **8 ta**):
 
 - birinçi yadro tizimni tayyorlab, qolganlarini PSCI `CPU_ON` bilan uyğotadi; har bir yadro öz
   MMU, PAN, istisnolar vektori, GIC interfeysi va taymerini sozlaydi;
@@ -1131,6 +1131,20 @@ Zamin OS protsessorning barça yadrolarini işlatadi (`cargo run` — 4 ta yadro
 - konsol qulfi — bir neçta yadro yozsa ham qatorlar aralaşmaydi.
 
 `jarayonlar` buyruği har bir işlayotgan vazifa qaysi yadroda ekanini (CPU) körsatadi.
+
+### Katta VPS: 8 GiB RAM va 8 vCPU
+
+Netcup ARM VPS larida bir neçta GiB RAM va 4–8 vCPU böladi. `verify.sh vps` ularni
+UEFI + ACPI + GICv3 da `-m 8G -smp 8` bilan ham tekşiradi:
+
+- 8 ta yadro: har biriga öz yuklaniş va favqulodda steki (`linker.ld`), qörğon qoidasi
+  (`arch/vectors.s`, `and #7`), `task::MAX_CPUS = 8`; MADT dagi 8 ta MPIDR PSCI `CPU_ON` bilan
+  uyğotiladi, SGI barçasiga yetadi;
+- 8 GiB: jurnalda `[mem ] RAM: 0x40000000..0x240000000 (8192 MiB)`; RAM 1 GiB bloklar bilan
+  xaritalanadi, sahifa bitmapi (8 GiB uçun 256 KiB) yadrodan keyin — lekin EFI runtime / ACPI
+  band hududlari ustiga **tuşmaydi** (`frame::bitmap_place`);
+- self-test 4 GiB dan yuqoridagi fizik sahifani ajratib, unga yozib/öqib, böşatadi (nollanadi):
+  `[ok] frame allokatori: 4 GiB dan yuqoridagi sahifa 0x23ffff000 …`.
 
 ## Tarmoq
 

@@ -93,7 +93,7 @@ save_\kind:
 stack_overflow:
     msr     tpidr_el1, x0
     mrs     x0, mpidr_el1
-    and     x0, x0, #3
+    and     x0, x0, #7              // 8 ta yadro (task::MAX_CPUS)
     add     x0, x0, #1
     lsl     x0, x0, #16
     mov     sp, x0
