@@ -1395,49 +1395,8 @@ impl Engine {
                     break;
                 }
             },
-            Stmt::For(init, cond, upd, body) => {
-                let fe = new_env(Some(env.clone()));
-                if let Some(i) = init {
-                    self.exec(i, &fe, doc)?;
-                }
-                loop {
-                    if let Some(c) = cond {
-                        if !self.eval(c, &fe, doc)?.truthy() {
-                            break;
-                        }
-                    }
-                    // har aylanişda yangi muhit (yopilmalar uçun let semantikasi)
-                    let it = new_env(Some(fe.clone()));
-                    match self.exec(body, &it, doc) {
-                        Err(Ctl::Brk) => break,
-                        Err(Ctl::Cont) | Ok(_) => {}
-                        Err(e) => return Err(e),
-                    }
-                    if let Some(u) = upd {
-                        self.eval(u, &fe, doc)?;
-                    }
-                }
-            }
-            Stmt::ForOf(n, it, body, of) => {
-                let coll = self.eval(it, env, doc)?;
-                let items: Vec<Value> = match (&coll, of) {
-                    (Value::Arr(a), true) => a.borrow().clone(),
-                    (Value::Arr(a), false) => (0..a.borrow().len()).map(|i| Value::str(&num_str(i as f64))).collect(),
-                    (Value::Str(s), true) => s.chars().map(|c| Value::str(&c.to_string())).collect(),
-                    (Value::Obj(o), false) => o.borrow().iter().map(|(k, _)| Value::str(k)).collect(),
-                    (Value::Obj(o), true) => o.borrow().iter().map(|(_, v)| v.clone()).collect(),
-                    _ => Vec::new(),
-                };
-                for v in items {
-                    let e2 = new_env(Some(env.clone()));
-                    e2.borrow_mut().vars.push((n.clone(), v));
-                    match self.exec(body, &e2, doc) {
-                        Err(Ctl::Brk) => break,
-                        Err(Ctl::Cont) | Ok(_) => {}
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
+            Stmt::For(init, cond, upd, body) => self.exec_for(init.as_deref(), cond.as_ref(), upd.as_ref(), body, env, doc)?,
+            Stmt::ForOf(n, it, body, of) => self.exec_for_of(n, it, body, *of, env, doc)?,
             Stmt::Block(b) => {
                 let e2 = new_env(Some(env.clone()));
                 self.exec_block(b, &e2, doc)?;
@@ -1456,25 +1415,79 @@ impl Engine {
                 let v = self.eval(e, env, doc)?;
                 return Err(Ctl::Throw(v));
             }
-            Stmt::Try(body, catch, fin) => {
-                let e2 = new_env(Some(env.clone()));
-                let r = self.exec_block(body, &e2, doc);
-                let r = match (r, catch) {
-                    (Err(Ctl::Throw(v)), Some((n, cb))) => {
-                        let e3 = new_env(Some(env.clone()));
-                        e3.borrow_mut().vars.push((n.clone(), v));
-                        self.exec_block(cb, &e3, doc)
-                    }
-                    (r, _) => r,
-                };
-                if !fin.is_empty() {
-                    let e4 = new_env(Some(env.clone()));
-                    self.exec_block(fin, &e4, doc)?;
-                }
-                r?;
-            }
+            Stmt::Try(body, catch, fin) => self.exec_try(body, catch.as_ref(), fin, env, doc)?,
         }
         Ok(Value::Undef)
+    }
+
+    // --- exec yordamçilari: sikllar va try alohida, `exec` ramkasi kiçik qolsin (rekursiya).
+    #[inline(never)]
+    fn exec_for(&mut self, init: Option<&Stmt>, cond: Option<&Expr>, upd: Option<&Expr>, body: &Stmt, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+            let fe = new_env(Some(env.clone()));
+            if let Some(i) = init {
+                self.exec(i, &fe, doc)?;
+            }
+            loop {
+                if let Some(c) = cond {
+                    if !self.eval(c, &fe, doc)?.truthy() {
+                        break;
+                    }
+                }
+                // har aylanişda yangi muhit (yopilmalar uçun let semantikasi)
+                let it = new_env(Some(fe.clone()));
+                match self.exec(body, &it, doc) {
+                    Err(Ctl::Brk) => break,
+                    Err(Ctl::Cont) | Ok(_) => {}
+                    Err(e) => return Err(e),
+                }
+                if let Some(u) = upd {
+                    self.eval(u, &fe, doc)?;
+                }
+            }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn exec_for_of(&mut self, n: &String, it: &Expr, body: &Stmt, of: bool, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+            let coll = self.eval(it, env, doc)?;
+            let items: Vec<Value> = match (&coll, of) {
+                (Value::Arr(a), true) => a.borrow().clone(),
+                (Value::Arr(a), false) => (0..a.borrow().len()).map(|i| Value::str(&num_str(i as f64))).collect(),
+                (Value::Str(s), true) => s.chars().map(|c| Value::str(&c.to_string())).collect(),
+                (Value::Obj(o), false) => o.borrow().iter().map(|(k, _)| Value::str(k)).collect(),
+                (Value::Obj(o), true) => o.borrow().iter().map(|(_, v)| v.clone()).collect(),
+                _ => Vec::new(),
+            };
+            for v in items {
+                let e2 = new_env(Some(env.clone()));
+                e2.borrow_mut().vars.push((n.clone(), v));
+                match self.exec(body, &e2, doc) {
+                    Err(Ctl::Brk) => break,
+                    Err(Ctl::Cont) | Ok(_) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn exec_try(&mut self, body: &[Stmt], catch: Option<&(String, Vec<Stmt>)>, fin: &[Stmt], env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+            let e2 = new_env(Some(env.clone()));
+            let r = self.exec_block(body, &e2, doc);
+            let r = match (r, catch) {
+                (Err(Ctl::Throw(v)), Some((n, cb))) => {
+                    let e3 = new_env(Some(env.clone()));
+                    e3.borrow_mut().vars.push((n.clone(), v));
+                    self.exec_block(cb, &e3, doc)
+                }
+                (r, _) => r,
+            };
+            if !fin.is_empty() {
+                let e4 = new_env(Some(env.clone()));
+                self.exec_block(fin, &e4, doc)?;
+            }
+            r?;
+        Ok(())
     }
 
     fn call(&mut self, f: &Value, args: Vec<Value>, this: Value, doc: &mut Doc) -> R {
@@ -1801,6 +1814,7 @@ impl Engine {
         Ok(())
     }
 
+    #[inline(never)]
     fn eval(&mut self, e: &Expr, env: &Env, doc: &mut Doc) -> R {
         self.step()?;
         Ok(match e {
@@ -1809,66 +1823,39 @@ impl Engine {
             Expr::Bool(b) => Value::Bool(*b),
             Expr::Null => Value::Null,
             Expr::Undef => Value::Undef,
-            Expr::Tmpl(parts) => {
-                let mut s = String::new();
-                for p in parts {
-                    match p {
-                        TPart::S(t) => s.push_str(t),
-                        TPart::E(x) => s.push_str(&self.eval(x, env, doc)?.to_string()),
-                    }
-                }
-                Value::str(&s)
-            }
+            Expr::Tmpl(parts) => return self.eval_tmpl(parts, env, doc),
             Expr::Id(n) => match self.lookup(env, n) {
                 Some(v) => v,
-                None => return Err(err(&format!("{} aniqlanmagan", n))),
+                None => return Err(undefined_err(n)),
             },
             Expr::Arr(items) => Value::Arr(Rc::new(RefCell::new(self.eval_list(items, env, doc)?))),
             Expr::Spread(x) => self.eval(x, env, doc)?,
-            Expr::Await(x) => {
-                let v = self.eval(x, env, doc)?;
-                let Value::Promise(p) = &v else { return Ok(v) };
-                // Kutiş: fetch so'rovlarini va taymerlarni joyida bajarib, promise yeçilgunça
-                let deadline = crate::timer::uptime_ms() + 20_000;
-                loop {
-                    self.drain(doc);
-                    let st = p.borrow().state.clone();
-                    match st {
-                        PState::Ok(v) => break v,
-                        PState::Err(e) => return Err(Ctl::Throw(e)),
-                        PState::Pending => {}
-                    }
-                    if crate::timer::uptime_ms() > deadline || !self.pump_sync(doc) {
-                        return Err(err("await: Promise yeçilmadi (vaqt tugadi yoki kutiladigan hodisa yöq)"));
-                    }
-                }
-            }
-            Expr::Obj(props) => {
-                let mut v = Vec::new();
-                for (k, x) in props {
-                    v.push((k.clone(), self.eval(x, env, doc)?));
-                }
-                Value::Obj(Rc::new(RefCell::new(v)))
-            }
+            Expr::Await(x) => return self.eval_await(x, env, doc),
+            Expr::Obj(props) => return self.eval_obj(props, env, doc),
             Expr::Fun(f) => Value::Func(f.clone(), env.clone()),
-            Expr::Un(op, x) => {
-                if *op == "typeof" {
-                    if let Expr::Id(n) = &**x {
-                        return Ok(Value::str(self.lookup(env, n).map(|v| v.type_of()).unwrap_or("undefined")));
-                    }
-                }
-                let v = self.eval(x, env, doc)?;
-                match *op {
-                    "!" => Value::Bool(!v.truthy()),
-                    "-" => Value::Num(-v.num()),
-                    "+" => Value::Num(v.num()),
-                    "~" => Value::Num(!(v.num() as i32) as f64),
-                    "typeof" => Value::str(v.type_of()),
-                    _ => Value::Undef,
+            Expr::Un(op, x) => return self.eval_un(op, x, env, doc),
+            Expr::Bin(op, a, b) => return self.eval_bin(op, a, b, env, doc),
+            Expr::Cond(c, a, b) => {
+                if self.eval(c, env, doc)?.truthy() {
+                    self.eval(a, env, doc)?
+                } else {
+                    self.eval(b, env, doc)?
                 }
             }
-            Expr::Bin(op, a, b) => {
-                match *op {
+            Expr::Assign(op, target, rhs) => return self.eval_assign(op, target, rhs, env, doc),
+            Expr::Upd(prefix, inc, target) => return self.eval_upd(*prefix, *inc, target, env, doc),
+            Expr::Mem(o, k) => return self.eval_mem(o, k, env, doc),
+            Expr::Idx(o, k) => return self.eval_idx(o, k, env, doc),
+            Expr::Call(callee, args) => return self.eval_call(callee, args, env, doc),
+            Expr::New(c, args) => return self.eval_new(c, args, env, doc),
+        })
+    }
+
+
+    #[inline(never)]
+    fn eval_bin(&mut self, op: &str, a: &Expr, b: &Expr, env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                match op {
                     "&&" => {
                         let l = self.eval(a, env, doc)?;
                         return if l.truthy() { self.eval(b, env, doc) } else { Ok(l) };
@@ -1886,43 +1873,33 @@ impl Engine {
                 let l = self.eval(a, env, doc)?;
                 let r = self.eval(b, env, doc)?;
                 binop(op, &l, &r)
-            }
-            Expr::Cond(c, a, b) => {
-                if self.eval(c, env, doc)?.truthy() {
-                    self.eval(a, env, doc)?
-                } else {
-                    self.eval(b, env, doc)?
-                }
-            }
-            Expr::Assign(op, target, rhs) => {
-                let mut v = self.eval(rhs, env, doc)?;
-                if *op != "=" {
-                    let old = self.eval(target, env, doc)?;
-                    v = binop(&op[..op.len() - 1], &old, &v);
-                }
-                self.assign_to(target, v.clone(), env, doc)?;
-                v
-            }
-            Expr::Upd(prefix, inc, target) => {
-                let old = self.eval(target, env, doc)?.num();
-                let new = if *inc { old + 1.0 } else { old - 1.0 };
-                self.assign_to(target, Value::Num(new), env, doc)?;
-                Value::Num(if *prefix { new } else { old })
-            }
-            Expr::Mem(o, k) => {
+        })
+    }
+
+    #[inline(never)]
+    fn eval_mem(&mut self, o: &Expr, k: &str, env: &Env, doc: &mut Doc) -> R {
+        Ok({
                 let ov = self.eval(o, env, doc)?;
                 if matches!(ov, Value::Undef | Value::Null) {
-                    return Err(err(&format!("{} ning '{}' xossasini öqib bölmaydi", ov.to_string(), k)));
+                    return Err(member_err(&ov, k));
                 }
                 self.get(&ov, k, doc)?
-            }
-            Expr::Idx(o, k) => {
+        })
+    }
+
+    #[inline(never)]
+    fn eval_idx(&mut self, o: &Expr, k: &Expr, env: &Env, doc: &mut Doc) -> R {
+        Ok({
                 let ov = self.eval(o, env, doc)?;
                 let kv = self.eval(k, env, doc)?.to_string();
                 self.get(&ov, &kv, doc)?
-            }
-            Expr::Call(callee, args) => {
-                let (f, this) = match &**callee {
+        })
+    }
+
+    #[inline(never)]
+    fn eval_call(&mut self, callee: &Expr, args: &[Expr], env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                let (f, this) = match callee {
                     Expr::Mem(o, k) => {
                         let ov = self.eval(o, env, doc)?;
                         let f = self.get(&ov, k, doc)?;
@@ -1940,10 +1917,107 @@ impl Engine {
                     return Err(err("funksiya emas (aniqlanmagan)"));
                 }
                 self.call(&f, av, this, doc)?
-            }
-            Expr::New(c, args) => {
+        })
+    }
+
+    // --- eval yordamçilari. Ataylab alohida (inline emas): kam işlatiladigan, lekin katta
+    // vaqtinçalik qiymatli tarmoqlar `eval` stek ramkasini kattalaştirmasin — `eval` har bir
+    // JS çaqiruvida bir necha marta ichma-ich çaqiriladi (rekursiya çuqurligi şunga bog'liq).
+    #[inline(never)]
+    fn eval_tmpl(&mut self, parts: &[TPart], env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                let mut s = String::new();
+                for p in parts {
+                    match p {
+                        TPart::S(t) => s.push_str(t),
+                        TPart::E(x) => s.push_str(&self.eval(x, env, doc)?.to_string()),
+                    }
+                }
+                Value::str(&s)
+        })
+    }
+
+    #[inline(never)]
+    fn eval_await(&mut self, x: &Expr, env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                let v = self.eval(x, env, doc)?;
+                let Value::Promise(p) = &v else { return Ok(v) };
+                // Kutiş: fetch so'rovlarini va taymerlarni joyida bajarib, promise yeçilgunça
+                let deadline = crate::timer::uptime_ms() + 20_000;
+                loop {
+                    self.drain(doc);
+                    let st = p.borrow().state.clone();
+                    match st {
+                        PState::Ok(v) => break v,
+                        PState::Err(e) => return Err(Ctl::Throw(e)),
+                        PState::Pending => {}
+                    }
+                    if crate::timer::uptime_ms() > deadline || !self.pump_sync(doc) {
+                        return Err(err("await: Promise yeçilmadi (vaqt tugadi yoki kutiladigan hodisa yöq)"));
+                    }
+                }
+        })
+    }
+
+    #[inline(never)]
+    fn eval_obj(&mut self, props: &[(String, Expr)], env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                let mut v = Vec::new();
+                for (k, x) in props {
+                    v.push((k.clone(), self.eval(x, env, doc)?));
+                }
+                Value::Obj(Rc::new(RefCell::new(v)))
+        })
+    }
+
+    #[inline(never)]
+    fn eval_un(&mut self, op: &str, x: &Expr, env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                if op == "typeof" {
+                    if let Expr::Id(n) = x {
+                        return Ok(Value::str(self.lookup(env, n).map(|v| v.type_of()).unwrap_or("undefined")));
+                    }
+                }
+                let v = self.eval(x, env, doc)?;
+                match op {
+                    "!" => Value::Bool(!v.truthy()),
+                    "-" => Value::Num(-v.num()),
+                    "+" => Value::Num(v.num()),
+                    "~" => Value::Num(!(v.num() as i32) as f64),
+                    "typeof" => Value::str(v.type_of()),
+                    _ => Value::Undef,
+                }
+        })
+    }
+
+    #[inline(never)]
+    fn eval_assign(&mut self, op: &str, target: &Expr, rhs: &Expr, env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                let mut v = self.eval(rhs, env, doc)?;
+                if op != "=" {
+                    let old = self.eval(target, env, doc)?;
+                    v = binop(&op[..op.len() - 1], &old, &v);
+                }
+                self.assign_to(target, v.clone(), env, doc)?;
+                v
+        })
+    }
+
+    #[inline(never)]
+    fn eval_upd(&mut self, prefix: bool, inc: bool, target: &Expr, env: &Env, doc: &mut Doc) -> R {
+        Ok({
+                let old = self.eval(target, env, doc)?.num();
+                let new = if inc { old + 1.0 } else { old - 1.0 };
+                self.assign_to(target, Value::Num(new), env, doc)?;
+                Value::Num(if prefix { new } else { old })
+        })
+    }
+
+    #[inline(never)]
+    fn eval_new(&mut self, c: &Expr, args: &[Expr], env: &Env, doc: &mut Doc) -> R {
+        Ok({
                 let av = self.eval_list(args, env, doc)?;
-                match &**c {
+                match c {
                     Expr::Id(n) if n == "Date" => Value::Date(match av.first() {
                         Some(v) => v.num(),
                         None => self.now_unix_ms(),
@@ -1986,7 +2060,6 @@ impl Engine {
                         if matches!(r, Value::Obj(_)) { r } else { o }
                     }
                 }
-            }
         })
     }
 
@@ -2557,6 +2630,18 @@ impl Default for Engine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[cold]
+#[inline(never)]
+fn undefined_err(n: &str) -> Ctl {
+    err(&format!("{} aniqlanmagan", n))
+}
+
+#[cold]
+#[inline(never)]
+fn member_err(ov: &Value, k: &str) -> Ctl {
+    err(&format!("{} ning '{}' xossasini öqib bölmaydi", ov.to_string(), k))
 }
 
 /// Joriy yadro stekida qolgan joy (bayt). Steklar 64 KiB oynalarda, pastki 4 KiB — qörğon.
