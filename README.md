@@ -1966,7 +1966,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.36**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.37**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2105,5 +2105,11 @@ bosqiç (etap) yakunlanganda kötariladi.
   jurnal, 60 s / 5 çeklovi); terminalda `$NOM`/`${NOM}`, `!!`/`!N`/`!söz` va `tarix`.
   Sinov: `seriya_veb.py` — xostdan QEMU hostfwd orqali 30 tekşiruv (katta fayl bayt-bayt,
   qayta yuklanişdan keyin xizmat).
+- 0.0.37 — **Mahalliy sayt**: `veb` har ulanişga alohida oqim (8 tagaça) va HTTP/1.1
+  keep-alive; yadroda TCP böş `send` holatni tekşiradi (yopilgan ulaniş server oqimini 5 s
+  band qilmaydi); **loopback** — 127.0.0.0/8 va öz IP: OS içidagi mijoz öz serveriga ulanadi
+  (TCP/UDP/ICMP, `localhost`); `yukla http://host:port/yöl`; brauzer `http://127.0.0.1:8080/`
+  ni `veb` xizmatidan oçadi. Sinov: `seriya_veb.py` 39 tekşiruv, `verify.sh mahalliy`
+  (GUI, surat `docs/web-mahalliy.png`).
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
