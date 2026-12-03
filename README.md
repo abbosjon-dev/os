@@ -1935,7 +1935,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.35**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.36**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2066,5 +2066,13 @@ bosqiç (etap) yakunlanganda kötariladi.
   `attr()`, quotes, bezak bloki) va `letter-spacing`; JS interpretatori steki kiçraytirildi
   (yangi Rust bilan rekursiya qayta işlaydi). Skrinşotlar: `docs/settings-time.png`,
   `docs/web-qatlam.png`, `docs/web-psevdo.png`, `docs/web-radius.png`.
+- 0.0.36 — **Server tomoni**: yadro TCP stegida passiv ochiliş (`listen`/`accept`, navbat,
+  yopiq portga RST, tartib raqami tekşiruvi, oqim nazorati, yopişda tasdiq kutiş; 1024 dan
+  kiçik port — administratorga); `veb` — statik HTTP/1.1 fayl serveri (GET/HEAD, index.html,
+  MIME, papka röyxati, 301/403/404/405, `..` himoyasi); **xizmatlar** — yuklanişda kirişsiz
+  avtomatik işga tuşadigan, kuzatiladigan va qayta tuşiriladigan fon dasturlari (`xizmat`,
+  jurnal, 60 s / 5 çeklovi); terminalda `$NOM`/`${NOM}`, `!!`/`!N`/`!söz` va `tarix`.
+  Sinov: `seriya_veb.py` — xostdan QEMU hostfwd orqali 30 tekşiruv (katta fayl bayt-bayt,
+  qayta yuklanişdan keyin xizmat).
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
