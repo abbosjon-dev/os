@@ -365,7 +365,7 @@ fn listing(path: &str, list: &[fs::Entry]) -> String {
     let mut items: Vec<&fs::Entry> = list.iter().collect();
     items.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
     let mut h = format!(
-        "<!doctype html><meta charset=utf-8><title>{0}</title>\
+        "<!doctype html><meta charset=utf-8><title>{1} {0} — Zamin veb</title>\
          <style>body{{font-family:sans-serif;margin:2em}}td{{padding:2px 12px}}</style>\
          <h1>{1} {0}</h1><table>",
         escape(path),

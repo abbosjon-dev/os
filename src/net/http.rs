@@ -187,7 +187,8 @@ fn complete(raw: &[u8]) -> bool {
 /// Bitta so'rov (yönaltirişsiz).
 fn request(u: &Url, method: &str, body: Option<(&str, &[u8])>) -> Result<(u16, Vec<(String, String)>, Vec<u8>), String> {
     // Manzil hali olinmagan bölsa — DHCP ni qayta sinaymiz (yuklanişdagi urinish ötmagan bölişi mumkin)
-    if !super::is_configured() && !super::dhcp::configure() {
+    let local = u.host == "localhost" || u.host.starts_with("127.");
+    if !local && !super::is_configured() && !super::dhcp::configure() {
         return Err(String::from("Tarmoq ulanmagan (DHCP manzil bermadi)"));
     }
     let ip = dns::resolve(&u.host).ok_or_else(|| format!("{} — DNS topilmadi", u.host))?;

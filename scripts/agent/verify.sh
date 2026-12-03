@@ -4,6 +4,7 @@
 #   verify.sh full  — + QEMU da (grafikasiz) yuklaniş: barça self-test [ok], panic yöq;
 #                     + seriya qobiq: nusxa/köçir/qidir/bosh/oxir/hajm (seriya_qobiq.py)
 #                     + veb server: TCP server + `veb` HTTP, xostdan sörovlar (seriya_veb.py)
+#                     + mahalliy sayt (GUI): xizmat + loopback → brauzerda http://127.0.0.1:8080/
 #                     + grafik terminal ranglari: `ls /`, `rang`, xato — piksel tekşiruvi (shot.py PIXCHECK)
 #                     + brauzer sahifalari surati: yumaloq burçaklarda töq piksel yöq
 #                     + pci sinovi (DTB + virtio-pci, GICv2/GICv3)
@@ -396,6 +397,29 @@ panel_test() {
 if [ "$MODE" = "panel" ]; then
     panel_test; exit $?
 fi
+# --- Mahalliy sayt (GUI): terminalda `xizmat qosh sayt veb 8080 /dasturlar` → terminal yopiladi →
+#     brauzer http://127.0.0.1:8080/ (loopback → veb xizmati) — papka röyxati havolalari körinadi ---
+mahalliy_test() {
+    local kernel=${CARGO_TARGET_DIR:-target}/aarch64-unknown-none-softfloat/debug/kernel
+    local d=$LOG_DIR/mahalliy n; mkdir -p "$d" /tmp/claude-0; rm -f "$d"/*.png "$d"/*.log
+    SETUP_LANG=1 CLICKS="w,2;@terminal;w,3;t,xizmat qosh sayt veb 8080 /dasturlar;kp,ret;w,2;186,85;w,2;@browser;w,4;258,123;w,1;u,http://127.0.0.1:8080/;w,4;m,@park;w,1" \
+        timeout 300 python3 scripts/agent/shot.py "$kernel" "$d/sayt.png" fresh >"$d/shot.log" 2>&1
+    [ -s "$d/sayt.png" ] || { echo "FAIL mahalliy: surat olinmadi (qarang $d/shot.log)"; return 1; }
+    grep -qaiE 'panic|yiqildi' "$d/sayt.png.log" && { echo "FAIL mahalliy: $(grep -aiE -m1 'panic|yiqildi' "$d/sayt.png.log" | cut -c1-200)"; return 1; }
+    grep -qa '\[xizm\] sayt: işga tuşdi' "$d/sayt.png.log" || { echo "FAIL mahalliy: xizmat işga tuşmadi (qarang $d/sayt.png.log)"; return 1; }
+    # havola rangi (#5aa9ff atrofida) — papka röyxati brauzerda çizildi
+    n=$(python3 -c "
+from PIL import Image
+im = Image.open('$d/sayt.png').convert('RGB')
+print(sum(1 for x in range(20, 200) for y in range(230, 690)
+          if abs(im.getpixel((x, y))[0] - 90) < 30 and abs(im.getpixel((x, y))[1] - 169) < 30 and abs(im.getpixel((x, y))[2] - 255) < 30))")
+    [ "$n" -ge 150 ] || { echo "FAIL mahalliy: brauzerda papka röyxati körinmadi (havola pikseli $n < 150)"; return 1; }
+    cp "$d/sayt.png" docs/web-mahalliy.png
+    echo "OK mahalliy: xizmat (veb 8080) → brauzer http://127.0.0.1:8080/ (loopback) — papka röyxati çizildi ($n havola pikseli)"
+}
+if [ "$MODE" = "mahalliy" ]; then
+    mahalliy_test; exit $?
+fi
 # --- IPv6: QEMU -netdev user,ipv4=on,ipv6=on — SLAAC (RA, fec0::/64), ping fec0::2, IPv4 ham ---
 ipv6_test() {
     local kernel=${CARGO_TARGET_DIR:-target}/aarch64-unknown-none-softfloat/debug/kernel res
@@ -643,6 +667,9 @@ tail -1 "$GDIR.txt"
 
 # --- Zamin paneli (tezkor sozlamalar) ---
 panel_test || exit 1
+
+# --- Mahalliy sayt: xizmat + loopback + brauzer ---
+mahalliy_test || exit 1
 
 # --- IPv6: SLAAC + ICMPv6 echo (seriya qobiq) ---
 ipv6_test || exit 1

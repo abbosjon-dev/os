@@ -542,14 +542,14 @@
       "batch": 11,
       "title": "Tarmoq loopback: 127.0.0.1 va o'z IP",
       "detail": "OS ichidagi mijoz o'z serveriga ulana olsin (brauzer → veb).",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "T70",
       "batch": 11,
       "title": "Loopback sinovi: terminal yukla va brauzerda mahalliy sayt",
       "detail": "seriya va GUI skrinshot.",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "T71",

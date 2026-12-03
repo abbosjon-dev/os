@@ -1304,6 +1304,33 @@ fayl (terminal dasturi) **bayt-bayt** soliştiriladi, 40 ta ketma-ket sörov, bi
 5 ta keep-alive sörov, 6 ta jim ulaniş fonida 10 ta sörov (3 s dan tez); `veb --sinov` —
 manzil tozalaş, MIME, keep-alive qoidasi va sarlavha tahlilining içki sinovi.
 
+### Loopback: OS içida mijoz va server (`127.0.0.1`, `localhost`)
+
+Özimizga jönatilgan IPv4 paketlar (127.0.0.0/8 va interfeysning öz IP si) tarmoq kartasiga
+çiqmaydi: ular **loopback navbatiga** tuşadi va tarmoq oqimi ularni kelgan paket kabi qayta
+işlaydi (TCP, UDP, ICMP). ARP kerak emas; 127.x ga jönatilganda manba ham 127.0.0.1;
+tarmoqdan kelgan 127.x manzilli paketlar soxta deb taşlanadi; tarmoq kartasi bölmasa ham
+loopback işlaydi. `localhost` → 127.0.0.1.
+
+```
+test@zamin:~> veb 8080 /tmp/w &
+test@zamin:~> yukla 127.0.0.1:8080 /ichki/a.txt
+matn fayli
+test@zamin:~> yukla http://localhost:8080/ichki/a.txt     # URL, port bilan
+test@zamin:~> yukla 127.0.0.1:9 /                         # yopiq port — darhol RST
+  ulanib bölmadi
+test@zamin:~> ping 127.0.0.1
+```
+
+Brauzer ham öz serverimizni oçadi: `xizmat qosh sayt veb 8080 /dasturlar` → brauzerda
+`http://127.0.0.1:8080/`:
+
+![Brauzer: loopback orqali mahalliy veb xizmati](docs/web-mahalliy.png)
+
+Sinov: `seriya_veb.py` (yukla 127.0.0.1 / localhost / öz IP, papka röyxati, yopiq port, ping)
+va `verify.sh mahalliy` (GUI: xizmat → terminal yopiladi → brauzer → papka röyxati havolalari
+piksel böyiça tekşiriladi, surat `docs/web-mahalliy.png`).
+
 ### Xizmatlar: yuklanişda avtomatik işga tuşadigan dasturlar (`xizmat`)
 
 Masalan, veb-sayt VPS qayta yuklangandan keyin ham, heç kim kirmasdan işlab tursin:
