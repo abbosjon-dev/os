@@ -1829,7 +1829,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.34**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.35**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -1951,5 +1951,14 @@ bosqiç (etap) yakunlanganda kötariladi.
   özgartiriş); yumaloq burçaklar qorong'i sahifa foni va qorong'i mavzuda qayta tekşirildi.
   Skrinşotlar: `docs/terminal-rang.png`, `docs/web-inline.png`, `docs/fayl-xususiyat.png`,
   `docs/settings-network.png`, `docs/corners-dark.png`.
+- 0.0.35 — **VPS tayyorgarligi va ish muhiti**: har burçakka alohida va foizli
+  `border-radius` (50% — doira); katta VPS (8 GiB RAM, 8 vCPU) da UEFI + ACPI yuklaniş (4 GiB
+  dan yuqoridagi xotira, 8 yadro stegi); SNTP bilan vaqt sinxronlaşi va Sozlamalar → «Sana va
+  vaqt» (NTP server, DHCP option 42, vaqt mintaqasi UTC−12…UTC+14); terminalda `;`, `&&`,
+  `||` zanjiri, `$?`, `*`/`?` glob, `rost`/`yolğon`; brauzerda CSS `z-index`, `box-sizing`
+  (`content-box` / `border-box`), `list-style-type`, `::before` / `::after` (`content`,
+  `attr()`, quotes, bezak bloki) va `letter-spacing`; JS interpretatori steki kiçraytirildi
+  (yangi Rust bilan rekursiya qayta işlaydi). Skrinşotlar: `docs/settings-time.png`,
+  `docs/web-qatlam.png`, `docs/web-psevdo.png`, `docs/web-radius.png`.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
