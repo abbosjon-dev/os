@@ -1,5 +1,6 @@
-//! Minimal TCP mijozi: ulanadi, maʼlumot jönatadi/oladi, yopadi.
-//! Bitta oyna, qayta jönatiş yöq (QEMU user-net işonçli) — oddiy, lekin işlaydi.
+//! Minimal TCP: mijoz (ulaniş) va server (tinglaş / qabul qiliş), maʼlumot jönatiş/oliş, yopiş.
+//! Qayta jönatiş (RTO) bor; qabul qilinadigan segment faqat kutilgan tartib raqami bilan
+//! (takroriy yoki tartibsiz segment taşlanib, joriy ACK qayta yuboriladi).
 
 use super::{Ip, checksum};
 use crate::sync::SpinLock;
@@ -8,13 +9,27 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 const EVENT: usize = 0x7463_7000; // "tcp"
-const MAX_CONN: usize = 16;
+const MAX_CONN: usize = 64;
+/// Bir vaqtda tinglovçi portlar soni
+const MAX_LISTEN: usize = 16;
+/// Har tinglovçida qabul qilinişini kutayotgan ulanişlar soni
+const BACKLOG: usize = 16;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum St {
     SynSent,
+    /// Server: SYN keldi, SYN-ACK jönatildi, yakuniy ACK kutilmoqda
+    SynRcvd,
     Open,
     Closed,
+}
+
+/// Tinglovçi (server) port.
+struct Listener {
+    owner: usize,
+    port: u16,
+    /// Qabul qilinişini kutayotgan (uç tomonlama qöl siqişi tugagan) ulanişlar
+    ready: VecDeque<usize>,
 }
 
 /// Tasdiq kutayotgan jönatilgan segment (qayta jönatiş uçun).
@@ -41,6 +56,10 @@ struct Conn {
     unacked: VecDeque<Unacked>,
     /// Peer tasdiqlagan eng katta seq
     snd_una: u32,
+    /// Peer FIN yubordi (biz hali yopmadik) — yopişda FIN qaytariladi
+    fin_rcvd: bool,
+    /// Server ulanişi: qaysi tinglovçiga tegişli (SynRcvd → Open bölganda navbatga)
+    listener: Option<usize>,
 }
 
 const RTO_MS: u64 = 200;
@@ -90,6 +109,10 @@ fn tick_locked() -> bool {
         if let Some(u) = c.unacked.front_mut() {
             if now.saturating_sub(u.sent_ms) >= RTO_MS {
                 if u.retries >= MAX_RETRIES {
+                    if c.state == St::SynRcvd {
+                        *slot = None; // hali qabul qilinmagan: joy böşatiladi
+                        continue;
+                    }
                     c.state = St::Closed;
                     wake = true;
                     continue;
@@ -109,6 +132,8 @@ fn tick_locked() -> bool {
 }
 
 static CONNS: SpinLock<Vec<Option<Conn>>> = SpinLock::new(Vec::new());
+/// Tinglovçilar. Qulf tartibi: doim CONNS → LISTENERS (teskari emas).
+static LISTENERS: SpinLock<Vec<Option<Listener>>> = SpinLock::new(Vec::new());
 static NEXT_PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(49152);
 
 const FIN: u8 = 1;
@@ -154,6 +179,8 @@ pub fn connect(remote: Ip, remote_port: u16) -> Option<usize> {
         got_synack: false,
         unacked: VecDeque::new(),
         snd_una: seq,
+        fin_rcvd: false,
+        listener: None,
     };
     let id = {
         let mut cs = CONNS.lock();
@@ -194,15 +221,39 @@ pub fn connect(remote: Ip, remote_port: u16) -> Option<usize> {
     None
 }
 
+/// Bir vaqtda tasdiqlanmagan (yöldagi) baytlar çegarasi — oddiy oqim nazorati.
+const MAX_INFLIGHT: usize = 48 * 1024;
+
+fn inflight(c: &Conn) -> usize {
+    c.unacked.iter().map(|u| u.data.len()).sum()
+}
+
+/// Maʼlumot jönatadi. Yöldagi baytlar çegaraga yetsa, tasdiq kelişini kutadi
+/// (kattaroq fayllar ham peer buferini toşirmasdan uzatiladi).
 pub fn send(id: usize, data: &[u8]) -> bool {
     let me = task::current_pid();
-    let mut cs = CONNS.lock();
-    let Some(c) = cs.get_mut(id).and_then(|c| c.as_mut()) else { return false };
-    if c.owner != me || c.state != St::Open {
-        return false;
-    }
-    for chunk in data.chunks(1400) {
-        send_tracked(c, PSH | ACK, chunk.to_vec());
+    let mut chunks = data.chunks(1400).peekable();
+    let mut waited = 0u64;
+    while chunks.peek().is_some() {
+        {
+            let mut cs = CONNS.lock();
+            let Some(c) = cs.get_mut(id).and_then(|c| c.as_mut()) else { return false };
+            if c.owner != me || c.state != St::Open {
+                return false;
+            }
+            while inflight(c) < MAX_INFLIGHT {
+                let Some(chunk) = chunks.next() else { break };
+                send_tracked(c, PSH | ACK, chunk.to_vec());
+                waited = 0;
+            }
+        }
+        if chunks.peek().is_some() {
+            if waited > 10_000 {
+                return false;
+            }
+            task::sleep_ms(2);
+            waited += 2;
+        }
     }
     true
 }
@@ -242,7 +293,29 @@ pub fn close(id: usize) {
         if c.owner != me {
             return; // boşqaning ulanişini yopa olmaymiz
         }
-        if c.state == St::Open {
+    } else {
+        return;
+    }
+    drop(cs);
+    // Jönatilgan maʼlumot tasdiqlanişini qisqa kutamiz (aks holda yöqolgan segment
+    // ulaniş öçirilgandan keyin qayta jönatilmaydi)
+    let start = crate::timer::uptime_ms();
+    loop {
+        {
+            let cs = CONNS.lock();
+            match cs.get(id).and_then(|c| c.as_ref()) {
+                Some(c) if c.state == St::Open && !c.unacked.is_empty() => {}
+                _ => break,
+            }
+        }
+        if crate::timer::uptime_ms() - start >= 2000 {
+            break;
+        }
+        task::sleep_ms(2);
+    }
+    let mut cs = CONNS.lock();
+    if let Some(c) = cs.get_mut(id).and_then(|c| c.as_mut()).filter(|c| c.owner == me) {
+        if c.state == St::Open || c.fin_rcvd {
             send_segment(c, FIN | ACK, &[]);
         }
         cs[id] = None;
@@ -254,12 +327,116 @@ pub fn close_owned(pid: usize) {
     let mut cs = CONNS.lock();
     for slot in cs.iter_mut() {
         if let Some(c) = slot.as_mut().filter(|c| c.owner == pid) {
-            if c.state == St::Open {
+            if c.state == St::Open || c.fin_rcvd {
                 send_segment(c, FIN | ACK, &[]);
             }
             *slot = None;
         }
     }
+    let mut ls = LISTENERS.lock();
+    for slot in ls.iter_mut() {
+        if slot.as_ref().is_some_and(|l| l.owner == pid) {
+            *slot = None;
+        }
+    }
+}
+
+/// Portni tinglaş (server). Natija: tinglovçi raqami yoki xato matni.
+/// Port band (boşqa tinglovçi) bölsa yoki tinglovçilar çegarasi tugasa — xato.
+pub fn listen(port: u16) -> Result<usize, &'static str> {
+    if port == 0 {
+        return Err("port 0");
+    }
+    let me = task::current_pid();
+    let _cs = CONNS.lock();
+    let mut ls = LISTENERS.lock();
+    if ls.iter().flatten().any(|l| l.port == port) {
+        return Err("port band");
+    }
+    let l = Listener { owner: me, port, ready: VecDeque::new() };
+    match ls.iter().position(|l| l.is_none()) {
+        Some(i) => {
+            ls[i] = Some(l);
+            Ok(i)
+        }
+        None if ls.len() < MAX_LISTEN => {
+            ls.push(Some(l));
+            Ok(ls.len() - 1)
+        }
+        None => Err("tinglovçilar çegarasi"),
+    }
+}
+
+/// Tinglovçining tayyor ulanişini oladi (eng köpi `timeout_ms` kutadi).
+/// Natija: (ulaniş raqami, peer IP, peer port) yoki None (vaqt tugadi / tinglovçi yöq).
+pub fn accept(lid: usize, timeout_ms: u64) -> Option<(usize, Ip, u16)> {
+    let me = task::current_pid();
+    let start = crate::timer::uptime_ms();
+    loop {
+        {
+            let cs = CONNS.lock();
+            let mut ls = LISTENERS.lock();
+            let l = ls.get_mut(lid).and_then(|l| l.as_mut()).filter(|l| l.owner == me)?;
+            while let Some(id) = l.ready.pop_front() {
+                if let Some(c) = cs.get(id).and_then(|c| c.as_ref()).filter(|c| c.owner == me) {
+                    return Some((id, c.remote, c.remote_port));
+                }
+            }
+        }
+        if crate::timer::uptime_ms() - start >= timeout_ms {
+            return None;
+        }
+        task::sleep_ms(3);
+    }
+}
+
+/// Joriy jarayonning tinglovçisimi
+pub fn is_listener(lid: usize) -> bool {
+    let me = task::current_pid();
+    let _cs = CONNS.lock();
+    LISTENERS.lock().get(lid).and_then(|l| l.as_ref()).is_some_and(|l| l.owner == me)
+}
+
+/// Tinglaşni töxtatadi (qabul qilinmagan ulanişlar yopiladi).
+pub fn unlisten(lid: usize) {
+    let me = task::current_pid();
+    let mut cs = CONNS.lock();
+    let mut ls = LISTENERS.lock();
+    let Some(l) = ls.get_mut(lid).and_then(|l| l.take_if(|l| l.owner == me)) else { return };
+    for id in l.ready {
+        if let Some(c) = cs.get_mut(id).and_then(|c| c.as_mut()) {
+            send_segment(c, RST | ACK, &[]);
+        }
+        if let Some(slot) = cs.get_mut(id) {
+            *slot = None;
+        }
+    }
+    // hali qöl siqişayotganlar
+    for slot in cs.iter_mut() {
+        if slot.as_ref().is_some_and(|c| c.listener == Some(lid) && c.state == St::SynRcvd) {
+            *slot = None;
+        }
+    }
+}
+
+/// Yopiq portga kelgan SYN ga RST (mijoz darhol "rad etildi" ni oladi).
+fn send_rst(src: Ip, src_port: u16, dst_port: u16, seg_seq: u32, plen: usize, flags: u8) {
+    let c = Conn {
+        owner: 0,
+        local_port: dst_port,
+        remote: src,
+        remote_port: src_port,
+        seq: 0,
+        ack: seg_seq.wrapping_add(plen as u32 + if flags & (SYN | FIN) != 0 { 1 } else { 0 }),
+        state: St::Closed,
+        inbox: VecDeque::new(),
+        got_synack: false,
+        unacked: VecDeque::new(),
+        snd_una: 0,
+        fin_rcvd: false,
+        listener: None,
+    };
+    send_segment(&c, RST | ACK, &[]);
 }
 
 /// Kelgan TCP segmenti. Uyğotiş (wake_event) CONNS qulfi böşatilgandan KEYIN:
@@ -282,9 +459,52 @@ fn handle_locked(src: Ip, p: &[u8]) -> bool {
     let payload = if data_off <= p.len() { &p[data_off..] } else { &[] };
 
     let mut cs = CONNS.lock();
-    let Some(c) = cs.iter_mut().flatten().find(|c| c.local_port == dst_port && c.remote == src && c.remote_port == src_port) else {
+    let found = cs.iter().position(|c| c.as_ref().is_some_and(|c| c.local_port == dst_port && c.remote == src && c.remote_port == src_port));
+    let Some(idx) = found else {
+        // Yangi kiruvçi ulaniş: tinglovçi port bölsa — SYN-ACK, aks holda RST
+        if flags & SYN != 0 && flags & (ACK | RST) == 0 {
+            let mut ls = LISTENERS.lock();
+            let Some((lid, l)) = ls.iter_mut().enumerate().find_map(|(i, l)| l.as_mut().filter(|l| l.port == dst_port).map(|l| (i, l))) else {
+                drop(ls);
+                send_rst(src, src_port, dst_port, seg_seq, payload.len(), flags);
+                return false;
+            };
+            let pending = cs.iter().flatten().filter(|c| c.listener == Some(lid) && c.state == St::SynRcvd).count();
+            if l.ready.len() + pending >= BACKLOG {
+                return false; // navbat töla — SYN taşlanadi (mijoz qayta uriniadi)
+            }
+            let owner = l.owner;
+            drop(ls);
+            let iss = (crate::timer::uptime_ms() as u32 ^ ((src_port as u32) << 16)).wrapping_mul(2654435761);
+            let conn = Conn {
+                owner,
+                local_port: dst_port,
+                remote: src,
+                remote_port: src_port,
+                seq: iss,
+                ack: seg_seq.wrapping_add(1),
+                state: St::SynRcvd,
+                inbox: VecDeque::new(),
+                got_synack: false,
+                unacked: VecDeque::new(),
+                snd_una: iss,
+                fin_rcvd: false,
+                listener: Some(lid),
+            };
+            let id = match cs.iter().position(|c| c.is_none()) {
+                Some(i) => i,
+                None if cs.len() < MAX_CONN => {
+                    cs.push(None);
+                    cs.len() - 1
+                }
+                None => return false,
+            };
+            cs[id] = Some(conn);
+            send_tracked(cs[id].as_mut().unwrap(), SYN | ACK, Vec::new());
+        }
         return false;
     };
+    let c = cs[idx].as_mut().unwrap();
     if flags & RST != 0 {
         c.state = St::Closed;
         return true;
@@ -293,25 +513,56 @@ fn handle_locked(src: Ip, p: &[u8]) -> bool {
     if flags & ACK != 0 {
         acknowledge(c, seg_ack);
     }
+    // Server: yakuniy ACK — ulaniş ochiq, tinglovçi navbatiga
+    if c.state == St::SynRcvd {
+        if flags & SYN != 0 && flags & ACK == 0 {
+            // takroriy SYN (bizning SYN-ACK yöqoldi) — qayta jönatiş RTO bilan bajariladi
+            return false;
+        }
+        if flags & ACK == 0 || seg_ack != c.seq {
+            return false;
+        }
+        c.state = St::Open;
+        let lid = c.listener;
+        let mut ls = LISTENERS.lock();
+        match lid.and_then(|l| ls.get_mut(l)).and_then(|l| l.as_mut()) {
+            Some(l) => l.ready.push_back(idx),
+            None => {
+                drop(ls);
+                cs[idx] = None; // tinglovçi yopilgan
+                return false;
+            }
+        }
+        drop(ls);
+        // ACK bilan birga kelgan maʼlumot quyida qabul qilinadi
+    }
+    let c = cs[idx].as_mut().unwrap();
     if c.state == St::SynSent && flags & SYN != 0 && flags & ACK != 0 {
         c.ack = seg_seq.wrapping_add(1);
         c.got_synack = true;
         return true;
     }
     if c.state == St::Open {
+        if (!payload.is_empty() || flags & FIN != 0) && seg_seq != c.ack {
+            // takroriy yoki tartibsiz segment: taşlanadi, joriy holat qayta tasdiqlanadi
+            send_segment(c, ACK, &[]);
+            return false;
+        }
         if !payload.is_empty() {
-            c.ack = c.ack.wrapping_add(payload.len() as u32);
-            for &b in payload {
-                if c.inbox.len() < 64 * 1024 {
-                    c.inbox.push_back(b);
-                }
+            if c.inbox.len() + payload.len() > 256 * 1024 {
+                // bufer töla: qabul qilinmaydi (peer qayta jönatadi)
+                send_segment(c, ACK, &[]);
+                return false;
             }
+            c.ack = c.ack.wrapping_add(payload.len() as u32);
+            c.inbox.extend(payload.iter().copied());
             send_segment(c, ACK, &[]); // tasdiq
         }
         if flags & FIN != 0 {
             c.ack = c.ack.wrapping_add(1);
             send_segment(c, ACK, &[]);
             c.state = St::Closed;
+            c.fin_rcvd = true;
         }
         return true;
     }

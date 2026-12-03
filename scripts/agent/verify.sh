@@ -3,6 +3,7 @@
 #   verify.sh quick — yiğiş: xato va ogohlantirish yöq
 #   verify.sh full  — + QEMU da (grafikasiz) yuklaniş: barça self-test [ok], panic yöq;
 #                     + seriya qobiq: nusxa/köçir/qidir/bosh/oxir/hajm (seriya_qobiq.py)
+#                     + veb server: TCP server + `veb` HTTP, xostdan sörovlar (seriya_veb.py)
 #                     + grafik terminal ranglari: `ls /`, `rang`, xato — piksel tekşiruvi (shot.py PIXCHECK)
 #                     + brauzer sahifalari surati: yumaloq burçaklarda töq piksel yöq
 #                     + pci sinovi (DTB + virtio-pci, GICv2/GICv3)
@@ -481,6 +482,12 @@ echo "$RESULT"
 QRES=$(timeout 300 python3 scripts/agent/seriya_qobiq.py "$KERNEL" "$LOG_DIR/verify-qobiq.log" 2>&1)
 echo "${QRES:-FAIL seriya qobiq: timeout (qarang $LOG_DIR/verify-qobiq.log)}"
 [[ "$QRES" == OK* ]] || exit 1
+
+# --- Veb server: TCP tinglaş/qabul qiliş + `veb` (GET/HEAD, MIME, 301/403/404/405, katta fayl
+#     bayt-bayt) — QEMU hostfwd orqali xostdan HTTP sörovlar (seriya_veb.py) ---
+WRES=$(timeout 300 python3 scripts/agent/seriya_veb.py "$KERNEL" "$LOG_DIR/verify-veb.log" 2>&1)
+echo "${WRES:-FAIL seriya veb: timeout (qarang $LOG_DIR/verify-veb.log)}"
+[[ "$WRES" == OK* ]] || exit 1
 
 # --- Grafik terminal: ANSI SGR ranglari (`ls /` — kök qalin papkalar, `rang` — 16 rangli jadval,
 #     xato — qizil). shot.py PIXCHECK terminal oynasi içidagi rangli piksellarni sanaydi. ---

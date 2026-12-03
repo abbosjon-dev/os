@@ -152,6 +152,34 @@ impl Drop for Tcp {
     }
 }
 
+/// TCP server: portni tinglaydi va kiruvçi ulanişlarni qabul qiladi.
+pub struct Listener(u64);
+
+impl Listener {
+    /// 1024 dan kiçik portlar faqat işonçli (tizim) dasturiga ruxsat etiladi.
+    pub fn bind(port: u16) -> Result<Listener> {
+        check(unsafe { syscall(SYS_TCP_LISTEN, port as u64, 0, 0, 0) }).map(Listener)
+    }
+
+    /// Keyingi ulanişni kutadi (eng köpi `timeout_ms`). Vaqt tugasa — `Ok(None)`.
+    /// Natija: ulaniş va peer manzili (IP, port).
+    pub fn accept(&self, timeout_ms: u64) -> Result<Option<(Tcp, Ip, u16)>> {
+        let mut peer = [0u8; 6];
+        let r = unsafe { syscall(SYS_TCP_ACCEPT, self.0, timeout_ms, peer.as_mut_ptr() as u64, 0) };
+        if r == ERR_TIMEOUT {
+            return Ok(None);
+        }
+        let id = check(r)?;
+        Ok(Some((Tcp(id), [peer[0], peer[1], peer[2], peer[3]], u16::from_be_bytes([peer[4], peer[5]]))))
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        unsafe { syscall(SYS_TCP_UNLISTEN, self.0, 0, 0, 0) };
+    }
+}
+
 /// TLS (HTTPS) ulanişi — şifrlangan. OGOHLANTIRIŞ: sertifikat tekşirilmaydi.
 pub struct Tls(u64);
 

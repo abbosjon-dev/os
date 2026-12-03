@@ -344,7 +344,7 @@ fn handle(num: u64, a: [u64; 6]) -> SysResult {
             if task::send_signal(a[0] as usize, a[1] as u32) { Ok(0) } else { Err(ERR_NOT_FOUND) }
         }
         SYS_SIGPENDING => Ok(task::current_signals() as i64),
-        SYS_DNS | SYS_PING | SYS_TCP_CONNECT if task::jail().is_some() => Err(ERR_DENIED),
+        SYS_DNS | SYS_PING | SYS_TCP_CONNECT | SYS_TCP_LISTEN if task::jail().is_some() => Err(ERR_DENIED),
         SYS_NET_INFO => {
             use crate::net;
             let mut b = [0u8; 24];
@@ -391,6 +391,37 @@ fn handle(num: u64, a: [u64; 6]) -> SysResult {
         }
         SYS_TCP_CLOSE => {
             crate::net::tcp::close(a[0] as usize);
+            Ok(0)
+        }
+        SYS_TCP_LISTEN => {
+            let port = a[0];
+            if port == 0 || port > 65535 {
+                return Err(ERR_INVALID);
+            }
+            // imtiyozli portlar (HTTP 80 va h.k.) — faqat tizim dasturlari va administrator
+            if port < 1024 && !task::is_trusted() && !crate::accounts::is_admin_uid(task::current_uid()) {
+                return Err(ERR_DENIED);
+            }
+            crate::net::tcp::listen(port as u16).map(|l| l as i64).map_err(|_| ERR_EXISTS)
+        }
+        SYS_TCP_ACCEPT => {
+            if a[2] != 0 {
+                check_writable(a[2], 6)?;
+            }
+            match crate::net::tcp::accept(a[0] as usize, a[1]) {
+                Some((id, ip, port)) => {
+                    if a[2] != 0 {
+                        let p = port.to_be_bytes();
+                        copy_to_user(a[2], &[ip[0], ip[1], ip[2], ip[3], p[0], p[1]])?;
+                    }
+                    Ok(id as i64)
+                }
+                None if crate::net::tcp::is_listener(a[0] as usize) => Err(ERR_TIMEOUT),
+                None => Err(ERR_BAD_HANDLE),
+            }
+        }
+        SYS_TCP_UNLISTEN => {
+            crate::net::tcp::unlisten(a[0] as usize);
             Ok(0)
         }
         SYS_TLS_CONNECT if task::jail().is_some() => Err(ERR_DENIED),

@@ -56,6 +56,7 @@ impl Error {
             ERR_IO => ["disk xatosi", "ошибка диска", "disk error"],
             ERR_BROKEN_PIPE => ["quvur uzildi", "канал разорван", "broken pipe"],
             ERR_INTERRUPTED => ["töxtatildi", "прервано", "interrupted"],
+            ERR_TIMEOUT => ["vaqt tugadi", "время ожидания истекло", "timed out"],
             ERR_CORRUPT => [
                 "diskdagi maʼlumot buzilgan (tekşiruvdan ötmadi)",
                 "данные на диске повреждены (не прошли проверку)",

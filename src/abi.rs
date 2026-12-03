@@ -121,6 +121,15 @@ pub const SYS_TLS_RECV: u64 = 47;
 pub const SYS_TLS_CLOSE: u64 = 48;
 /// Fayl yoki papkani köçiradi / nomini özgartiradi. x0,x1 = eski yöl; x2,x3 = yangi yöl.
 pub const SYS_RENAME: u64 = 49;
+/// TCP portni tinglaş (server). x0 = port. Natija: tinglovçi raqami yoki xato.
+/// 1024 dan kiçik portlar — faqat işonçli (tizim) jarayon yoki administratorga.
+pub const SYS_TCP_LISTEN: u64 = 50;
+/// Kiruvçi ulanişni qabul qiliş. x0 = tinglovçi, x1 = kutiş (ms), x2 = 6 baytli bufer
+/// (peer IP + port, big-endian) yoki 0. Natija: ulaniş raqami (TCP_SEND/RECV/CLOSE uçun)
+/// yoki ERR_TIMEOUT.
+pub const SYS_TCP_ACCEPT: u64 = 51;
+/// Tinglaşni töxtatiş. x0 = tinglovçi.
+pub const SYS_TCP_UNLISTEN: u64 = 52;
 
 /// Signallar
 pub const SIG_TERM: u64 = 15;
@@ -189,3 +198,5 @@ pub const ERR_BROKEN_PIPE: i64 = -17;
 pub const ERR_RUNNING: i64 = -18;
 /// Kutiş töxtatildi (jarayonga töxtatiş sörovi keldi).
 pub const ERR_INTERRUPTED: i64 = -19;
+/// Kutiş vaqti tugadi.
+pub const ERR_TIMEOUT: i64 = -20;

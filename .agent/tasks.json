@@ -494,9 +494,44 @@
       "title": "Bosqich yakuni: versiyani oshirish (VPS tayyorgarligi va ish muhiti: burchak radiuslari, katta RAM, SNTP vaqt, terminal qobig'i, CSS qat)",
       "detail": "Shu to'plamda (batch 9) bajarilgan vazifalarni .agent/tasks.json dan ko'rib chiq. Ular haqiqatan ishlashini verify.sh full va skrinshot (scripts/agent/shot.py, docs/ ga) bilan tasdiqla. Keyin patch versiyani 1 ga oshir: Cargo.toml, README.md 'Joriy versiya' va versiyalar tarixiga yangi qator (o'zbekcha, yangi alifbo), src/gui.rs dagi zamin://malumot.json versiyasi. Agar biror vazifa ishlamasa — versiyani oshirma, TASK_BLOCKED yoz.",
       "status": "done"
+    },
+    {
+      "id": "T63",
+      "batch": 10,
+      "title": "Yadroda TCP server tomoni: listen/accept",
+      "detail": "Passiv ochilish (SYN→SYN-ACK, SynRcvd), tinglovchi navbati (backlog 16), SYS_TCP_LISTEN/ACCEPT/UNLISTEN (50–52), ERR_TIMEOUT, 1024 dan kichik port faqat ishonchli jarayon yoki administratorga, kiruvchi segmentda tartib raqami tekshiruvi, yopiq portga RST, oqim nazorati (48 KB yo'lda), yopishda tasdiqni kutish.",
+      "status": "done"
+    },
+    {
+      "id": "T64",
+      "batch": 10,
+      "title": "veb — statik HTTP/1.1 fayl serveri",
+      "detail": "GET/HEAD, index.html, MIME, papka ro'yxati, 301/403/404/405, '..' himoyasi, %XX dekodlash; seriya_veb.py QEMU hostfwd orqali xostdan sinaydi, verify.sh ga qo'shildi.",
+      "status": "done"
+    },
+    {
+      "id": "T65",
+      "batch": 10,
+      "title": "Terminal: $VAR/${VAR}, ~ kengaytirish, tarix, !!",
+      "detail": "Qobiqda o'zgaruvchilarni kengaytirish va buyruqlar tarixi.",
+      "status": "pending"
+    },
+    {
+      "id": "T66",
+      "batch": 10,
+      "title": "Xizmatlar: yuklanishda avtomatik ishga tushirish, xizmat buyrug'i",
+      "detail": "Masalan veb-server; /tizim/xizmatlar ro'yxati.",
+      "status": "pending"
+    },
+    {
+      "id": "T67",
+      "batch": 10,
+      "title": "Bosqich yakuni: versiya 0.0.36",
+      "detail": "verify.sh full, README, Cargo.toml, zamin://malumot.json.",
+      "status": "pending"
     }
   ],
-  "batch": 9,
+  "batch": 10,
   "plan_notes": [
     "Ma'lum nuqson: zamin://matn sahifasida bloklar chetida kichik qora 'tishchalar' (yumaloq burchak chizish xatosi) — birinchi navbatda tuzat.",
     "Har to'plamda kamida bitta vazifa veb/brauzerdan tashqari bo'lsin (ilovalar, terminal, fayl menejeri, sozlamalar, yadro).",

@@ -1214,7 +1214,7 @@ UEFI + ACPI + GICv3 da `-m 8G -smp 8` bilan ham tekşiradi:
 To'liq TCP/IP stegi — noldan yozilgan (QEMU SLIRP user-net bilan sinaldi):
 
 - **virtio-net** drayveri (eski v1 va modern v2); qabul uzilişlar orqali, jönatiş sinxron;
-- **Ethernet → ARP → IPv4**, **IPv6** (NDP, SLAAC, ICMPv6); **ICMP** (ping), **UDP**, **TCP** (mijoz: ulaniş, jönatiş, oliş, yopiş);
+- **Ethernet → ARP → IPv4**, **IPv6** (NDP, SLAAC, ICMPv6); **ICMP** (ping), **UDP**, **TCP** (mijoz va server: ulaniş, tinglaş/qabul qiliş, jönatiş, oliş, yopiş);
 - **DHCP** mijozi — yuklanişda avtomatik IP, gateway va DNS oladi;
 - **statik IPv4** — Sozlamalar → Tarmoq → "Qölda" (IP, niqob, şlyuz, DNS) diskka saqlanadi;
   yuklanişda DHCP ötkazib yuboriladi, jurnalda `tarmoq: statik 10.0.2.15/24, …`, şlyuzga
@@ -1258,8 +1258,51 @@ abbosjon@zamin:~> yukla example.com /          # DNS → TCP → HTTP
 OGOHLANTIRIŞ: sertifikat hali tekşirilmaydi (MITM dan himoya yöq) va faqat bitta şifr
 to'plami (TLS_CHACHA20_POLY1305_SHA256) qöllanadi.
 
+### TCP server va `veb` — HTTP fayl serveri
+
+Yadro TCP stegi endi **server tomonini** ham biladi (`src/net/tcp.rs`):
+
+- **passiv ochiliş**: tinglanayotgan portga SYN kelsa — SYN-ACK (holat `SynRcvd`), yakuniy
+  ACK dan keyin ulaniş tinglovçi **navbatiga** tuşadi (backlog 16, töla bölsa SYN taşlanadi
+  va mijoz qayta uriniadi); SYN-ACK yöqolsa — RTO bilan qayta jönatiladi;
+- tinglanmayotgan portga SYN — darhol **RST** (mijoz "ulaniş rad etildi" ni oladi);
+- kiruvçi maʼlumotda **tartib raqami tekşiruvi**: takroriy yoki tartibsiz segment taşlanib,
+  joriy ACK qayta yuboriladi; qabul buferi (256 KB) töla bölsa segment qabul qilinmaydi;
+- **oqim nazorati**: yöldagi tasdiqlanmagan baytlar 48 KB dan oşmaydi — katta fayl
+  jönatilayotganda dastur tasdiq kelişini kutadi; yopişda jönatilgan maʼlumot tasdiqlanişi
+  (2 s gaça) kutiladi, peer FIN yuborgan bölsa javob FIN ham jönatiladi;
+- tizim çaqiruvlari: `SYS_TCP_LISTEN` (50), `SYS_TCP_ACCEPT` (51, kutiş vaqti va peer
+  manzili bilan; vaqt tugasa `ERR_TIMEOUT`), `SYS_TCP_UNLISTEN` (52). **1024 dan kiçik
+  portlar** (masalan, 80) faqat tizim dasturi yoki administratorga; qafasdagi (`qafas`)
+  jarayon tinglay olmaydi. Dastur tugaganda uning tinglovçilari avtomatik yopiladi.
+- foydalanuvçi kutubxonasi: `zamin::net::Listener::bind(port)` → `accept(ms)` →
+  `(Tcp, ip, port)`.
+
+**`veb [port] [papka]`** — statik HTTP/1.1 fayl serveri (standart: 8080, joriy papka):
+`GET` va `HEAD`, `index.html`, MIME turlari (html, css, js, json, png, jpg, svg, wasm, …),
+papka röyxati (HTML, saralangan, `../` havolasi), `/papka` → **301** `/papka/`, **404**,
+**405** (`Allow: GET, HEAD`), `%XX` dekodlaş (UTF-8 nomlar: `/b%C3%B6%C5%9F/` → `/böş/`),
+`..` va boşqaruv belgilari — **403** (papkadan taşqariga çiqib bölmaydi). Har sörov
+terminalda jurnalga yoziladi.
+
+```
+abbosjon@zamin:~> veb 8080 /tmp/sayt &
+  [12 veb fonda]
+veb: http://10.0.2.15:8080/ → /tmp/sayt (töxtatiş: Ctrl+C)
+[   41s] 10.0.2.2:40512 GET / 200
+[   41s] 10.0.2.2:40514 GET /rasm.png 200
+[   42s] 10.0.2.2:40516 GET /../tizim/versiya 403
+```
+
+QEMU da xostdan oçiş: `-nic user,hostfwd=tcp:127.0.0.1:8080-:8080`, keyin brauzerda
+`http://127.0.0.1:8080/`. Sinov: `scripts/agent/seriya_veb.py` (verify.sh full içida) —
+xostdan 15 tekşiruv: index.html, MIME, 301/403/404/405, `HEAD`, papka röyxati, ~120 KB
+fayl (terminal dasturi) **bayt-bayt** soliştiriladi, 40 ta ketma-ket sörov; `veb --sinov`
+— manzil tozalaş va MIME ning içki sinovi.
+
 Çeklovlar: tashqi manzilga ICMP ni QEMU SLIRP ötkazmaydi (TCP/UDP ötadi); TCP oddiy
-(bitta oyna, qayta jönatişli).
+(qayta jönatişli, lekin tiqilinç nazorati va tanlab tasdiqlaş yöq); `veb` ulanişlarga
+navbat bilan xizmat qiladi (`Connection: close`).
 
 ## Boşqa fayl tizimlari (FAT)
 
