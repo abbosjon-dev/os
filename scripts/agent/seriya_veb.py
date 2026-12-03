@@ -18,7 +18,10 @@ import time
 kernel, log_path = sys.argv[1], sys.argv[2]
 # Xostdagi böş port
 import socket
-_s = socket.socket(); _s.bind(("127.0.0.1", 0)); HPORT = _s.getsockname()[1]; _s.close()
+def free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
+    return p
+HPORT, SPORT = free_port(), free_port()
 disk = tempfile.NamedTemporaryFile(prefix="zamin-veb-", suffix=".img", delete=False).name
 os.truncate(disk, 128 << 20)
 log = open(log_path, "wb")
@@ -26,13 +29,13 @@ q = subprocess.Popen(
     ["qemu-system-aarch64", "-machine", "virt", "-cpu", "max", "-m", "512M", "-smp", "2", "-nographic",
      "-drive", f"file={disk},if=none,format=raw,id=d", "-device", "virtio-blk-device,drive=d",
      "-device", "virtio-rng-device", "-kernel", kernel,
-     "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{HPORT}-:8080"],
+     "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{HPORT}-:8080,hostfwd=tcp:127.0.0.1:{SPORT}-:8081"],
     stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
 
 
 # Fon oqimlarining yadro xabarlari (masalan, "[ntp ] ...") istalgan paytda seriya konsolga
 # tuşadi — buyruq aksi / çiqişi orasidan olib taşlanadi
-KLOG = re.compile(r"\[(ntp |dhcp|net |ipv6)\] [^\n]*\n")
+KLOG = re.compile(r"\[(ntp |dhcp|net |ipv6|xizm)\] [^\n]*\n")
 
 
 def text():
@@ -118,10 +121,11 @@ wait(r"veb: http://", 20, since=start)
 time.sleep(0.5)
 
 
-def get(path, method="GET", timeout=10):
-    for attempt in range(5):
+def get(path, method="GET", timeout=10, port=None, tries=5):
+    last = None
+    for attempt in range(tries):
         try:
-            c = http.client.HTTPConnection("127.0.0.1", HPORT, timeout=timeout)
+            c = http.client.HTTPConnection("127.0.0.1", port or HPORT, timeout=timeout)
             c.request(method, path)
             r = c.getresponse()
             body = r.read()
@@ -130,7 +134,20 @@ def get(path, method="GET", timeout=10):
         except (ConnectionError, http.client.HTTPException, OSError) as e:
             last = e
             time.sleep(1)
+    if tries == 0:
+        return None
     fail(f"{method} {path}: {last!r}")
+
+
+def refused(port):
+    """Port yopiq: ulaniş rad etiladi yoki darhol uziladi (javob yöq)."""
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("GET", "/")
+        c.getresponse().read()
+        return False
+    except (ConnectionError, http.client.HTTPException, OSError):
+        return True
 
 
 st, h, b = get("/")
@@ -177,7 +194,57 @@ if not log_ok:
     fail("server jurnali (GET /ichki/a.txt 200) terminalda yöq")
 checks.append("jurnal")
 
+
+# --- Xizmatlar: qöşiş, holat, jurnal, töxtatiş/boşlaş, qisqa yaşaydigan xizmat (xato holati),
+#     qayta yuklanişdan keyin kirişsiz avtomatik işga tuşiş ---
+check("xizmat (böş)", cmd("xizmat"), ["  Xizmatlar yöq. Qöşiş: xizmat qöş veb veb 8080 /tmp"])
+check("xizmat qöş", cmd("xizmat qöş sayt veb 8081 /dasturlar"), ["  sayt: qöşildi va işga tuşirilmoqda"])
+check("xizmat qöş (takror)", cmd("xizmat qöş sayt veb 8081 /"), ["  xizmat: allaqaçon mavjud (-4)", "  [xizmat çiqiş kodi: 1]"])
+check("xizmat qöş (dastur yöq)", cmd("xizmat qöş x yöqdastur"), ["  xizmat: topilmadi (-3)", "  [xizmat çiqiş kodi: 1]"])
+time.sleep(1.5)
+st, h, b = get("/salom", port=SPORT)
+want = open(os.path.join(os.path.dirname(big_host), "salom"), "rb").read() if want is not None else None
+if st != 200 or (want is not None and b != want):
+    fail(f"xizmat: GET /salom {st} {len(b)}")
+checks.append("xizmat HTTP")
+ls = cmd("xizmat")
+if len(ls) != 2 or not re.match(r"^  sayt\s+işlayapti\s+\d+\s+0  test\s+veb 8081 /dasturlar$", ls[1]):
+    fail(f"xizmat röyxati: {ls!r}")
+checks.append("xizmat röyxati")
+jl = cmd("xizmat jurnal sayt")
+if not any("veb: http://" in l for l in jl) or not any("GET /salom 200" in l for l in jl):
+    fail(f"xizmat jurnali: {jl!r}")
+checks.append("xizmat jurnali")
+check("xizmat töxtat", cmd("xizmat töxtat sayt"), ["  sayt: töxtatildi"])
+time.sleep(1.5)
+if not refused(SPORT):
+    fail("töxtatilgan xizmat hali javob beryapti")
+checks.append("töxtatilgan — javob yöq")
+cmd("xizmat boşla sayt")
+time.sleep(1.5)
+check("xizmat boşla", get("/salom", port=SPORT)[0], 200)
+cmd("xizmat qöş qisqa salom")
+time.sleep(5)
+ls = cmd("xizmat")
+row = [l for l in ls if l.startswith("  qisqa")]
+if not row or not re.match(r"^  qisqa\s+xato\s+-\s+4\s", row[0]):
+    fail(f"qisqa yaşaydigan xizmat 'xato' holatiga ötmadi: {ls!r}")
+checks.append("köp yiqiliş → xato")
+jl = cmd("xizmat jurnal qisqa")
+if sum("Salom!" in l for l in jl) != 5 or jl[-1] != "[xizmat] 60 s da 5 marta tugadi — töxtatildi":
+    fail(f"qisqa jurnali: {jl!r}")
+checks.append("qisqa jurnali (5 marta)")
+check("xizmat öçir", cmd("xizmat öçir qisqa"), ["  qisqa: öçirildi"])
+check("xizmat noma'lum", cmd("xizmat töxtat yöq"), ["  xizmat: topilmadi (-3)", "  [xizmat çiqiş kodi: 1]"])
+# qayta yuklaş: sozlamalarda saqlangan xizmat kirişsiz işga tuşadi
+cmd("saqla")
+start = len(text())
+send("qayta\r")
+wait(r"(parol|password): ", 120, since=start)
+time.sleep(2)
+st, h, b = get("/salom", port=SPORT, tries=10)
+check("qayta yuklanişdan keyin (kirişsiz) xizmat", st, 200)
 q.kill()
 q.wait()
 os.unlink(disk)
-print(f"OK seriya veb: {len(checks)} tekşiruv (TCP server, GET/HEAD, index.html, MIME, 301/403/404/405, papka röyxati, katta fayl)")
+print(f"OK seriya veb: {len(checks)} tekşiruv (TCP server, GET/HEAD, index.html, MIME, 301/403/404/405, papka röyxati, katta fayl; xizmatlar: qöş/töxtat/boşla/jurnal, xato holati, qayta yuklanişda avtomatik)")

@@ -130,6 +130,17 @@ pub const SYS_TCP_LISTEN: u64 = 50;
 pub const SYS_TCP_ACCEPT: u64 = 51;
 /// Tinglaşni töxtatiş. x0 = tinglovçi.
 pub const SYS_TCP_UNLISTEN: u64 = 52;
+/// Xizmatlar. x0 = amal (SVC_*), x1,x2 = matn (nom yoki "nom dastur argumentlar"),
+/// x3,x4 = natija buferi (röyxat / jurnal). Natija: yozilgan baytlar yoki 0.
+/// Röyxat va jurnaldan boşqa amallar — faqat administrator (yoki işonçli jarayon).
+pub const SYS_SERVICE: u64 = 53;
+pub const SVC_LIST: u64 = 0;
+pub const SVC_START: u64 = 1;
+pub const SVC_STOP: u64 = 2;
+pub const SVC_RESTART: u64 = 3;
+pub const SVC_ADD: u64 = 4;
+pub const SVC_REMOVE: u64 = 5;
+pub const SVC_LOG: u64 = 6;
 
 /// Signallar
 pub const SIG_TERM: u64 = 15;

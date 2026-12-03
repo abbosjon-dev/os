@@ -52,6 +52,7 @@ mod timer;
 mod uart;
 mod video;
 mod wallpaper;
+mod xizmat;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -566,6 +567,10 @@ extern "C" fn boot_tests(_: usize) {
         assert!(ok, "FAT round-trip muvaffaqiyatsiz");
         tprintln!(msg::TEST_FAT_WRITE);
     }
+
+    // Xizmatlar: sozlama qatori tahlili; keyin kuzatuvçi oqim (yoqilgan xizmatlarni tuşiradi)
+    println!("  [ok] xizmatlar: sozlama qatori tahlili va nomlar ({} sinov)", xizmat::self_test());
+    xizmat::start_supervisor();
 
     println!();
     task::spawn_kernel("terminal", shell::run, drivers::virtio_blk::present() as usize).expect("terminal");

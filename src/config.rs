@@ -5,7 +5,7 @@
 //!   sektor 1..16  — sozlamalar matni ("kalit=qiymat" qatorlari): til, login, ism,
 //!                   PBKDF2 tuzi va takrorlar soni, örangan asosiy kalit, tarmoq rejimi
 //!                   (tarmoq=dhcp|statik, tarmoq_ip/niqob/shlyuz/dns; tarmoq6=slaac|statik,
-//!                   tarmoq6_ip=manzil/prefiks, tarmoq6_shlyuz)
+//!                   tarmoq6_ip=manzil/prefiks, tarmoq6_shlyuz; xizmat=nom uid dastur argumentlar)
 //!   sektor 64..   — ZaminFS (şifrlangan fayl tizimi), ikki nusxa (A/B)
 //!
 //! Disk bölmasa, sozlamalar faqat xotirada turadi (keyingi yuklanişda yöqoladi).
@@ -112,6 +112,8 @@ pub fn load() -> Option<Settings> {
             crate::drivers::virtio_snd::set_volume(v.parse().unwrap_or(100));
         } else if k == "ovozsiz" && !in_section {
             crate::drivers::virtio_snd::set_muted(v == "ha");
+        } else if k == "xizmat" && !in_section {
+            // xizmatlar — pastda xizmat::from_text bilan
         } else if k.starts_with("tarmoq") && !in_section {
             // tarmoq rejimi va manzillari — pastda ipcfg::from_text bilan
         } else if k == "ntp" && !in_section {
@@ -129,6 +131,7 @@ pub fn load() -> Option<Settings> {
     flush(&mut cur, &mut accounts, !in_section);
     crate::net::set_static_pref(crate::net::ipcfg::from_text(text));
     crate::net::ipv6::set_static_pref(crate::net::ipv6::from_text(text));
+    crate::xizmat::from_text(text);
     Some(Settings { lang, accounts })
 }
 
@@ -151,6 +154,7 @@ pub fn save(s: &Settings) -> bool {
     );
     text += &crate::net::ipcfg::to_text(crate::net::static_cfg().as_ref());
     text += &crate::net::ipv6::to_text(crate::net::ipv6::static_pref().as_ref());
+    text += &crate::xizmat::to_text();
     for a in &s.accounts {
         text += &format!(
             "[hisob]\nlogin={}\nism={}\nuid={}\nadmin={}\nkdf=pbkdf2-sha256\ntakror={}\ntuz={}\nkalit={}\n",

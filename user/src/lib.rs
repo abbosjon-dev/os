@@ -110,6 +110,11 @@ pub fn exit(code: i64) -> ! {
 }
 
 /// Baytlarni konsolga yozadi. Natija: yozilgan baytlar soni yoki manfiy xato kodi.
+/// Xizmatlar tizim çaqiruvi (`abi::SVC_*`): natija — yozilgan baytlar, 0 yoki xato kodi.
+pub fn service(op: u64, text: &str, out: &mut [u8]) -> i64 {
+    unsafe { syscall5(abi::SYS_SERVICE, op, text.as_ptr() as u64, text.len() as u64, out.as_mut_ptr() as u64, out.len() as u64) }
+}
+
 pub fn write(bytes: &[u8]) -> i64 {
     unsafe { syscall(abi::SYS_WRITE, bytes.as_ptr() as u64, bytes.len() as u64, 0, 0) }
 }

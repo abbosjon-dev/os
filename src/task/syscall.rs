@@ -420,6 +420,48 @@ fn handle(num: u64, a: [u64; 6]) -> SysResult {
                 None => Err(ERR_BAD_HANDLE),
             }
         }
+        SYS_SERVICE => {
+            use crate::xizmat;
+            if task::jail().is_some() {
+                return Err(ERR_DENIED);
+            }
+            let op = a[0];
+            let text = if a[2] > 0 { user_str(a[1], a[2])? } else { String::new() };
+            let text = text.trim();
+            let out = match op {
+                SVC_LIST => Some(xizmat::list()),
+                SVC_LOG => Some(xizmat::log(text).ok_or(ERR_NOT_FOUND)?),
+                _ => None,
+            };
+            if let Some(out) = out {
+                let n = out.len().min(a[4] as usize);
+                check_writable(a[3], n as u64)?;
+                copy_to_user(a[3], &out.as_bytes()[..n])?;
+                return Ok(n as i64);
+            }
+            if !task::is_trusted() && !crate::accounts::is_admin_uid(task::current_uid()) {
+                return Err(ERR_DENIED);
+            }
+            let r = match op {
+                SVC_START => xizmat::start(text),
+                SVC_STOP => xizmat::stop(text),
+                SVC_RESTART => xizmat::restart(text),
+                SVC_REMOVE => xizmat::remove(text),
+                SVC_ADD => {
+                    let (name, rest) = text.split_once(' ').ok_or(ERR_INVALID)?;
+                    let rest = rest.trim();
+                    let (prog, args) = rest.split_once(' ').unwrap_or((rest, ""));
+                    xizmat::add(name, task::current_uid(), prog, args.trim())
+                }
+                _ => return Err(ERR_INVALID),
+            };
+            r.map(|_| 0).map_err(|e| match e {
+                xizmat::Error::NotFound => ERR_NOT_FOUND,
+                xizmat::Error::Exists => ERR_EXISTS,
+                xizmat::Error::Invalid => ERR_INVALID,
+                xizmat::Error::Full => ERR_FULL,
+            })
+        }
         SYS_TCP_UNLISTEN => {
             crate::net::tcp::unlisten(a[0] as usize);
             Ok(0)

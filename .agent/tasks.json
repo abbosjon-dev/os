@@ -520,8 +520,8 @@
       "id": "T66",
       "batch": 10,
       "title": "Xizmatlar: yuklanishda avtomatik ishga tushirish, xizmat buyrug'i",
-      "detail": "Masalan veb-server; /tizim/xizmatlar ro'yxati.",
-      "status": "pending"
+      "detail": "src/xizmat.rs: sozlamalarda saqlanadigan xizmatlar (xizmat=nom uid dastur args), kuzatuvchi oqim (500 ms), qayta tushirish va 60s/5 cheklov (xato holati), jurnal (8 KB quvur), SYS_SERVICE (53), user/src/bin/xizmat.rs; seriya_veb.py 30 tekshiruv, qayta yuklanishdan keyin kirishsiz ishlashi.",
+      "status": "done"
     },
     {
       "id": "T67",

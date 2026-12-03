@@ -1300,6 +1300,37 @@ xostdan 15 tekşiruv: index.html, MIME, 301/403/404/405, `HEAD`, papka röyxati,
 fayl (terminal dasturi) **bayt-bayt** soliştiriladi, 40 ta ketma-ket sörov; `veb --sinov`
 — manzil tozalaş va MIME ning içki sinovi.
 
+### Xizmatlar: yuklanişda avtomatik işga tuşadigan dasturlar (`xizmat`)
+
+Masalan, veb-sayt VPS qayta yuklangandan keyin ham, heç kim kirmasdan işlab tursin:
+
+```
+abbosjon@zamin:~> xizmat qöş sayt veb 80 /dasturlar
+  sayt: qöşildi va işga tuşirilmoqda
+abbosjon@zamin:~> xizmat
+  NOM          HOLAT           PID  QAYTA  EGASI      BUYRUQ
+  sayt         işlayapti        33      0  abbosjon   veb 80 /dasturlar
+abbosjon@zamin:~> xizmat jurnal sayt
+veb: http://10.0.2.15:80/ → /dasturlar (töxtatiş: Ctrl+C)
+[   52s] 10.0.2.2:41234 GET /salom 200
+abbosjon@zamin:~> xizmat töxtat sayt        # boşla | qayta | öçir
+```
+
+- Röyxat diskdagi sozlamalarda saqlanadi (`xizmat=nom uid dastur argumentlar`); yuklaniş
+  oxirida yadro oqimi **"xizmatlar"** (`src/xizmat.rs`) yoqilgan xizmatlarni **kirişsiz**
+  işga tuşiradi va har 500 ms da kuzatadi. Jurnalda: `[xizm] sayt: işga tuşdi (PID 33)`.
+- Kutilmaganda tugagan xizmat **qayta tuşiriladi**; 60 soniyada 5 marta tugasa — `xato`
+  holati (cheksiz aylanmaydi), `xizmat boşla` bilan qölda tiklanadi.
+- Xizmat uni qöşgan administrator nomidan (uid) işlaydi: stdin — böş, stdout/stderr — quvur
+  orqali xizmat jurnaliga (xotirada oxirgi 8 KB, `xizmat jurnal NOM`); `XIZMAT=nom` muhit
+  özgaruvçisi. 1024 dan kiçik port (80) administrator xizmatiga ruxsat etiladi.
+- Tizim çaqiruvi `SYS_SERVICE` (53): röyxat va jurnal — hammaga; qöşiş, öçiriş, boşlaş,
+  töxtatiş, qayta tuşiriş — faqat administratorga; qafasdagi jarayonga — taqiqlangan.
+- Sinov (`seriya_veb.py`): qöşiş, takroriy nom / yöq dastur xatolari, HTTP orqali fayl
+  (bayt-bayt), röyxat, jurnal, töxtatilgan xizmat javob bermasligi, qayta boşlaş, qisqa
+  yaşaydigan dastur (`salom`) 5 marta tuşirilib `xato` ga ötişi, **qayta yuklanişdan keyin
+  kirişsiz** HTTP javob; yadro self-test `[ok] xizmatlar` (sozlama qatori tahlili).
+
 Çeklovlar: tashqi manzilga ICMP ni QEMU SLIRP ötkazmaydi (TCP/UDP ötadi); TCP oddiy
 (qayta jönatişli, lekin tiqilinç nazorati va tanlab tasdiqlaş yöq); `veb` ulanişlarga
 navbat bilan xizmat qiladi (`Connection: close`).
@@ -1531,7 +1562,7 @@ test@zamin:~> !!
 aks bir
 bir
 test@zamin:~> tarix 3
-    33  aks bir
+    33  aks $X-${X}! '$X' $UY
     34  aks bir
     35  tarix 3
 test@zamin:~> !muhit
