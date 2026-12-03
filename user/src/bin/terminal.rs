@@ -70,6 +70,7 @@ const BUILTINS: &[Cmd] = &[
     (["rang", "цвета", "colors"], &["ranglar"], ["16 rangli jadval (ANSI)", "таблица 16 цветов (ANSI)", "16-color table (ANSI)"]),
     (["rost", "истина", "true"], &[], ["heç narsa qilmaydi, kod 0", "ничего не делает, код 0", "do nothing, exit code 0"]),
     (["yolğon", "ложь", "false"], &["yolgon", "yolg'on"], ["heç narsa qilmaydi, kod 1", "ничего не делает, код 1", "do nothing, exit code 1"]),
+    (["tarix", "история", "history"], &[], ["buyruqlar tarixi: tarix [N]; !! — oxirgisi, !N, !söz", "история команд: история [N]; !! — последняя, !N, !слово", "command history: history [N]; !! — last, !N, !word"]),
 ];
 
 /// Yadroga uzatiladigan tizim buyruqlari
@@ -302,21 +303,119 @@ fn should_run(join: Join, status: i64) -> bool {
 
 /// `$?` ni oxirgi çiqiş kodi bilan almaştiradi (bittalik qöştirnoq içida emas).
 fn expand_status(s: &str, status: i64) -> String {
+    expand_vars(s, status, &|_| None)
+}
+
+fn is_var_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+fn is_var_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Özgaruvçilarni kengaytiradi: `$?` — oxirgi çiqiş kodi, `$NOM` va `${NOM}` — muhit
+/// özgaruvçisi (`get`; yöq bölsa — böş satr). Bittalik qöştirnoq içida kengaytirilmaydi.
+/// Yakka `$`, `$` dan keyin raqam/belgi yoki yopilmagan `${` — özgarmaydi.
+fn expand_vars(s: &str, status: i64, get: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut single = false;
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
+    let cs: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
         if c == '\'' {
             single = !single;
         }
-        if c == '$' && !single && it.peek() == Some(&'?') {
-            it.next();
-            out.push_str(&format!("{}", status));
+        if c != '$' || single || i + 1 >= cs.len() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let n = cs[i + 1];
+        if n == '?' {
+            out += &format!("{}", status);
+            i += 2;
+        } else if n == '{' {
+            let end = cs[i + 2..].iter().position(|&c| c == '}').map(|p| p + i + 2);
+            match end {
+                Some(e) if e > i + 2 && is_var_start(cs[i + 2]) && cs[i + 2..e].iter().all(|&c| is_var_char(c)) => {
+                    let name: String = cs[i + 2..e].iter().collect();
+                    out += &get(&name).unwrap_or_default();
+                    i = e + 1;
+                }
+                _ => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        } else if is_var_start(n) {
+            let mut e = i + 1;
+            while e < cs.len() && is_var_char(cs[e]) {
+                e += 1;
+            }
+            let name: String = cs[i + 1..e].iter().collect();
+            out += &get(&name).unwrap_or_default();
+            i = e;
         } else {
             out.push(c);
+            i += 1;
         }
     }
     out
+}
+
+/// Tarixni kengaytiradi: `!!` — oxirgi buyruq, `!N` — tarixdagi N-buyruq (1 dan),
+/// `!söz` — şu söz bilan boşlanadigan oxirgi buyruq. Bittalik qöştirnoq içida, `!` dan
+/// keyin böşliq/`=`/oxir bölsa — özgarmaydi.
+/// Natija: `Ok(Some(qator))` — kengaytirildi, `Ok(None)` — özgarmadi, `Err(naqsh)` — topilmadi.
+fn expand_history(line: &str, items: &[String]) -> Result<Option<String>, String> {
+    let cs: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut single = false;
+    let mut changed = false;
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '\'' {
+            single = !single;
+        }
+        let next = cs.get(i + 1).copied();
+        if c != '!' || single || next.is_none_or(|n| n.is_whitespace() || n == '=' || n == '(') {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let (found, len, pat) = if next == Some('!') {
+            (items.last(), 2, String::from("!!"))
+        } else {
+            let mut e = i + 1;
+            while e < cs.len() && !cs[e].is_whitespace() && !";|&>'\"!".contains(cs[e]) {
+                e += 1;
+            }
+            let word: String = cs[i + 1..e].iter().collect();
+            let pat = format!("!{}", word);
+            if word.is_empty() {
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            let f = match word.parse::<usize>() {
+                Ok(n) => n.checked_sub(1).and_then(|k| items.get(k)),
+                Err(_) => items.iter().rev().find(|l| l.starts_with(word.as_str())),
+            };
+            (f, e - i, pat)
+        };
+        match found {
+            Some(l) => {
+                out += l;
+                changed = true;
+                i += len;
+            }
+            None => return Err(pat),
+        }
+    }
+    Ok(changed.then_some(out))
 }
 
 /// Glob moslig'i: `*` — istalgan (böş ham) ketma-ketlik, `?` — bitta belgi.
@@ -550,10 +649,51 @@ fn self_test() -> i64 {
     if run("aks 1; çiqiş; aks 2", 0) != (s(&["aks 1", "çiqiş"]), 0, false) {
         return 65;
     }
-    if find(BUILTINS, "true") != Some(24) || find(BUILTINS, "yolgon") != Some(25) {
+    if find(BUILTINS, "true") != Some(24) || find(BUILTINS, "yolgon") != Some(25) || find(BUILTINS, "history") != Some(26) {
         return 66;
     }
-    println!("[ok] terminal tarix/tab: History push/prev/next, {} ta çeklov, complete() va tab_line(); nusxa/köçir/qidir/bosh/oxir/hajm; glob_match {} + expand_globs {}, zanjir ; && || va $?", HISTORY_MAX, gm.len(), eg.len());
+    // $NOM, ${NOM}
+    let get = |n: &str| match n {
+        "UY" => Some(String::from("/uy/ali")),
+        "A_1" => Some(String::from("bir")),
+        _ => None,
+    };
+    let ev: &[(&str, &str)] = &[
+        ("aks $UY", "aks /uy/ali"),
+        ("aks ${UY}/x", "aks /uy/ali/x"),
+        ("aks $A_1-$A_1", "aks bir-bir"),
+        ("aks $YOQ.", "aks ."),
+        ("aks '$UY' \"$UY\"", "aks '$UY' \"/uy/ali\""),
+        ("aks $ $1 $- narx$", "aks $ $1 $- narx$"),
+        ("aks ${UY ${} ${1a}", "aks ${UY ${} ${1a}"),
+        ("aks $?$UY", "aks 3/uy/ali"),
+    ];
+    for (k, (a, b)) in ev.iter().enumerate() {
+        if expand_vars(a, 3, &get) != *b {
+            println!("expand_vars({:?}) = {:?}", a, expand_vars(a, 3, &get));
+            return 70 + k as i64;
+        }
+    }
+    // !!, !N, !söz
+    let hist = s(&["fayllar /tmp", "aks salom", "fayllar ~"]);
+    let eh: &[(&str, Result<Option<&str>, &str>)] = &[
+        ("!!", Ok(Some("fayllar ~"))),
+        ("!! | qidir a", Ok(Some("fayllar ~ | qidir a"))),
+        ("!1", Ok(Some("fayllar /tmp"))),
+        ("!aks; !fay", Ok(Some("aks salom; fayllar ~"))),
+        ("aks 'a!!b' x != y !", Ok(None)),
+        ("!9", Err("!9")),
+        ("!yöq", Err("!yöq")),
+    ];
+    for (k, (a, want)) in eh.iter().enumerate() {
+        let got = expand_history(a, &hist);
+        let want = want.map(|o| o.map(String::from)).map_err(String::from);
+        if got != want {
+            println!("expand_history({:?}) = {:?}", a, got);
+            return 80 + k as i64;
+        }
+    }
+    println!("[ok] terminal tarix/tab: History push/prev/next, {} ta çeklov, complete() va tab_line(); nusxa/köçir/qidir/bosh/oxir/hajm; glob_match {} + expand_globs {}, zanjir ; && || va $?; $NOM/${{NOM}} {}, !!/!N/!söz {}", HISTORY_MAX, gm.len(), eg.len(), ev.len(), eh.len());
     0
 }
 
@@ -724,7 +864,7 @@ impl Shell {
     /// Qatorni işlatadi (`;`, `&&`, `||` zanjiri). Natija: davom etişmi (`çiqiş` — yöq).
     fn run_line(&mut self, line: &str) -> bool {
         let (status, go) = run_chain(line, self.status, &mut |part, st| {
-            let part = expand_status(part, st);
+            let part = expand_vars(part, st, &|n| zamin::env(n));
             let part = expand_globs(&part, &|d| fs::entries(&self.resolve(d)).map(|l| l.into_iter().map(|e| e.name).collect()).unwrap_or_default());
             self.run_one(&part)
         });
@@ -777,6 +917,14 @@ impl Shell {
                     }
                     24 => Some(0),
                     25 => Some(1),
+                    26 => {
+                        let items = &self.history.items;
+                        let n = args.parse::<usize>().unwrap_or(items.len()).min(items.len());
+                        for (k, l) in items.iter().enumerate().skip(items.len() - n) {
+                            println!("  {:>4}  {}", k + 1, l);
+                        }
+                        Some(if args.is_empty() || args.parse::<usize>().is_ok() { 0 } else { 1 })
+                    }
                     _ => {
                         self.builtin(i, args);
                         Some(failed())
@@ -1240,6 +1388,18 @@ fn main() -> i64 {
         sh.reap_background();
         sh.prompt();
         let Some(line) = sh.read_line() else { return sh.status }; // Ctrl+D — çiqiş
+        let line = match expand_history(&line, &sh.history.items) {
+            Ok(Some(l)) => {
+                println!("{}", l); // kengaytirilgan qator körsatiladi
+                l
+            }
+            Ok(None) => line,
+            Err(pat) => {
+                zamin::eprintln!("  {}: {}", pat, tr(["tarixda topilmadi", "не найдено в истории", "event not found"]));
+                sh.status = 1;
+                continue;
+            }
+        };
         sh.remember(&line);
         if !sh.run_line(&line) {
             return sh.status;

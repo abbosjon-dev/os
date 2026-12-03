@@ -1519,6 +1519,38 @@ test@zamin:/tmp/g> aks 'a;b' "*.txt" *.png *.yöq    # qöştirnoq içida — ay
   `çiqiş` zanjirni töxtatişi) tekşiradi. `verify.sh full` dagi seriya qobiq sinovi toza
   diskda `fayllar *.txt && aks tayyor`, `öqi ?.txt`, `||`, `$?` (1, 0, 127) ni tekşiradi.
 
+### Özgaruvçilar (`$NOM`, `${NOM}`) va tarixni kengaytiriş (`!!`, `!N`, `!söz`)
+
+```
+test@zamin:~> muhit X=salom
+test@zamin:~> aks $X-${X}! '$X' $UY
+salom-salom! '$X' /uy/test
+test@zamin:~> aks bir
+bir
+test@zamin:~> !!
+aks bir
+bir
+test@zamin:~> tarix 3
+    33  aks bir
+    34  aks bir
+    35  tarix 3
+test@zamin:~> !muhit
+muhit X=salom
+test@zamin:~> !yöq
+  !yöq: tarixda topilmadi
+```
+
+- `$NOM` va `${NOM}` — muhit özgaruvçisi (`muhit NOM=qiymat` bilan qöyiladi; `PATH`, `UY`,
+  `FOYDALANUVCHI` …); yöq özgaruvçi böş satrga aylanadi. Bittalik qöştirnoq içida, yakka `$`,
+  `$1`, `$-` va yopilmagan `${` özgarmaydi. `$?` bilan birga zanjirning har bölagida qayta
+  hisoblanadi (`muhit X=1; aks $X` işlaydi).
+- `!!` — oxirgi buyruq, `!N` — `tarix` dagi N-raqamli buyruq, `!söz` — şu söz bilan
+  boşlanadigan oxirgi buyruq. Kengaytirilgan qator avval körsatiladi va tarixga şu holda
+  yoziladi; topilmasa — xato va `$?` = 1. `!=`, `! ` va qöştirnoq (`'a!!b'`) içi tegilmaydi.
+- `tarix [N]` (`history`) — raqamlangan tarix (oxirgi N ta).
+- Sof funksiyalar `expand_vars` va `expand_history`; `terminal --self-test` 8 + 7 holatni,
+  seriya qobiq sinovi esa toza diskda `$X`, `${X}`, `!!`, `!N`, `!söz`, `tarix 2` ni tekşiradi.
+
 ### Buyruqlar tarixi va Tab bilan töldiriş
 
 - **↑ / ↓** — oldingi / keyingi buyruq; oxirida terilayotgan qator (qoralama) qaytadi.

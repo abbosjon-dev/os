@@ -142,7 +142,22 @@ check("nomaʼlum dastur $?", cmd("yöqdastur; aks $?")[1:], ["127"])
 check("qöştirnoq", cmd("aks 'a;b' \"*.txt\" *.png"), ["'a;b' \"*.txt\" rasm.png"])
 check("mos kelmasa", cmd("aks *.yöq"), ["*.yöq"])
 
+# Özgaruvçilar ($NOM, ${NOM}) va tarix (!!, !N, !söz, tarix)
+cmd("muhit X=salom")
+check("$X ${X}", cmd("aks $X-${X}! '$X' $YOQ."), ["salom-salom! '$X' ."])
+cmd("aks bir")
+check("!!", cmd("!!"), ["aks bir", "bir"])
+check("!söz", cmd("!muhit"), ["muhit X=salom"])
+check("!yöq", cmd("!yöqbuyruq"), ["  !yöqbuyruq: tarixda topilmadi"])
+check("!yöq $?", cmd("aks $?"), ["1"])
+t = cmd("tarix 2")
+if len(t) != 2 or not re.match(r"^\s+\d+  aks \$\?$", t[0]) or not re.match(r"^\s+\d+  tarix 2$", t[1]):
+    fail(f"tarix 2: {t!r}")
+checks.append("tarix N")
+n = t[0].split()[0]
+check("!N", cmd(f"!{n}"), ["aks $?", "0"])
+
 q.kill()
 q.wait()
 os.unlink(disk)
-print(f"OK seriya qobiq: {len(checks)} tekşiruv (nusxa, qidir -n/-i, bosh/oxir -n, hajm, köçir, ruxsatlar; zanjir ; && ||, $?, glob)")
+print(f"OK seriya qobiq: {len(checks)} tekşiruv (nusxa, qidir -n/-i, bosh/oxir -n, hajm, köçir, ruxsatlar; zanjir ; && ||, $?, glob; $NOM, !!, !N, !söz, tarix)")

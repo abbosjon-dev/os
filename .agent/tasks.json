@@ -512,9 +512,9 @@
     {
       "id": "T65",
       "batch": 10,
-      "title": "Terminal: $VAR/${VAR}, ~ kengaytirish, tarix, !!",
-      "detail": "Qobiqda o'zgaruvchilarni kengaytirish va buyruqlar tarixi.",
-      "status": "pending"
+      "title": "Terminal: $VAR/${VAR}, !!/!N/!so'z va tarix buyrug'i",
+      "detail": "expand_vars ($?, $NOM, ${NOM}, bittalik qo'shtirnoq ichida emas), expand_history (!!, !N, !so'z; topilmasa xato), tarix [N]. ~ yo'llarda yadroning o'zi kengaytiradi. Self-test 8+7, seriya qobiq 29 tekshiruv.",
+      "status": "done"
     },
     {
       "id": "T66",
