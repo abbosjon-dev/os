@@ -61,6 +61,24 @@ pub fn present() -> bool {
     nic::present()
 }
 
+// --- Loopback: 127.0.0.0/8 va özimizning IP — paket tarmoq kartasiga çiqmaydi ---
+
+/// Mahalliy manzilmi (paket özimizga qaytadi).
+pub fn is_local(dst: Ip) -> bool {
+    dst[0] == 127 || (is_configured() && dst == our_ip())
+}
+
+/// `dst` ga jönatiladigan paketning manba manzili: 127.x ga — 127.0.0.1 (javob ham
+/// loopback dan qaytsin), qolganlarga — interfeys IP si.
+pub fn source_for(dst: Ip) -> Ip {
+    if dst[0] == 127 { [127, 0, 0, 1] } else { our_ip() }
+}
+
+/// Loopback navbati: tarmoq oqimi uni qabul qilingan paketlar kabi qayta işlaydi
+/// (jönatuvçi qulflarni uşlab turgan bölişi mumkin — şuning uçun darhol emas).
+static LOOPBACK: SpinLock<alloc::collections::VecDeque<Vec<u8>>> = SpinLock::new(alloc::collections::VecDeque::new());
+const LOOPBACK_MAX: usize = 1024;
+
 pub fn netmask() -> Ip {
     *NETMASK.lock()
 }
@@ -205,6 +223,9 @@ fn send_arp(op: u16, target_ip: Ip, target_mac: Mac) {
 /// Diqqat: kutiş (sleep) bor — hech qanday SpinLock uşlab turilganda çaqirilmasin;
 /// TCP ulanişdan oldin `tcp::connect` buni qulfsiz çaqiradi (keşni isitadi).
 pub(crate) fn resolve(ip: Ip) -> Option<Mac> {
+    if is_local(ip) {
+        return Some([0; 6]);
+    }
     let hop = next_hop(ip);
     if let Some(m) = arp_lookup(hop) {
         return Some(m);
@@ -237,7 +258,10 @@ fn handle_arp(p: &[u8]) {
 static IP_ID: AtomicU32 = AtomicU32::new(1);
 
 pub fn send_ipv4(dst: Ip, proto: u8, payload: &[u8]) -> bool {
-    let mac = if dst == [255, 255, 255, 255] {
+    let local = is_local(dst);
+    let mac = if local {
+        [0; 6] // ARP kerak emas — kartaga çiqmaydi
+    } else if dst == [255, 255, 255, 255] {
         [0xff; 6] // broadcast — ARP kerak emas
     } else {
         match resolve(dst) {
@@ -254,16 +278,31 @@ pub fn send_ipv4(dst: Ip, proto: u8, payload: &[u8]) -> bool {
     h.extend_from_slice(&[0x40, 0x00]); // Don't fragment
     h.extend_from_slice(&[64, proto]);
     h.extend_from_slice(&[0, 0]); // checksum keyin
-    h.extend_from_slice(&our_ip());
+    h.extend_from_slice(&source_for(dst));
     h.extend_from_slice(&dst);
     let ck = checksum(&[&h]);
     h[10..12].copy_from_slice(&ck.to_be_bytes());
     h.extend_from_slice(payload);
+    if local {
+        let mut q = LOOPBACK.lock();
+        if q.len() >= LOOPBACK_MAX {
+            return false; // navbat töla — TCP qayta jönatadi
+        }
+        q.push_back(h);
+        drop(q);
+        task::wake_event(EVENT);
+        return true;
+    }
     send_eth(mac, ETH_IPV4, &h);
     true
 }
 
 fn handle_ipv4(p: &[u8]) {
+    handle_ipv4_from(p, false)
+}
+
+/// `local` — loopback navbatidan (127.x qabul qilinadi; tarmoqdan kelgan 127.x taşlanadi).
+fn handle_ipv4_from(p: &[u8], local: bool) {
     if p.len() < 20 || p[0] >> 4 != 4 {
         return;
     }
@@ -275,8 +314,12 @@ fn handle_ipv4(p: &[u8]) {
     if total > p.len() || ihl > total {
         return;
     }
+    // Tarmoqdan kelgan 127.x — soxta (martian), taşlanadi
+    if !local && (dst[0] == 127 || src[0] == 127) {
+        return;
+    }
     // Bizga yoki translyatsiya qilingan manzilga (DHCP tugagunça — hammasi)
-    if is_configured() && dst != our_ip() && dst != [255, 255, 255, 255] {
+    if !local && is_configured() && dst != our_ip() && dst != [255, 255, 255, 255] {
         return;
     }
     let payload = &p[ihl..total];
@@ -362,14 +405,22 @@ fn dispatch(frame: &[u8]) {
 }
 
 extern "C" fn worker(_: usize) {
+    let has_nic = nic::present();
     loop {
-        // Uziliş orqali kelganlar
-        while let Some(frame) = nic::recv() {
-            dispatch(&frame);
+        // Loopback (özimizga jönatilgan paketlar)
+        loop {
+            let Some(pkt) = LOOPBACK.lock().pop_front() else { break };
+            handle_ipv4_from(&pkt, true);
         }
-        // Uzilişga tayanmay, navbatni özimiz ham tekşiramiz (işonçli)
-        for frame in nic::poll() {
-            dispatch(&frame);
+        if has_nic {
+            // Uziliş orqali kelganlar
+            while let Some(frame) = nic::recv() {
+                dispatch(&frame);
+            }
+            // Uzilişga tayanmay, navbatni özimiz ham tekşiramiz (işonçli)
+            for frame in nic::poll() {
+                dispatch(&frame);
+            }
         }
         tcp::tick(); // vaqtida tasdiq kelmagan TCP segmentlarini qayta jönatiş
         task::sleep_ms(2);
@@ -378,8 +429,6 @@ extern "C" fn worker(_: usize) {
 
 /// Tarmoqni işga tuşiradi: oqim + DHCP (fon).
 pub fn init() {
-    if !nic::present() {
-        return;
-    }
+    // Tarmoq kartasi bölmasa ham oqim işlaydi: loopback (127.0.0.1) uçun
     task::spawn_kernel("tarmoq", worker, 0).expect("tarmoq oqimi");
 }

@@ -9,6 +9,9 @@ pub fn resolve(host: &str) -> Option<Ip> {
     if let Some(ip) = parse_ip(host) {
         return Some(ip);
     }
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some([127, 0, 0, 1]);
+    }
     let server = super::dns_server();
     if server == [0, 0, 0, 0] {
         return None;

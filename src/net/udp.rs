@@ -41,7 +41,7 @@ pub fn send(dst: Ip, src_port: u16, dst_port: u16, data: &[u8]) -> bool {
     h.extend_from_slice(&[0, 0]); // checksum (ixtiyoriy; soddalik uçun 0)
     h.extend_from_slice(data);
     // UDP checksum (psevdo-sarlavha bilan)
-    let src = super::our_ip();
+    let src = super::source_for(dst);
     let pseudo = [src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3], 0, super::IP_UDP, (len >> 8) as u8, len as u8];
     let ck = checksum(&[&pseudo, &h]);
     let ck = if ck == 0 { 0xffff } else { ck };

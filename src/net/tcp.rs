@@ -143,7 +143,7 @@ const PSH: u8 = 8;
 const ACK: u8 = 16;
 
 fn send_segment(c: &Conn, flags: u8, payload: &[u8]) {
-    let src = super::our_ip();
+    let src = super::source_for(c.remote);
     let mut seg = Vec::with_capacity(20 + payload.len());
     seg.extend_from_slice(&c.local_port.to_be_bytes());
     seg.extend_from_slice(&c.remote_port.to_be_bytes());

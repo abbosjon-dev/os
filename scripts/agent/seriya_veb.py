@@ -188,6 +188,31 @@ for i in range(40):
     if get("/ichki/a.txt")[0] != 200:
         fail(f"ketma-ket sörov {i}")
 checks.append("40 ketma-ket sörov")
+VEBLOG = re.compile(r"^\[\s*\d+s\] \S+ (GET|HEAD|POST) ")
+
+
+def lcmd(line, timeout=30):
+    """Fondagi veb jurnal qatorlari va buyruq aksidan tozalangan çiqiş."""
+    return [l for l in cmd(line, timeout) if not VEBLOG.match(l) and l != line]
+
+
+# loopback: OS içidagi mijoz (yukla) öz serveriga — 127.0.0.1, localhost va öz IP orqali
+check("loopback 127.0.0.1", lcmd("yukla 127.0.0.1:8080 /ichki/a.txt"), ["matn fayli"])
+check("loopback localhost URL", lcmd("yukla http://localhost:8080/ichki/a.txt"), ["matn fayli"])
+check("loopback öz IP", lcmd("yukla 10.0.2.15:8080 /ichki/a.txt"), ["matn fayli"])
+lst = lcmd("yukla 127.0.0.1:8080 /ichki/")
+if not any('href="a.txt"' in l for l in lst):
+    fail(f"loopback papka röyxati: {lst!r}")
+checks.append("loopback papka röyxati")
+t0 = time.time()
+rf = lcmd("yukla 127.0.0.1:9 /")
+if time.time() - t0 > 3 or not any("ulanib bölmadi" in l for l in rf):
+    fail(f"loopback yopiq port darhol rad etilmadi: {rf!r} ({time.time()-t0:.1f} s)")
+checks.append("loopback yopiq port → RST")
+pg = lcmd("ping 127.0.0.1")
+if not any("4/4" in l for l in pg):
+    fail(f"ping 127.0.0.1: {pg!r}")
+checks.append("ping 127.0.0.1")
 # keep-alive: bitta TCP ulanişda 5 ta ketma-ket sörov
 c = http.client.HTTPConnection("127.0.0.1", HPORT, timeout=10)
 c.connect()
