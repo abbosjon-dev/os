@@ -529,9 +529,37 @@
       "title": "Bosqich yakuni: versiya 0.0.36",
       "detail": "verify.sh full, README, Cargo.toml, zamin://malumot.json.",
       "status": "done"
+    },
+    {
+      "id": "T68",
+      "batch": 11,
+      "title": "veb: har ulanishga oqim va HTTP/1.1 keep-alive",
+      "detail": "8 ta oqim, keep-alive (5 s, 100 so'rov), Tcp::closed(); yadro: bo'sh send endi ulanish holatini tekshiradi (avval doim true edi — yopilgan ulanish 5 s band turardi). seriya_veb 33 tekshiruv.",
+      "status": "done"
+    },
+    {
+      "id": "T69",
+      "batch": 11,
+      "title": "Tarmoq loopback: 127.0.0.1 va o'z IP",
+      "detail": "OS ichidagi mijoz o'z serveriga ulana olsin (brauzer → veb).",
+      "status": "pending"
+    },
+    {
+      "id": "T70",
+      "batch": 11,
+      "title": "Loopback sinovi: terminal yukla va brauzerda mahalliy sayt",
+      "detail": "seriya va GUI skrinshot.",
+      "status": "pending"
+    },
+    {
+      "id": "T71",
+      "batch": 11,
+      "title": "Bosqich yakuni: versiya 0.0.37",
+      "detail": "verify.sh full, README, Cargo.toml, malumot.json.",
+      "status": "pending"
     }
   ],
-  "batch": 10,
+  "batch": 11,
   "plan_notes": [
     "Ma'lum nuqson: zamin://matn sahifasida bloklar chetida kichik qora 'tishchalar' (yumaloq burchak chizish xatosi) — birinchi navbatda tuzat.",
     "Har to'plamda kamida bitta vazifa veb/brauzerdan tashqari bo'lsin (ilovalar, terminal, fayl menejeri, sozlamalar, yadro).",

@@ -1283,7 +1283,10 @@ Yadro TCP stegi endi **server tomonini** ham biladi (`src/net/tcp.rs`):
 papka röyxati (HTML, saralangan, `../` havolasi), `/papka` → **301** `/papka/`, **404**,
 **405** (`Allow: GET, HEAD`), `%XX` dekodlaş (UTF-8 nomlar: `/b%C3%B6%C5%9F/` → `/böş/`),
 `..` va boşqaruv belgilari — **403** (papkadan taşqariga çiqib bölmaydi). Har sörov
-terminalda jurnalga yoziladi.
+terminalda jurnalga yoziladi. Har ulaniş **alohida oqimda** (bir vaqtda 8 tagaça) — sekin
+yoki jim mijoz boşqalarni kutdirmaydi; **HTTP/1.1 keep-alive**: bitta ulanişda ketma-ket
+sörovlar (5 s böş turiş, 100 sörovgaça; HTTP/1.0 — faqat `Connection: keep-alive` bilan),
+mijoz ulanişni yopsa oqim darhol böşaydi.
 
 ```
 abbosjon@zamin:~> veb 8080 /tmp/sayt &
@@ -1297,8 +1300,9 @@ veb: http://10.0.2.15:8080/ → /tmp/sayt (töxtatiş: Ctrl+C)
 QEMU da xostdan oçiş: `-nic user,hostfwd=tcp:127.0.0.1:8080-:8080`, keyin brauzerda
 `http://127.0.0.1:8080/`. Sinov: `scripts/agent/seriya_veb.py` (verify.sh full içida) —
 xostdan 15 tekşiruv: index.html, MIME, 301/403/404/405, `HEAD`, papka röyxati, ~120 KB
-fayl (terminal dasturi) **bayt-bayt** soliştiriladi, 40 ta ketma-ket sörov; `veb --sinov`
-— manzil tozalaş va MIME ning içki sinovi.
+fayl (terminal dasturi) **bayt-bayt** soliştiriladi, 40 ta ketma-ket sörov, bitta ulanişda
+5 ta keep-alive sörov, 6 ta jim ulaniş fonida 10 ta sörov (3 s dan tez); `veb --sinov` —
+manzil tozalaş, MIME, keep-alive qoidasi va sarlavha tahlilining içki sinovi.
 
 ### Xizmatlar: yuklanişda avtomatik işga tuşadigan dasturlar (`xizmat`)
 
@@ -1332,8 +1336,8 @@ abbosjon@zamin:~> xizmat töxtat sayt        # boşla | qayta | öçir
   kirişsiz** HTTP javob; yadro self-test `[ok] xizmatlar` (sozlama qatori tahlili).
 
 Çeklovlar: tashqi manzilga ICMP ni QEMU SLIRP ötkazmaydi (TCP/UDP ötadi); TCP oddiy
-(qayta jönatişli, lekin tiqilinç nazorati va tanlab tasdiqlaş yöq); `veb` ulanişlarga
-navbat bilan xizmat qiladi (`Connection: close`).
+(qayta jönatişli, lekin tiqilinç nazorati va tanlab tasdiqlaş yöq); `veb` bir vaqtda 8 tadan
+köp ulanişga xizmat qilmaydi (qolganlari navbatda kutadi).
 
 ## Boşqa fayl tizimlari (FAT)
 

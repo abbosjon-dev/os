@@ -137,6 +137,11 @@ impl Tcp {
         check(unsafe { syscall(SYS_TCP_SEND, self.0, data.as_ptr() as u64, data.len() as u64, 0) }).map(|n| n as usize)
     }
 
+    /// Ulaniş yopilganmi (peer FIN/RST yubordi yoki uzildi): böş jönatiş urinişi bilan.
+    pub fn closed(&self) -> bool {
+        self.send(&[]).is_err()
+    }
+
     /// Maʼlumot öqiydi (eng köpi `timeout_ms`). Böş — ulaniş yopildi.
     pub fn recv(&self, max: usize, timeout_ms: u64) -> Vec<u8> {
         let mut buf = crate::vec![0u8; max];

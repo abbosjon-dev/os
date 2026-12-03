@@ -188,6 +188,37 @@ for i in range(40):
     if get("/ichki/a.txt")[0] != 200:
         fail(f"ketma-ket sörov {i}")
 checks.append("40 ketma-ket sörov")
+# keep-alive: bitta TCP ulanişda 5 ta ketma-ket sörov
+c = http.client.HTTPConnection("127.0.0.1", HPORT, timeout=10)
+c.connect()
+local = c.sock.getsockname()
+for i in range(5):
+    c.request("GET", "/ichki/a.txt")
+    r = c.getresponse()
+    body = r.read()
+    if r.status != 200 or body != b"matn fayli\n" or r.getheader("Connection") != "keep-alive":
+        fail(f"keep-alive sörov {i}: {r.status} {r.getheader('Connection')}")
+    if c.sock is None or c.sock.getsockname() != local:
+        fail("keep-alive: ulaniş qayta oçildi")
+c.request("GET", "/ichki/a.txt", headers={"Connection": "close"})
+r = c.getresponse(); r.read()
+check("Connection: close", r.getheader("Connection"), "close")
+c.close()
+checks.append("keep-alive (5 sörov bitta ulanişda)")
+# parallel: 6 ta "jim" ulaniş (sörov yubormaydi) server oqimlarini band qiladi — boşqa
+# sörovlar baribir darhol javob olişi kerak (ketma-ket serverda 5 s kutilardi)
+idle = [socket.create_connection(("127.0.0.1", HPORT), timeout=10) for _ in range(6)]
+time.sleep(0.5)
+t0 = time.time()
+for i in range(10):
+    if get("/ichki/a.txt")[0] != 200:
+        fail("parallel sörov")
+dt = time.time() - t0
+for x in idle:
+    x.close()
+if dt > 3:
+    fail(f"parallel: 10 sörov {dt:.1f} s davom etdi (jim ulanişlar serverni band qildi)")
+checks.append(f"parallel ulanişlar (10 sörov {dt:.2f} s, 6 jim ulaniş fonida)")
 # server jurnali terminalda
 log_ok = re.search(r"GET /ichki/a\.txt 200", text())
 if not log_ok:
@@ -247,4 +278,4 @@ check("qayta yuklanişdan keyin (kirişsiz) xizmat", st, 200)
 q.kill()
 q.wait()
 os.unlink(disk)
-print(f"OK seriya veb: {len(checks)} tekşiruv (TCP server, GET/HEAD, index.html, MIME, 301/403/404/405, papka röyxati, katta fayl; xizmatlar: qöş/töxtat/boşla/jurnal, xato holati, qayta yuklanişda avtomatik)")
+print(f"OK seriya veb: {len(checks)} tekşiruv (TCP server, GET/HEAD, index.html, MIME, 301/403/404/405, papka röyxati, katta fayl, keep-alive, parallel ulanişlar; xizmatlar: qöş/töxtat/boşla/jurnal, xato holati, qayta yuklanişda avtomatik)")

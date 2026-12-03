@@ -3,6 +3,8 @@
 //! Foydalaniş: `veb [port] [papka]` (standart: 8080 va joriy papka).
 //! GET va HEAD, index.html, MIME turlari, papka röyxati, 404/403/405,
 //! `..` orqali papkadan çiqişga yöl qöyilmaydi. 1024 dan kiçik port — faqat administrator.
+//! Har ulaniş alohida oqimda (bir vaqtda eng köpi 8 ta), HTTP/1.1 keep-alive (bitta ulanişda
+//! ketma-ket sörovlar, 5 s böş turiş, 100 sörovgaça).
 #![no_std]
 #![no_main]
 
@@ -10,7 +12,9 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use zamin::fs;
 use zamin::net::{self, Listener, Tcp};
 use zamin::{eprintln, println, tr};
@@ -19,6 +23,12 @@ zamin::entry!(main);
 
 /// Sörov sarlavhasining eng katta hajmi
 const MAX_HEAD: usize = 8192;
+/// Bir vaqtda xizmat qilinadigan ulanişlar (oqimlar)
+const MAX_WORKERS: usize = 8;
+/// Bitta ulanişdagi sörovlar çegarasi
+const MAX_REQUESTS: usize = 100;
+/// Keep-alive: keyingi sörovni kutiş
+const IDLE_MS: u64 = 5000;
 
 fn main() -> i64 {
     let mut port: u16 = 8080;
@@ -50,9 +60,34 @@ fn main() -> i64 {
         if root.is_empty() { "/" } else { &root },
         tr(["töxtatiş: Ctrl+C", "остановка: Ctrl+C", "stop: Ctrl+C"])
     );
+    let root = Arc::new(root);
+    let mut workers: Vec<(zamin::thread::JoinHandle, Arc<AtomicBool>)> = Vec::new();
     loop {
+        // tugagan oqimlarni yiğiştiramiz (steklari böşatiladi)
+        let mut i = 0;
+        while i < workers.len() {
+            if workers[i].1.load(Ordering::Acquire) {
+                workers.swap_remove(i).0.join();
+            } else {
+                i += 1;
+            }
+        }
+        if workers.len() >= MAX_WORKERS {
+            zamin::sleep_ms(5);
+            continue;
+        }
         match lst.accept(1000) {
-            Ok(Some((conn, ip, pport))) => serve(&conn, &root, ip, pport),
+            Ok(Some((conn, ip, pport))) => {
+                let done = Arc::new(AtomicBool::new(false));
+                let (d2, r2) = (done.clone(), root.clone());
+                let h = zamin::thread::spawn(move || {
+                    serve(&conn, &r2, ip, pport);
+                    drop(conn); // ulaniş yopiladi
+                    d2.store(true, Ordering::Release);
+                    0
+                });
+                workers.push((h, done));
+            }
             Ok(None) => {}
             Err(e) => {
                 eprintln!("veb: {}", e);
@@ -62,37 +97,81 @@ fn main() -> i64 {
     }
 }
 
-/// Bitta ulanişga xizmat (Connection: close).
+/// Javob konteksti: ulaniş, HEAD sörovimi (tana jönatilmaydi), ulaniş oçiq qoladimi.
+struct Out<'a> {
+    conn: &'a Tcp,
+    head: bool,
+    keep: bool,
+}
+
+/// Sarlavhalarda nom böyiça qiymat (katta-kiçik harf farqsiz).
+fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    text.lines().skip(1).find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+    })
+}
+
+/// Keep-alive qoidasi: HTTP/1.1 — "Connection: close" bölmasa oçiq; HTTP/1.0 — faqat
+/// "Connection: keep-alive" bölsa.
+fn keep_alive(version: &str, connection: Option<&str>) -> bool {
+    let c = connection.map(|c| c.to_ascii_lowercase());
+    match version {
+        "HTTP/1.1" => !c.as_deref().is_some_and(|c| c.contains("close")),
+        "HTTP/1.0" => c.as_deref().is_some_and(|c| c.contains("keep-alive")),
+        _ => false,
+    }
+}
+
+/// Bitta ulanişga xizmat: keep-alive bilan ketma-ket sörovlar.
 fn serve(conn: &Tcp, root: &str, ip: net::Ip, pport: u16) {
-    let mut head = Vec::new();
-    let start = zamin::uptime_ms();
-    while find(&head, b"\r\n\r\n").is_none() {
-        if head.len() > MAX_HEAD || zamin::uptime_ms() - start > 5000 {
-            if !head.is_empty() {
-                respond(conn, false, 400, "text/plain; charset=utf-8", b"400 Bad Request\n", &[]);
+    let mut buf: Vec<u8> = Vec::new();
+    for _ in 0..MAX_REQUESTS {
+        let start = zamin::uptime_ms();
+        let end = loop {
+            if let Some(e) = find(&buf, b"\r\n\r\n") {
+                break e + 4;
             }
+            if buf.len() > MAX_HEAD || zamin::uptime_ms() - start > IDLE_MS {
+                if !buf.is_empty() {
+                    let o = Out { conn, head: false, keep: false };
+                    respond(&o, 400, "text/plain; charset=utf-8", b"400 Bad Request\n", &[]);
+                }
+                return;
+            }
+            let part = conn.recv(4096, 500);
+            if part.is_empty() && conn.closed() {
+                return; // mijoz ulanişni yopdi
+            }
+            buf.extend_from_slice(&part);
+        };
+        let head: Vec<u8> = buf.drain(..end).collect();
+        let text = core::str::from_utf8(&head).unwrap_or("");
+        let line = text.lines().next().unwrap_or("");
+        let mut parts = line.split(' ');
+        let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        // Tanali sörovlarni (POST va h.k.) qabul qilmaymiz — ulaniş yopiladi
+        let has_body = header(text, "Content-Length").is_some_and(|v| v != "0") || header(text, "Transfer-Encoding").is_some();
+        let keep = keep_alive(version, header(text, "Connection")) && !has_body;
+        let o = Out { conn, head: method == "HEAD", keep };
+        let status = if method != "GET" && method != "HEAD" {
+            let o = Out { conn, head: false, keep: false };
+            respond(&o, 405, "text/plain; charset=utf-8", b"405 Method Not Allowed\n", &[("Allow", "GET, HEAD")]);
+            405
+        } else {
+            handle(&o, root, target)
+        };
+        println!("{} {}:{} {} {} {}", clock(), net::ip_string(ip), pport, method, target, status);
+        if !keep || status == 405 {
             return;
         }
-        head.extend_from_slice(&conn.recv(4096, 500));
     }
-    let text = core::str::from_utf8(&head).unwrap_or("");
-    let line = text.lines().next().unwrap_or("");
-    let mut parts = line.split(' ');
-    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    let is_head = method == "HEAD";
-    let status = if method != "GET" && !is_head {
-        respond(conn, false, 405, "text/plain; charset=utf-8", b"405 Method Not Allowed\n", &[("Allow", "GET, HEAD")]);
-        405
-    } else {
-        handle(conn, is_head, root, target)
-    };
-    println!("{} {}:{} {} {} {}", clock(), net::ip_string(ip), pport, method, target, status);
 }
 
 /// GET/HEAD: natija — HTTP holat kodi.
-fn handle(conn: &Tcp, is_head: bool, root: &str, target: &str) -> u16 {
+fn handle(o: &Out, root: &str, target: &str) -> u16 {
     let Some(path) = clean_path(target) else {
-        respond(conn, is_head, 403, "text/plain; charset=utf-8", b"403 Forbidden\n", &[]);
+        respond(o, 403, "text/plain; charset=utf-8", b"403 Forbidden\n", &[]);
         return 403;
     };
     let full = format!("{}{}", root, path);
@@ -100,25 +179,25 @@ fn handle(conn: &Tcp, is_head: bool, root: &str, target: &str) -> u16 {
     if let Ok(list) = fs::entries(&full) {
         if !path.ends_with('/') {
             let loc = format!("{}/", path);
-            respond(conn, is_head, 301, "text/plain; charset=utf-8", b"301 Moved Permanently\n", &[("Location", &loc)]);
+            respond(o, 301, "text/plain; charset=utf-8", b"301 Moved Permanently\n", &[("Location", &loc)]);
             return 301;
         }
         let index = format!("{}/index.html", full.trim_end_matches('/'));
         if let Ok(data) = fs::read(&index) {
-            respond(conn, is_head, 200, "text/html; charset=utf-8", &data, &[]);
+            respond(o, 200, "text/html; charset=utf-8", &data, &[]);
             return 200;
         }
         let page = listing(&path, &list);
-        respond(conn, is_head, 200, "text/html; charset=utf-8", page.as_bytes(), &[]);
+        respond(o, 200, "text/html; charset=utf-8", page.as_bytes(), &[]);
         return 200;
     }
     match fs::read(&full) {
         Ok(data) => {
-            respond(conn, is_head, 200, mime(&path), &data, &[]);
+            respond(o, 200, mime(&path), &data, &[]);
             200
         }
         Err(e) if e.0 == zamin::abi::ERR_DENIED => {
-            respond(conn, is_head, 403, "text/plain; charset=utf-8", b"403 Forbidden\n", &[]);
+            respond(o, 403, "text/plain; charset=utf-8", b"403 Forbidden\n", &[]);
             403
         }
         Err(_) => {
@@ -127,19 +206,21 @@ fn handle(conn: &Tcp, is_head: bool, root: &str, target: &str) -> u16 {
                 tr(["Topilmadi", "Не найдено", "Not found"]),
                 escape(&path)
             );
-            respond(conn, is_head, 404, "text/html; charset=utf-8", body.as_bytes(), &[]);
+            respond(o, 404, "text/html; charset=utf-8", body.as_bytes(), &[]);
             404
         }
     }
 }
 
-fn respond(conn: &Tcp, is_head: bool, code: u16, ctype: &str, body: &[u8], extra: &[(&str, &str)]) {
+fn respond(o: &Out, code: u16, ctype: &str, body: &[u8], extra: &[(&str, &str)]) {
+    let (conn, is_head) = (o.conn, o.head);
     let mut h = format!(
-        "HTTP/1.1 {} {}\r\nServer: Zamin-veb\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {}\r\nServer: Zamin-veb\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\n",
         code,
         reason(code),
         ctype,
-        body.len()
+        body.len(),
+        if o.keep { "keep-alive" } else { "close" }
     );
     for (k, v) in extra {
         h += &format!("{}: {}\r\n", k, v);
@@ -342,7 +423,28 @@ fn self_test() -> i64 {
             println!("XATO: mime({})", p);
         }
     }
-    let total = cases.len() + mimes.len();
+    let ka = [
+        ("HTTP/1.1", None, true),
+        ("HTTP/1.1", Some("close"), false),
+        ("HTTP/1.1", Some("Keep-Alive"), true),
+        ("HTTP/1.0", None, false),
+        ("HTTP/1.0", Some("keep-alive"), true),
+        ("HTTP/2", None, false),
+    ];
+    for (v, c, want) in ka {
+        if keep_alive(v, c) == want {
+            ok += 1;
+        } else {
+            println!("XATO: keep_alive({}, {:?})", v, c);
+        }
+    }
+    let hd = "GET / HTTP/1.1\r\nHost: x\r\nconnection:  Close \r\n\r\n";
+    if header(hd, "Connection") == Some("Close") && header(hd, "HOST") == Some("x") && header(hd, "Yoq").is_none() {
+        ok += 1;
+    } else {
+        println!("XATO: header()");
+    }
+    let total = cases.len() + mimes.len() + ka.len() + 1;
     println!("veb sinov: {}/{}", ok, total);
     if ok == total { 0 } else { 1 }
 }

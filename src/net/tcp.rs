@@ -232,6 +232,14 @@ fn inflight(c: &Conn) -> usize {
 /// (kattaroq fayllar ham peer buferini toşirmasdan uzatiladi).
 pub fn send(id: usize, data: &[u8]) -> bool {
     let me = task::current_pid();
+    {
+        // böş jönatiş — holat tekşiruvi (ulaniş oçiqmi)
+        let cs = CONNS.lock();
+        let Some(c) = cs.get(id).and_then(|c| c.as_ref()) else { return false };
+        if c.owner != me || c.state != St::Open {
+            return false;
+        }
+    }
     let mut chunks = data.chunks(1400).peekable();
     let mut waited = 0u64;
     while chunks.peek().is_some() {
