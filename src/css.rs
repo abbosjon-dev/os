@@ -105,6 +105,50 @@ pub struct Sty {
     pub tdeco: u32,
     pub tgrad: Option<Grad>, // background-clip: text — matn gradient bilan böyaladi (meros)
     pub nptr: bool,          // pointer-events: none (meros)
+    pub fams: [u64; 3],      // font-family: birinçi uç (umumiy bölmagan) oila nomi xeşi — @font-face uçun (meros)
+}
+
+/// "'Zamin Serif', Georgia, serif" → oila nomlari xeşlari (umumiy nomlar — serif, sans-serif … — tuşiriladi).
+pub fn parse_families(v: &str) -> [u64; 3] {
+    let mut out = [0u64; 3];
+    let mut n = 0;
+    for f in split_top(v, ',') {
+        let f = f.trim().trim_matches(|c| c == '"' || c == '\'' || c == ' ').to_ascii_lowercase();
+        let generic = matches!(f.as_str(), "" | "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui" | "math" | "emoji" | "fangsong" | "inherit" | "initial" | "unset" | "-apple-system" | "blinkmacsystemfont")
+            || f.starts_with("ui-");
+        if !generic && n < 3 {
+            out[n] = name_hash(&f);
+            n += 1;
+        }
+    }
+    out
+}
+
+/// @font-face qoidalari: (oila nomi, manzil, qalinmi, kursivmi). Manzil — url() lardan birinçi
+/// qöllanadigani (TrueType / WOFF; WOFF2, EOT, SVG, OpenType CFF — tuşiriladi).
+pub fn font_faces(rules: &[Rule]) -> Vec<(String, String, bool, bool)> {
+    let mut v = Vec::new();
+    for r in rules.iter().filter(|r| r.sel.is_empty() && r.decls.first().is_some_and(|d| d.0 == "@ff")) {
+        let get = |k: &str| r.decls.iter().rev().find(|d| d.0 == k).map(|d| d.1.as_str()).unwrap_or("");
+        let fam = get("font-family").trim().trim_matches(|c| c == '"' || c == '\'').to_ascii_lowercase();
+        if fam.is_empty() {
+            continue;
+        }
+        let w = get("font-weight").trim().to_ascii_lowercase();
+        let bold = w == "bold" || w == "bolder" || parse_f(w.split_whitespace().next().unwrap_or("")).is_some_and(|n| n >= 600.0);
+        let italic = matches!(get("font-style").trim().to_ascii_lowercase().as_str(), "italic" | "oblique");
+        let url = split_top(get("src"), ',').into_iter().find_map(|part| {
+            let low = part.to_ascii_lowercase();
+            if !low.contains("url(") || low.contains("woff2") || low.contains("embedded-opentype") || low.contains("format(\"svg") || low.contains(".eot") {
+                return None;
+            }
+            extract_url(part)
+        });
+        if let Some(u) = url {
+            v.push((fam, u, bold, italic));
+        }
+    }
+    v
 }
 
 pub const TD_COL: u32 = 1 << 24;
@@ -788,7 +832,7 @@ impl Sty {
             z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
             tsh: None, tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
             bside: 15, mono: false, tind: 0.0, filt: None, ord: 0, aself: 0, gmin: 0.0,
-            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0, wb: false, lsin: false, tdeco: 0, tgrad: None, nptr: false,
+            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0, wb: false, lsin: false, tdeco: 0, tgrad: None, nptr: false, fams: [0; 3],
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -1643,6 +1687,12 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                             }
                             body = &body[cb + 1..];
                         }
+                    } else if name == "font-face" {
+                        // @font-face { font-family; src; font-weight; font-style } — tanlagiçsiz qoida
+                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
+                        let mut decls = alloc::vec![(String::from("@ff"), String::new())];
+                        decls.extend(parse_decls(&rest_t[b + 1..inner_end]));
+                        rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false });
                     } else if name == "media" && depth < 4 {
                         let cond = parse_media(&head[name.len()..]);
                         let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
@@ -2646,8 +2696,26 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         "font-style" => s.italic = low == "italic" || low == "oblique",
         "font" => {
             s.bold |= low.contains("bold");
-            if let Some(f) = low.split_whitespace().find_map(|t| if t.ends_with("px") || t.ends_with("em") || t.ends_with("pt") { font_size(t.split('/').next().unwrap_or(t), parent) } else { None }) {
-                s.size = f.clamp(6.0, 96.0);
+            // "bold 30px/1.3 Serif": ölçam (va / dan keyin qator balandligi)
+            let unit = |t: &str| t.ends_with("px") || t.ends_with("em") || t.ends_with("pt") || t.ends_with('%');
+            if let Some(t) = low.split_whitespace().find(|t| unit(t.split('/').next().unwrap_or(t))) {
+                let (sz, lh) = t.split_once('/').unwrap_or((t, ""));
+                if let Some(f) = font_size(sz, parent) {
+                    s.size = f.clamp(6.0, 96.0);
+                }
+                if !lh.is_empty() {
+                    apply(s, "line-height", lh, parent);
+                }
+            }
+            s.italic |= low.split_whitespace().any(|t| t == "italic" || t == "oblique");
+            // oila — ölçamdan keyingi qism: "bold 20px/1.4 'Zamin Serif', serif"
+            let toks: Vec<&str> = low.split_whitespace().collect();
+            if let Some(k) = toks.iter().position(|t| t.ends_with("px") || t.ends_with("em") || t.ends_with("pt") || t.ends_with('%') || t.contains("px/") || t.contains("em/")) {
+                let fam = toks[k + 1..].join(" ");
+                if !fam.is_empty() {
+                    s.mono = fam.contains("monospace") || fam.contains("courier") || fam.contains("consolas") || fam.contains("menlo");
+                    s.fams = parse_families(&fam);
+                }
             }
         }
         "text-align" => {
@@ -3051,6 +3119,7 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         "font-family" => {
             let f = low.as_str();
             s.mono = f.contains("monospace") || f.contains("mono") || f.contains("courier") || f.contains("consolas") || f.contains("menlo") || f.contains("monaco");
+            s.fams = parse_families(f);
         }
         "font-variant" | "font-variant-caps" => {
             if low.contains("small-caps") {

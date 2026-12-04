@@ -9879,6 +9879,7 @@ struct WItem {
     deco: u32, // css::Sty::tdeco; TD_GRAD bilan — matn gradienti (past 24 bit — öng çet rangi)
     rot: i16,  // transform: rotate — matn burilişi (gradus)
     vs: u8,    // vertikal siqiş (foiz; 0 — yöq): scaleY / rotateX dan
+    font: u16, // @font-face shrifti (gfx::ttf; 0 — standart atlas)
 }
 
 /// WItem::deco: matn gorizontal gradient bilan (col — çap, past 24 bit — öng çet rangi).
@@ -10776,9 +10777,17 @@ li:nth-last-of-type(1){color:#ff3b30}
 li::marker{color:#ff9f0a}
 p.bosh::first-letter{font-size:30px;color:#0a58ca;font-weight:bold}
 input::placeholder{color:#ff9f0a}
+@font-face{font-family:"Zamin Serif";src:url("zamin://shrift/dejavu-serif.ttf") format("truetype")}
+@font-face{font-family:"Zamin Serif";src:url("zamin://shrift/dejavu-serif-bold.woff") format("woff");font-weight:700}
+.serif{font-family:"Zamin Serif", Georgia, serif;font-size:22px}
+.serif-katta{font:bold 30px/1.3 "Zamin Serif", serif;color:#0a58ca}
 </style>
 <h1>CSS: yakuniy bosqiç</h1>
 <p class="izoh">Rang funksiyalari, gradientlar, ustunlar, line-clamp, matn bezaklari, gradient matn, outline-offset, backdrop-filter, mix-blend-mode, skew, rotate va 3D proyeksiya.</p>
+<h2>@font-face shriftlari</h2>
+<p class="serif-katta">Zamin OS — Serif shrift (WOFF, qalin)</p>
+<p class="serif">TrueType: Şahar, Çöl, Ğalla, Öröl — <b>qalin yuz</b> va oddiy. Кириллица: Ўзбекистон.</p>
+<p>Standart shrift bilan solişţiring: Şahar, Çöl, Ğalla, Öröl.</p>
 <h2>Rang funksiyalari</h2>
 <div class="qator"><div class="r r1">hsl()</div><div class="r r2">oklch()</div><div class="r r3">hwb()</div><div class="r r4">color-mix()</div><div class="r r5">lab()</div><div class="r r6">light-dark()</div></div>
 <h2>Gradientlar</h2>
@@ -10949,6 +10958,12 @@ fn web_bytes(url: &str, post: Option<&str>) -> Result<(Vec<u8>, String, String),
             }
         }
         return Ok((b, String::from("text/html"), String::from(url)));
+    }
+    // Ichki shriftlar (@font-face sinovi uçun): DejaVu Serif qism-töplami
+    match url {
+        "zamin://shrift/dejavu-serif.ttf" => return Ok((Vec::from(&include_bytes!("gfx/fonts/dejavu-serif.ttf")[..]), String::from("font/ttf"), String::from(url))),
+        "zamin://shrift/dejavu-serif-bold.woff" => return Ok((Vec::from(&include_bytes!("gfx/fonts/dejavu-serif-bold.woff")[..]), String::from("font/woff"), String::from(url))),
+        _ => {}
     }
     if url == "zamin://namuna.wav" {
         return Ok((Vec::from(crate::audio::SAMPLE_WAV), String::from("audio/wav"), String::from(url)));
@@ -11142,6 +11157,18 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
                         images.push((src.clone(), shrink(img, 1200)));
                     }
                 }
+            }
+        }
+        // @font-face shriftlari: yuklanib, oila nomi bilan röyxatga olinadi
+        for (fam, url, bold, italic) in crate::css::font_faces(&doc.rules).into_iter().take(8) {
+            let bytes = if let Some(rest) = url.strip_prefix("data:") {
+                let (meta, data) = rest.split_once(',').unwrap_or((rest, ""));
+                Some(if meta.ends_with(";base64") { base64_decode(data) } else { crate::js::url_decode(data).into_bytes() })
+            } else {
+                web_bytes(&crate::net::http::join(&final_url, &url), None).ok().map(|r| r.0)
+            };
+            if let Some(b) = bytes.filter(|b| b.len() < 8 * 1024 * 1024) {
+                gfx::ttf::register(crate::css::name_hash(&fam), bold, italic, &b);
             }
         }
         doc
@@ -12360,6 +12387,42 @@ pub fn self_test_css6() -> Result<usize, String> {
     w.doc = crate::html::parse("<div style=\"transform:rotate(90deg);width:200px\">Burilgan matn</div>");
     let (items, _, _) = web_layout(&w, 640);
     ok(items.iter().any(|i| i.text.starts_with("Burilgan") && i.rot == 90), "rotate: matn burilişi")?;
+    // --- @font-face: TrueType / WOFF ---
+    let ttf_b: &[u8] = include_bytes!("gfx/fonts/dejavu-serif.ttf");
+    let woff_b: &[u8] = include_bytes!("gfx/fonts/dejavu-serif-bold.woff");
+    let t = gfx::ttf::Ttf::parse(ttf_b).ok_or("TTF tahlili")?;
+    ok(t.upem == 2048 && t.glyph_index('A' as u32) != 0 && t.glyph_index('Ş' as u32) != 0 && t.glyph_index('ж' as u32) != 0, "TTF: cmap 4")?;
+    ok(t.glyph_index(0x4e00) == 0, "TTF: yöq belgi — 0")?;
+    let o = t.raster(t.glyph_index('O' as u32), 40.0).ok_or("O rasteri")?;
+    let at = |x: usize, y: usize| o.a.get(y * o.w + x).copied().unwrap_or(0);
+    ok(o.w > 20 && o.h > 25 && at(o.w / 2, o.h / 2) < 30 && (0..o.w).any(|x| at(x, o.h / 2) > 200), "TTF: O rasteri (içi bo'ş, çeti töla)")?;
+    let i_w = t.advance(t.glyph_index('i' as u32));
+    let w_w = t.advance(t.glyph_index('W' as u32));
+    ok(w_w > i_w * 2, "TTF: hmtx kengliklari")?;
+    let c = t.raster(t.glyph_index('Ş' as u32), 40.0).ok_or("Ş rasteri")?;
+    ok(c.h > o.h, "TTF: tarkibiy glif (Ş = S + ostki belgi)")?;
+    let wf = gfx::ttf::Ttf::parse(woff_b).ok_or("WOFF tahlili")?;
+    ok(wf.glyph_index('Z' as u32) != 0 && wf.raster(wf.glyph_index('Z' as u32), 30.0).is_some_and(|g| g.w > 10), "WOFF 1.0 (zlib jadvallar)")?;
+    ok(gfx::ttf::Ttf::parse(b"wOF2\0\0\0\0").is_none() && gfx::ttf::Ttf::parse(b"OTTO").is_none(), "WOFF2 / CFF — rad etiladi")?;
+    let rules = css::parse_sheet("@font-face{font-family:'Zamin Sinov';src:url(a.woff2) format('woff2'), url(a.woff) format('woff');font-weight:700} p{color:red}");
+    let ff = css::font_faces(&rules);
+    ok(ff.len() == 1 && ff[0].0 == "zamin sinov" && ff[0].1 == "a.woff" && ff[0].2, "@font-face: src tanlaş, font-weight")?;
+    ok(css::parse_families("'Zamin Sinov', Georgia, serif")[0] == css::name_hash("zamin sinov") && css::parse_families("serif, sans-serif")[0] == 0, "font-family röyxati")?;
+    let s1 = sp("<p style=\"font:italic bold 30px/1.3 'Zamin Sinov', serif\">Qisqa</p>", "Qisqa").ok_or("Qisqa")?;
+    ok(s1.size == 30.0 && s1.bold && s1.fx & crate::html::FX_ITALIC != 0 && s1.fams[0] == css::name_hash("zamin sinov"), "font: qisqa yozuv (ölçam/qator, oila)")?;
+    let fam = css::name_hash("sinov serif");
+    ok(gfx::ttf::register(fam, false, false, ttf_b) && gfx::ttf::register(fam, true, false, woff_b), "shriftni röyxatga oliş")?;
+    let (id, _) = gfx::ttf::find(fam, false, false);
+    let (idb, exact) = gfx::ttf::find(fam, true, false);
+    ok(id != 0 && idb != 0 && id != idb && exact, "oila + qalinlik böyiça tanlaş")?;
+    w.doc = crate::html::parse("<p style=\"font-family:'Sinov Serif', serif\">Zamin serif</p><p>Zamin oddiy</p>");
+    let (items, _, _) = web_layout(&w, 640);
+    let sf = items.iter().find(|i| i.text.starts_with("serif")).ok_or("serif so'z")?;
+    let df = items.iter().find(|i| i.text.starts_with("oddiy")).ok_or("oddiy so'z")?;
+    ok(sf.font == id && df.font == 0, "maket: span shrifti")?;
+    let zs = items.iter().find(|i| i.text.starts_with("Zamin") && i.font == id).ok_or("Zamin serif")?;
+    let zd = items.iter().find(|i| i.text.starts_with("Zamin") && i.font == 0).ok_or("Zamin oddiy")?;
+    ok(zs.w != zd.w, "maket: shrift kengliklari bilan ölçanadi")?;
     Ok(n)
 }
 
@@ -12538,7 +12601,7 @@ fn ellipsize(items: &mut Vec<WItem>, a: usize, e: usize, xr: usize) {
     if a >= e || items[a..e].iter().all(|i| i.x + i.w <= xr) {
         return;
     }
-    let tw = |t: &str, it: &WItem| (if it.mono { gfx::text_width_mono(t, it.px) } else { gfx::text_width(t, it.px) }) + it.bold as usize;
+    let tw = |t: &str, it: &WItem| (if it.mono { gfx::text_width_mono(t, it.px) } else if it.font != 0 { gfx::ttf::text_width(it.font, t, it.px) } else { gfx::text_width(t, it.px) }) + it.bold as usize;
     let mut j = a;
     while j + 1 < e && items[j].x + items[j].w + tw("…", &items[j]) <= xr {
         j += 1;
@@ -13314,7 +13377,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 };
                 items.push(WItem {
                     x, y, w, h, text: String::new(), col: text_col, px: small(), mono: false, link: b.spans.first().and_then(|s| s.link.clone()),
-                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
+                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0, font: 0 });
                 y += h + if last_in_box { 0 } else { gap_bot };
                 close_box(&mut y, deco, &mut open_box);
                 continue;
@@ -13374,7 +13437,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 x: ix, y: iy, w: iw, h: ih,
                 text: if found.is_some() { String::new() } else { alloc::format!("[rasm] {}", alt) },
                 col: mix(text_col, page_bg, 110),
-                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff, filt: b.ifilt.filter(|f| f.is_color() || f.blur > 0.0), deco: 0, rot: 0, vs: 0 });
+                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff, filt: b.ifilt.filter(|f| f.is_color() || f.blur > 0.0), deco: 0, rot: 0, vs: 0, font: 0 });
             y += h + if last_in_box { 0 } else { gap_bot };
             close_box(&mut y, deco, &mut open_box);
             continue;
@@ -13388,7 +13451,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let open = doc.details.get(b.det as usize).copied().unwrap_or(false);
             let t = String::from(if open { "▼" } else { "▶" });
             let tw = gfx::text_width(&t, base_px);
-            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
+            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0, font: 0 });
         }
         let x0 = if b.summary && !rtl { x0 + base_px + u / 3 } else { x0 };
         let xr = if b.summary && rtl { xr.saturating_sub(base_px + u / 3) } else { xr };
@@ -13405,11 +13468,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     _ => "▪",
                 });
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 60)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 60)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0, font: 0 });
             } else {
                 let t = if b.mark.is_empty() { alloc::format!("{}.", n) } else { b.mark.clone() };
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 70)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 70)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0, font: 0 });
             }
         }
         if b.kind == HK::Pre {
@@ -13426,7 +13489,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     2 => (xr - x0).saturating_sub(w),
                     _ => 0,
                 };
-                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
+                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0, font: 0 });
                 yy += lhm;
             }
             y += h + if last_in_box { 0 } else { gap_bot };
@@ -13493,6 +13556,9 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
         };
         for s in &b.spans {
             let spx = pxs(s.size);
+            // @font-face: span oilasi uçun röyxatdan ötgan shrift (0 — standart atlas) va u aynan qalin yuzmi
+            let (sfont, sexact) = if s.code { (0, false) } else { s.fams.iter().filter(|&&f| f != 0).map(|&f| gfx::ttf::find(f, s.bold, s.fx & crate::html::FX_ITALIC != 0)).find(|r| r.0 != 0).unwrap_or((0, false)) };
+            let meas = |t: &str| if sfont != 0 { gfx::ttf::text_width(sfont, t, spx) } else { gfx::text_width(t, spx) };
             if s.br {
                 finish(items, line_start, x, true);
                 x = x0;
@@ -13521,7 +13587,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     starts.push(line_start);
                 }
                 line_h = line_h.max(hh + u / 2);
-                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
+                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0, font: 0 });
                 x += ww + u / 3;
                 continue;
             }
@@ -13546,10 +13612,10 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 // word-break: break-all / overflow-wrap — qatorga sig'maydigan söz bölinadi
                 if b.wb && !nowrap && word.len() > 1 {
                     let room = if x > x0 { xr.saturating_sub(x) } else { xr.saturating_sub(x0) };
-                    if gfx::text_width(word.trim_end(), spx) > xr.saturating_sub(x0) {
+                    if meas(word.trim_end()) > xr.saturating_sub(x0) {
                         let mut p = 0;
                         for (i, ch) in word.char_indices().skip(1).take(400) {
-                            if gfx::text_width(&word[..i], spx) > room {
+                            if meas(&word[..i]) > room {
                                 break;
                             }
                             p = i;
@@ -13589,9 +13655,9 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 }
                 // letter-spacing: har belgidan keyin qöşimça (manfiy — qisiş) oraliq
                 let lsp = spx_ls(s.ls, k);
-                let ww = ((if s.code { gfx::text_width_mono(word, spx) } else { gfx::text_width(word, spx) }) as isize + lsp as isize * word.chars().count() as isize).max(1) as usize
+                let ww = ((if s.code { gfx::text_width_mono(word, spx) } else { meas(word) }) as isize + lsp as isize * word.chars().count() as isize).max(1) as usize
                     + if s.button || s.fx & crate::html::FX_KBD != 0 { u / 2 } else { 0 }
-                    + if s.bold { 1 } else { 0 };
+                    + if s.bold && !sexact { 1 } else { 0 };
                 if x + ww > xr && x > x0 && !nowrap {
                     finish(items, line_start, x, false);
                     x = x0;
@@ -13607,7 +13673,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 // Tayanç çiziq (baseline) böyiça tekislaş: kiçik matn pastga suriladi
                 let off = base_px.saturating_sub(spx) * 4 / 5;
                 let yo = lead + if s.fx & crate::html::FX_SUP != 0 { y.saturating_sub(spx / 6) } else if s.fx & crate::html::FX_SUB != 0 { y + base_px * 2 / 5 } else { y + off };
-                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp, tsh: s.tsh.map(|(dx, dy, c)| (spx_ls(dx, k), spx_ls(dy, k), c)), ioff: (0, 0), filt: None, deco: s.deco, rot: 0, vs: 0 });
+                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold && !sexact, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp, tsh: s.tsh.map(|(dx, dy, c)| (spx_ls(dx, k), spx_ls(dy, k), c)), ioff: (0, 0), filt: None, deco: s.deco, rot: 0, vs: 0, font: sfont });
                 x += ww;
             }
         }
@@ -14106,11 +14172,13 @@ fn draw_browser(win: &Window) {
                     let mut b = [0u8; 4];
                     for ch in it.text.chars() {
                         let t = ch.encode_utf8(&mut b);
-                        let w = if it.mono { gfx::draw_text_mono(cx.max(0) as usize, y, t, col, px) } else { gfx::draw_text(cx.max(0) as usize, y, t, col, px) };
+                        let w = if it.mono { gfx::draw_text_mono(cx.max(0) as usize, y, t, col, px) } else if it.font != 0 { gfx::ttf::draw(it.font, cx.max(0) as usize, y, t, col, px) } else { gfx::draw_text(cx.max(0) as usize, y, t, col, px) };
                         cx = w as isize + it.ls as isize;
                     }
                 } else if it.mono {
                     gfx::draw_text_mono(tx + dx, y, &it.text, col, px);
+                } else if it.font != 0 {
+                    gfx::ttf::draw(it.font, tx + dx, y, &it.text, col, px);
                 } else {
                     gfx::draw_text(tx + dx, y, &it.text, col, px);
                 }
@@ -14124,7 +14192,7 @@ fn draw_browser(win: &Window) {
             };
             // Burilgan (transform: rotate) yoki gradientli (background-clip: text) matn — niqob orqali
             if (it.rot != 0 || it.vs != 0 || it.deco & TD_GRAD != 0) && !it.mono && it.ls == 0 {
-                let (mw, mh, _, m) = gfx::text_mask(&it.text, px);
+                let (mw, mh, _, m) = gfx::text_mask_font(&it.text, px, it.font);
                 let c1 = if it.deco & TD_GRAD != 0 { it.deco & 0xff_ffff } else { col };
                 let (rx, ry) = (tx as f32 + it.w as f32 / 2.0, y as f32 + px as f32 / 2.0);
                 if let Some((sx, sy, shc)) = it.tsh {

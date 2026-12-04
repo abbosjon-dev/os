@@ -7,6 +7,8 @@ use crate::drivers::virtio_gpu as gpu;
 use crate::gfx_font::{self, Face, Glyph};
 use crate::sync::SpinLock;
 
+pub mod ttf;
+
 pub type Color = u32;
 
 // Asosiy ranglar
@@ -1369,14 +1371,24 @@ pub fn blit_alpha(bx: usize, by: usize, bw: usize, bh: usize, iw: usize, ih: usi
 
 /// Matnning qoplama niqobi: (kenglik, balandlik, ascent, 0..255 qiymatlar).
 pub fn text_mask(s: &str, px: usize) -> (usize, usize, usize, alloc::vec::Vec<u8>) {
+    text_mask_font(s, px, 0)
+}
+
+/// text_mask — @font-face shrifti bilan (font 0 — standart atlas).
+pub fn text_mask_font(s: &str, px: usize, font: u16) -> (usize, usize, usize, alloc::vec::Vec<u8>) {
     let fc = face(Font::Ui);
-    let w = text_width(s, px) + px / 2 + 2;
+    let w = (if font != 0 { ttf::text_width(font, s, px) } else { text_width(s, px) }) + px / 2 + 2;
     let h = line_height(px, Font::Ui).max(px) + px / 4 + 2;
     if w * h > 4 << 20 {
         return (0, 0, 0, alloc::vec::Vec::new());
     }
     let mut buf = alloc::vec![0u32; w * h];
     let f = Fb { ptr: buf.as_mut_ptr() as usize, w, h, noclip: true };
+    if font != 0 {
+        ttf::draw_on(&f, font, 0, 0, s, OQ, px);
+        let asc = fc.ascent as usize * px / fc.base as usize;
+        return (w, h, asc, buf.iter().map(|&c| (c >> 8 & 0xff) as u8).collect());
+    }
     let mut cx = 0;
     for ch in s.chars() {
         if ch == '\n' {

@@ -37,6 +37,7 @@ pub struct Span {
     pub ls: f32,    // letter-spacing (CSS px)
     pub tsh: Option<(f32, f32, u32)>, // text-shadow: (dx, dy, rang) CSS px
     pub deco: u32,  // text-decoration rangi / uslubi / overline (css::Sty::tdeco)
+    pub fams: [u64; 3], // font-family oilalari xeşlari (@font-face shriftini topiş uçun)
 }
 
 pub const FX_ITALIC: u16 = 1;
@@ -556,7 +557,7 @@ impl Doc {
                 if new_blocks.is_empty() {
                     let mut b = tmpl.clone();
                     let sp = tmpl.spans.iter().find(|s| !s.br && s.input == NO_EL).cloned().unwrap_or(Span {
-                        text: String::new(), link: None, bold: false, code: false, br: false, color: None, size: tmpl.size, el: base_el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                        text: String::new(), link: None, bold: false, code: false, br: false, color: None, size: tmpl.size, el: base_el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                     let lines: Vec<&str> = text.split('\n').collect();
                     b.spans.clear();
                     for (k, l) in lines.iter().enumerate() {
@@ -2011,12 +2012,12 @@ impl P {
             }
             let first: String = s[..end].into();
             s = s[end..].into();
-            b.spans.push(Span { text: first, link: link.clone(), bold: f.bold, code: code || f.mono, br: false, color: f.color, size: f.size, el, button, underline, input, fx: if f.italic { fx | FX_ITALIC } else { fx }, ls: f.ls, tsh: f.tsh, deco: f.tdeco });
+            b.spans.push(Span { text: first, link: link.clone(), bold: f.bold, code: code || f.mono, br: false, color: f.color, size: f.size, el, button, underline, input, fx: if f.italic { fx | FX_ITALIC } else { fx }, ls: f.ls, tsh: f.tsh, deco: f.tdeco, fams: f.fams });
             if s.is_empty() {
                 return;
             }
         }
-        b.spans.push(Span { text: s, link, bold: st.bold, code: code || st.mono, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls, tsh: st.tsh, deco: st.tdeco });
+        b.spans.push(Span { text: s, link, bold: st.bold, code: code || st.mono, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls, tsh: st.tsh, deco: st.tdeco, fams: st.fams });
     }
     /// Forma maydonini ro'yxatga oladi. `el` — tayyor element (yöq bölsa id/onclick dan yaratiladi).
     fn add_input(&mut self, kind: u8, tag: &str, value: String, el: Option<u16>) -> u16 {
@@ -2077,7 +2078,7 @@ impl P {
         let st = self.top();
         let el = self.doc.inputs[idx as usize].el;
         let b = self.cur.as_mut().unwrap();
-        b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: false, input: idx, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+        b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: false, input: idx, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
     }
     /// Havola matni (media / iframe kartoçkalari uçun).
     /// <audio>/<video> kartoçkasi: video — poster rasmi (bölsa), audio — ijro tugmasi
@@ -2093,7 +2094,7 @@ impl P {
                 blk.src = poster;
                 blk.iw = mw;
                 blk.ih = mh;
-                blk.spans.push(Span { text: alloc::format!("▶ {}", fname), link: link.clone(), bold: false, code: false, br: false, color: None, size: 14.0, el: self.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                blk.spans.push(Span { text: alloc::format!("▶ {}", fname), link: link.clone(), bold: false, code: false, br: false, color: None, size: 14.0, el: self.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                 self.doc.blocks.push(blk);
             }
             self.start(Kind::P);
@@ -2114,13 +2115,13 @@ impl P {
         let st = self.top();
         let el = self.el();
         if let Some(b) = self.cur.as_mut() {
-            b.spans.push(Span { text: String::from(text), link, bold: true, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: true, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+            b.spans.push(Span { text: String::from(text), link, bold: true, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: true, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
         }
     }
     fn br(&mut self) {
         if let Some(b) = self.cur.as_mut() {
             let size = b.size;
-            b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+            b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
         }
     }
     fn open(&mut self, name: &str, tag: &str) {
@@ -2368,7 +2369,7 @@ impl P {
             (b.bg, b.bgk, b.pad, b.bw, b.bc, b.radius, b.maxw, b.wpx, b.center) = (None, 0, 0.0, 0.0, None, [0.0; 4], None, 0.0, false);
             (b.grad, b.shadow) = (None, None);
             b.outer = Vec::new();
-            b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+            b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
             self.doc.blocks.push(b);
         }
     }
@@ -2398,7 +2399,7 @@ impl P {
                 let empty = !self.doc.blocks[nb.min(self.doc.blocks.len())..].iter().any(|b| b.el == el || self.doc.within(b.el, el));
                 if empty {
                     let mut b = self.new_block(Kind::P);
-                    b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                    b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                     self.doc.blocks.push(b);
                 }
             }
@@ -2817,7 +2818,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     let link = p.stack.iter().rev().find_map(|o| o.link.clone());
-                    blk.spans.push(Span { text: String::from("svg"), link, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                    blk.spans.push(Span { text: String::from("svg"), link, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                     p.doc.blocks.push(blk);
                 }
                 p.note_child("svg", t);
@@ -3006,7 +3007,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         if lsin && b.mark != MARK_NONE {
                             let m = if b.mark.is_empty() { String::from(if n == 0 { "•" } else { "" }) } else { b.mark.clone() };
                             let m = if m.is_empty() { alloc::format!("{}.", n) } else { m };
-                            b.spans.push(Span { text: alloc::format!("{} ", m), link: None, bold: false, code: false, br: false, color: b.mcol.or(b.color), size: b.size, el: b.el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                            b.spans.push(Span { text: alloc::format!("{} ", m), link: None, bold: false, code: false, br: false, color: b.mcol.or(b.color), size: b.size, el: b.el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                             b.mark = String::from(MARK_NONE);
                         }
                     }
@@ -3098,7 +3099,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     let mut blk = p.new_block(Kind::Img);
                     blk.iw = attr(t, "width").and_then(|v| v.trim().parse().ok()).unwrap_or(300);
                     blk.ih = attr(t, "height").and_then(|v| v.trim().parse().ok()).unwrap_or(150);
-                    blk.spans.push(Span { text: String::from("canvas"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                    blk.spans.push(Span { text: String::from("canvas"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                     if p.doc.canvases.len() < 16 {
                         blk.src = alloc::format!("canvas:{}", p.doc.canvases.len());
                         let cv = crate::canvas::Canvas::new(p.el(), blk.iw as usize, blk.ih as usize);
@@ -3159,7 +3160,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         blk.src = src_url;
                         blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                         blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
-                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 });
+                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
                         p.void_pos(&mut blk, "img", t);
                         p.doc.blocks.push(blk);
                     }
@@ -3548,7 +3549,7 @@ pub fn plain(text: &str) -> Doc {
     let mut d = Doc::empty();
     d.blocks.push(Block {
         kind: Kind::Pre,
-        spans: alloc::vec![Span { text: String::from(text), link: None, bold: false, code: true, br: false, color: None, size: 14.0, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0 }],
+        spans: alloc::vec![Span { text: String::from(text), link: None, bold: false, code: true, br: false, color: None, size: 14.0, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] }],
         bg: None,
         align: 0,
         rtl: false,

@@ -14,7 +14,7 @@ mod dxf;
 mod eps;
 mod gif;
 mod ico;
-mod inflate;
+pub mod inflate;
 mod jpeg;
 mod pcx;
 mod pdf;
