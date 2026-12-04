@@ -633,7 +633,10 @@ körsatiladi.) Rasm eskizlari keşlanadi: papka qayta yuklanganda qayta dekodlan
   `??=`/`||=`/`&&=`, `...` (spread massivda, chaqiruvda va obyektda `{...o}`), hisoblangan
   kalitlar `{[k]: v}`, **destrukturlash** (`let [a, b = 2, ...r] = …`, `const {x, y: z, ...o} = …`,
   almashtirish `[a, b] = [b, a]`, `for (const [k, v] of …)`), standart va `...rest`
-  parametrlar (`function f(a, b = a * 2, ...c)`, `({n, m = 1}) => …`), shablon satrlar `${…}`, massiv
+  parametrlar (`function f(a, b = a * 2, ...c)`, `({n, m = 1}) => …`), **`class`**
+  (`constructor`, metodlar, `static` metod va maydonlar, nusxa maydonlari `x = 1`, `#xususiy`,
+  `extends`, `super(…)`, `super.metod()`, `get`/`set` — obyekt literalida ham), `instanceof`
+  (prototip zanjiri), strelkali funksiyada leksik `this`, shablon satrlar `${…}`, massiv
   usullari (`map/filter/reduce/sort/…`), satr usullari, `Math`, `Date`, `JSON.stringify`,
   `Object.keys`. **DOM**: `document.getElementById/querySelector/write/title`,
   `element.textContent/innerHTML/style.*`, `onclick` va `addEventListener('click')`,

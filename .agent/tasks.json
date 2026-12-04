@@ -570,7 +570,7 @@
       "batch": 12,
       "title": "JS class: constructor, metodlar, static, extends, super, get/set",
       "detail": "prototip zanjiri obyektda yashirin kalit orqali.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T74",

@@ -136,8 +136,9 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
             out.push(if q == '`' { Tok::Tmpl(s) } else { Tok::Str(s) });
             continue;
         }
-        if c.is_alphabetic() || c == '_' || c == '$' {
+        if c.is_alphabetic() || c == '_' || c == '$' || (c == '#' && b.get(i + 1).is_some_and(|x| x.is_alphabetic() || *x == '_')) {
             let st = i;
+            i += 1;
             while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_' || b[i] == '$') {
                 i += 1;
             }
@@ -228,6 +229,7 @@ enum Expr {
     New(Box<Expr>, Vec<Expr>),
     Spread(Box<Expr>),
     Await(Box<Expr>),
+    Class(Rc<ClassDef>),
 }
 
 #[derive(Clone)]
@@ -255,6 +257,57 @@ pub struct FDef {
     body: Vec<Stmt>,
     expr: Option<Expr>, // strelkali funksiya: qisqa tana
     is_async: core::cell::Cell<bool>,
+    arrow: bool, // strelkali: o'z this/arguments i yöq
+}
+
+/// class ta'rifi (tahlilçi natijasi).
+pub struct ClassDef {
+    name: Option<String>,
+    parent: Option<Expr>,
+    ctor: Option<Rc<FDef>>,
+    methods: Vec<(String, u8, bool, Rc<FDef>)>, // (nom, 0 metod/1 get/2 set, static, funksiya)
+    init: Option<Rc<FDef>>,                     // nusxa maydonlari: this.x = …
+    sinit: Option<Rc<FDef>>,                    // static maydonlar
+}
+
+// Obyektdagi yaşirin kalitlar (Object.keys, JSON, for…in da körinmaydi).
+const K_PROTO: &str = "\u{0}proto";
+const K_CLASS: &str = "\u{0}class";
+const K_CTOR: &str = "\u{0}ctor";
+const K_INIT: &str = "\u{0}init";
+const K_SUPER: &str = "\u{0}super";
+const K_CLS_VAR: &str = "\u{0}cls";
+
+fn hidden(k: &str) -> bool {
+    k.starts_with('\u{0}')
+}
+
+fn own(o: &Rc<RefCell<Vec<(String, Value)>>>, k: &str) -> Option<Value> {
+    o.borrow().iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+}
+
+fn is_class(v: &Value) -> bool {
+    matches!(v, Value::Obj(o) if o.borrow().iter().any(|(k, _)| k == K_CLASS))
+}
+
+/// Prototip zanjiridan get/set aksessorini izlaş ("\0get:" yoki "\0set:" + nom).
+fn find_acc(v: &Value, prefix: &str, key: &str) -> Option<Value> {
+    let mut cur = v.clone();
+    for _ in 0..64 {
+        let Value::Obj(o) = &cur else { return None };
+        let next = {
+            let b = o.borrow();
+            if let Some((_, f)) = b.iter().find(|(k, _)| k.len() == prefix.len() + key.len() && k.starts_with(prefix) && k.ends_with(key)) {
+                return Some(f.clone());
+            }
+            b.iter().find(|(k, _)| k == K_PROTO).map(|(_, p)| p.clone())
+        };
+        match next {
+            Some(p) => cur = p,
+            None => return None,
+        }
+    }
+    None
 }
 
 // ---------------- Tahlilçi ----------------
@@ -366,6 +419,75 @@ impl Parser {
         self.expect(")")?;
         Ok(params)
     }
+    /// "class" dan keyin: [Nom] [extends Ifoda] { a'zolar }
+    fn class_def(&mut self) -> PR<Expr> {
+        let name = match self.peek().clone() {
+            Tok::Id(n) if n != "extends" => {
+                self.i += 1;
+                Some(n)
+            }
+            _ => None,
+        };
+        let parent = if self.is_id("extends") {
+            self.i += 1;
+            Some(self.postfix()?)
+        } else {
+            None
+        };
+        self.expect("{")?;
+        let (mut ctor, mut methods, mut fields, mut sfields) = (None, Vec::new(), Vec::new(), Vec::new());
+        while !self.eat("}") {
+            if self.eat(";") {
+                continue;
+            }
+            if *self.peek() == Tok::Eof {
+                return Err(String::from("class: '}' yetişmaydi"));
+            }
+            let after_kw = |p: &Parser| matches!(p.peek2(), Tok::Id(_) | Tok::Str(_) | Tok::P("["));
+            let mut is_static = false;
+            if self.is_id("static") && after_kw(self) {
+                self.i += 1;
+                is_static = true;
+            }
+            let mut kind = 0u8;
+            if (self.is_id("get") || self.is_id("set")) && after_kw(self) {
+                kind = if self.is_id("get") { 1 } else { 2 };
+                self.i += 1;
+            }
+            let mut asy = false;
+            if self.is_id("async") && after_kw(self) {
+                self.i += 1;
+                asy = true;
+            }
+            let key = match self.next() {
+                Tok::Id(s) | Tok::Str(s) => s,
+                Tok::Num(n) => num_str(n),
+                t => return Err(format!("class a'zosi: {:?}", t)),
+            };
+            if self.is("(") {
+                let f = self.fn_rest()?;
+                f.is_async.set(asy);
+                if key == "constructor" && !is_static {
+                    ctor = Some(f);
+                } else {
+                    methods.push((key, kind, is_static, f));
+                }
+            } else {
+                let init = if self.eat("=") { self.assign()? } else { Expr::Undef };
+                self.semi();
+                let st = Stmt::Expr(Expr::Assign("=", Box::new(Expr::Mem(Box::new(Expr::Id(String::from("this"))), key)), Box::new(init)));
+                if is_static { sfields.push(st) } else { fields.push(st) }
+            }
+        }
+        let mk = |body: Vec<Stmt>| {
+            if body.is_empty() {
+                None
+            } else {
+                Some(Rc::new(FDef { params: Vec::new(), body, expr: None, is_async: core::cell::Cell::new(false), arrow: false }))
+            }
+        };
+        Ok(Expr::Class(Rc::new(ClassDef { name, parent, ctor, methods, init: mk(fields), sinit: mk(sfields) })))
+    }
     fn switch_stmt(&mut self) -> PR<Stmt> {
         self.expect("(")?;
         let d = self.expr()?;
@@ -424,6 +546,13 @@ impl Parser {
                 "switch" => {
                     self.i += 1;
                     return self.switch_stmt();
+                }
+                "class" if matches!(self.peek2(), Tok::Id(_)) => {
+                    self.i += 1;
+                    let c = self.class_def()?;
+                    let Expr::Class(d) = &c else { unreachable!() };
+                    let n = d.name.clone().unwrap_or_default();
+                    return Ok(Stmt::Var(alloc::vec![(Expr::Id(n), Some(c))]));
                 }
                 "if" => {
                     self.i += 1;
@@ -558,7 +687,7 @@ impl Parser {
         self.expect("(")?;
         let params = self.params()?;
         let body = self.block()?;
-        Ok(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false) }))
+        Ok(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false), arrow: false }))
     }
     fn expr(&mut self) -> PR<Expr> {
         let e = self.assign()?;
@@ -609,10 +738,10 @@ impl Parser {
         self.expect("=>")?;
         if self.is("{") {
             let body = self.block()?;
-            Ok(Expr::Fun(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false) })))
+            Ok(Expr::Fun(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false), arrow: true })))
         } else {
             let e = self.assign()?;
-            Ok(Expr::Fun(Rc::new(FDef { params, body: Vec::new(), expr: Some(e), is_async: core::cell::Cell::new(false) })))
+            Ok(Expr::Fun(Rc::new(FDef { params, body: Vec::new(), expr: Some(e), is_async: core::cell::Cell::new(false), arrow: true })))
         }
     }
     fn assign(&mut self) -> PR<Expr> {
@@ -836,6 +965,11 @@ impl Parser {
                         }
                         continue;
                     }
+                    let mut acc = "";
+                    if (self.is_id("get") || self.is_id("set")) && matches!(self.peek2(), Tok::Id(_) | Tok::Str(_)) {
+                        acc = if self.is_id("get") { "\u{0}get:" } else { "\u{0}set:" };
+                        self.i += 1;
+                    }
                     let key = match self.next() {
                         Tok::Id(s) | Tok::Str(s) => s,
                         Tok::Num(n) => num_str(n),
@@ -843,7 +977,7 @@ impl Parser {
                     };
                     if self.is("(") {
                         let f = self.fn_rest()?;
-                        v.push((key, Expr::Fun(f)));
+                        v.push((format!("{}{}", acc, key), Expr::Fun(f)));
                     } else if self.eat(":") {
                         v.push((key, self.assign()?));
                     } else if self.eat("=") {
@@ -873,6 +1007,7 @@ impl Parser {
                     }
                     Expr::Fun(self.fn_rest()?)
                 }
+                "class" => self.class_def()?,
                 "async" if self.is_id("function") => {
                     self.i += 1;
                     if matches!(self.peek(), Tok::Id(_)) {
@@ -1047,6 +1182,7 @@ impl Value {
             Value::Num(_) => "number",
             Value::Str(_) => "string",
             Value::Func(..) | Value::Native(..) => "function",
+            Value::Obj(_) if is_class(self) => "function",
             _ => "object",
         }
     }
@@ -1064,7 +1200,7 @@ fn json(v: &Value, depth: usize) -> String {
         Value::Arr(a) => format!("[{}]", a.borrow().iter().map(|x| json(x, depth + 1)).collect::<Vec<_>>().join(",")),
         Value::Obj(o) => format!(
             "{{{}}}",
-            o.borrow().iter().filter(|(_, x)| !matches!(x, Value::Func(..) | Value::Undef)).map(|(k, x)| format!("\"{}\":{}", k, json(x, depth + 1))).collect::<Vec<_>>().join(",")
+            o.borrow().iter().filter(|(k, x)| !hidden(k) && !matches!(x, Value::Func(..) | Value::Undef)).map(|(k, x)| format!("\"{}\":{}", k, json(x, depth + 1))).collect::<Vec<_>>().join(",")
         ),
         _ => String::from("null"),
     }
@@ -1546,8 +1682,8 @@ impl Engine {
                 (Value::Arr(a), true) => a.borrow().clone(),
                 (Value::Arr(a), false) => (0..a.borrow().len()).map(|i| Value::str(&num_str(i as f64))).collect(),
                 (Value::Str(s), true) => s.chars().map(|c| Value::str(&c.to_string())).collect(),
-                (Value::Obj(o), false) => o.borrow().iter().map(|(k, _)| Value::str(k)).collect(),
-                (Value::Obj(o), true) => o.borrow().iter().map(|(_, v)| v.clone()).collect(),
+                (Value::Obj(o), false) => o.borrow().iter().filter(|(k, _)| !hidden(k)).map(|(k, _)| Value::str(k)).collect(),
+                (Value::Obj(o), true) => o.borrow().iter().filter(|(k, _)| !hidden(k)).map(|(_, v)| v.clone()).collect(),
                 _ => Vec::new(),
             };
             for v in items {
@@ -1632,7 +1768,7 @@ impl Engine {
                         let mut rest = Vec::new();
                         if let Value::Obj(o) = &v {
                             for (kk, vv) in o.borrow().iter() {
-                                if !used.iter().any(|u| u == kk) {
+                                if !hidden(kk) && !used.iter().any(|u| u == kk) {
                                     rest.push((kk.clone(), vv.clone()));
                                 }
                             }
@@ -1687,7 +1823,8 @@ impl Engine {
         match f {
             Value::Func(def, cenv) => {
                 let e = new_env(Some(cenv.clone()));
-                {
+                if !def.arrow {
+                    // strelkali funksiya this ni taşqi muhitdan oladi
                     let mut b = e.borrow_mut();
                     b.vars.push((String::from("this"), this));
                     b.vars.push((String::from("arguments"), Value::Arr(Rc::new(RefCell::new(args.clone())))));
@@ -1747,6 +1884,15 @@ impl Engine {
             Value::Obj(o) => {
                 if let Some(v) = o.borrow().iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()) {
                     return Ok(v);
+                }
+                // prototip zanjiri (class)
+                let mut cur = own(o, K_PROTO);
+                for _ in 0..64 {
+                    let Some(Value::Obj(p)) = cur else { break };
+                    if let Some(v) = own(&p, key) {
+                        return Ok(v);
+                    }
+                    cur = own(&p, K_PROTO);
                 }
                 if o.borrow().iter().any(|(k, _)| k == "__cv") {
                     let m = cv_method(key);
@@ -2022,6 +2168,7 @@ impl Engine {
             Expr::Tmpl(parts) => return self.eval_tmpl(parts, env, doc),
             Expr::Id(n) => match self.lookup(env, n) {
                 Some(v) => v,
+                None if n == "this" || n == "arguments" => Value::Undef,
                 None => return Err(undefined_err(n)),
             },
             Expr::Arr(items) => Value::Arr(Rc::new(RefCell::new(self.eval_list(items, env, doc)?))),
@@ -2044,6 +2191,7 @@ impl Engine {
             Expr::Idx(o, k) => return self.eval_idx(o, k, env, doc),
             Expr::Call(callee, args) => return self.eval_call(callee, args, env, doc),
             Expr::New(c, args) => return self.eval_new(c, args, env, doc),
+            Expr::Class(d) => return self.eval_class(d, env, doc),
         })
     }
 
@@ -2079,7 +2227,13 @@ impl Engine {
                 if matches!(ov, Value::Undef | Value::Null) {
                     return Err(member_err(&ov, k));
                 }
-                self.get(&ov, k, doc)?
+                let v = self.get(&ov, k, doc)?;
+                if matches!(v, Value::Undef) {
+                    if let Some(g) = find_acc(&ov, "\u{0}get:", k) {
+                        return self.call(&g, Vec::new(), ov, doc);
+                    }
+                }
+                v
         })
     }
 
@@ -2088,7 +2242,13 @@ impl Engine {
         Ok({
                 let ov = self.eval(o, env, doc)?;
                 let kv = self.eval(k, env, doc)?.to_string();
-                self.get(&ov, &kv, doc)?
+                let v = self.get(&ov, &kv, doc)?;
+                if matches!(v, Value::Undef) {
+                    if let Some(g) = find_acc(&ov, "\u{0}get:", &kv) {
+                        return self.call(&g, Vec::new(), ov, doc);
+                    }
+                }
+                v
         })
     }
 
@@ -2096,6 +2256,8 @@ impl Engine {
     fn eval_call(&mut self, callee: &Expr, args: &[Expr], env: &Env, doc: &mut Doc) -> R {
         Ok({
                 let (f, this) = match callee {
+                    Expr::Id(n) if n == "super" => return self.super_call(args, env, doc),
+                    Expr::Mem(o, k) if matches!(&**o, Expr::Id(n) if n == "super") => self.super_method(k, env, doc)?,
                     Expr::Mem(o, k) => {
                         let ov = self.eval(o, env, doc)?;
                         let f = self.get(&ov, k, doc)?;
@@ -2170,7 +2332,7 @@ impl Engine {
                         match self.eval(x, env, doc)? {
                             Value::Obj(o) => {
                                 let src = o.borrow().clone();
-                                for (kk, vv) in src {
+                                for (kk, vv) in src.into_iter().filter(|(k, _)| !hidden(k)) {
                                     put_kv(&mut v, kk, vv);
                                 }
                             }
@@ -2296,6 +2458,12 @@ impl Engine {
                     _ => {
                         // Oddiy konstruktor funksiya: this — yangi obyekt
                         let f = self.eval(c, env, doc)?;
+                        if is_class(&f) {
+                            let proto = self.get(&f, "prototype", doc)?;
+                            let o = Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from(K_PROTO), proto)])));
+                            self.construct(&f, av, &o, doc)?;
+                            return Ok(o);
+                        }
                         let o = Value::Obj(Rc::new(RefCell::new(Vec::new())));
                         let r = self.call(&f, av, o.clone(), doc)?;
                         if matches!(r, Value::Obj(_)) { r } else { o }
@@ -2324,6 +2492,143 @@ impl Engine {
         crate::timer::unix_time() as f64 * 1000.0 + (crate::timer::uptime_ms() % 1000) as f64
     }
 
+    /// put + setter (o.x = v, agar x uçun "set x()" bölsa).
+    fn put_acc(&mut self, ov: &Value, k: &str, v: Value, doc: &mut Doc) -> Result<(), Ctl> {
+        if let Value::Obj(o) = ov {
+            if own(o, k).is_none() {
+                if let Some(s) = find_acc(ov, "\u{0}set:", k) {
+                    self.call(&s, alloc::vec![v], ov.clone(), doc)?;
+                    return Ok(());
+                }
+            }
+        }
+        self.put(ov, k, v, doc)
+    }
+
+    #[inline(never)]
+    fn eval_class(&mut self, d: &ClassDef, env: &Env, doc: &mut Doc) -> R {
+        let parent = match &d.parent {
+            Some(p) => Some(self.eval(p, env, doc)?),
+            None => None,
+        };
+        let proto = Rc::new(RefCell::new(Vec::new()));
+        let cls = Rc::new(RefCell::new(Vec::new()));
+        let clsv = Value::Obj(cls.clone());
+        let ce = new_env(Some(env.clone()));
+        ce.borrow_mut().vars.push((String::from(K_CLS_VAR), clsv.clone()));
+        if let Some(n) = &d.name {
+            ce.borrow_mut().vars.push((n.clone(), clsv.clone()));
+        }
+        {
+            let mut c = cls.borrow_mut();
+            c.push((String::from(K_CLASS), Value::Bool(true)));
+            if let Some(p) = parent {
+                match &p {
+                    Value::Obj(_) if is_class(&p) => {
+                        let pp = self.get(&p, "prototype", doc)?;
+                        proto.borrow_mut().push((String::from(K_PROTO), pp));
+                        c.push((String::from(K_PROTO), p.clone()));
+                    }
+                    Value::Func(..) | Value::Native(..) | Value::Null => {}
+                    _ => return Err(err("extends: sinf (class) emas")),
+                }
+                c.push((String::from(K_SUPER), p));
+            }
+            c.push((String::from("prototype"), Value::Obj(proto.clone())));
+            if let Some(n) = &d.name {
+                c.push((String::from("name"), Value::str(n)));
+            }
+            if let Some(f) = &d.ctor {
+                c.push((String::from(K_CTOR), Value::Func(f.clone(), ce.clone())));
+            }
+            if let Some(f) = &d.init {
+                c.push((String::from(K_INIT), Value::Func(f.clone(), ce.clone())));
+            }
+        }
+        for (k, kind, st, f) in &d.methods {
+            let key = match kind {
+                1 => format!("\u{0}get:{}", k),
+                2 => format!("\u{0}set:{}", k),
+                _ => k.clone(),
+            };
+            let target = if *st { &cls } else { &proto };
+            let mut t = target.borrow_mut();
+            let fv = Value::Func(f.clone(), ce.clone());
+            match t.iter_mut().find(|(n, _)| *n == key) {
+                Some(slot) => slot.1 = fv,
+                None => t.push((key, fv)),
+            }
+        }
+        if let Some(f) = &d.sinit {
+            self.call(&Value::Func(f.clone(), ce.clone()), Vec::new(), clsv.clone(), doc)?;
+        }
+        Ok(clsv)
+    }
+
+    /// new Sinf(…) — maydonlar, konstruktor, meros (super).
+    #[inline(never)]
+    fn construct(&mut self, cls: &Value, args: Vec<Value>, o: &Value, doc: &mut Doc) -> Result<(), Ctl> {
+        match cls {
+            Value::Obj(c) if is_class(cls) => {
+                let (ctor, sup, init) = (own(c, K_CTOR), own(c, K_SUPER), own(c, K_INIT));
+                match ctor {
+                    Some(f) => {
+                        if sup.is_none() {
+                            if let Some(i) = &init {
+                                self.call(i, Vec::new(), o.clone(), doc)?;
+                            }
+                        }
+                        self.call(&f, args, o.clone(), doc)?;
+                    }
+                    None => {
+                        if let Some(s) = &sup {
+                            self.construct(s, args, o, doc)?;
+                        }
+                        if let Some(i) = &init {
+                            self.call(i, Vec::new(), o.clone(), doc)?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Value::Func(..) | Value::Native(..) => {
+                self.call(cls, args, o.clone(), doc)?;
+                Ok(())
+            }
+            Value::Null => Ok(()),
+            _ => Err(err("new: sinf yoki funksiya emas")),
+        }
+    }
+
+    /// super.metod — ota sinf prototipidan (static ichida — ota sinfning özidan).
+    #[inline(never)]
+    fn super_method(&mut self, k: &str, env: &Env, doc: &mut Doc) -> Result<(Value, Value), Ctl> {
+        let cls = self.lookup(env, K_CLS_VAR).unwrap_or(Value::Undef);
+        let this = self.lookup(env, "this").unwrap_or(Value::Undef);
+        let sup = match &cls {
+            Value::Obj(c) => own(c, K_SUPER).unwrap_or(Value::Undef),
+            _ => Value::Undef,
+        };
+        let target = if is_class(&this) { sup } else { self.get(&sup, "prototype", doc)? };
+        Ok((self.get(&target, k, doc)?, this))
+    }
+
+    /// super(…) — ota sinf konstruktori, keyin joriy sinf maydonlari.
+    #[inline(never)]
+    fn super_call(&mut self, args: &[Expr], env: &Env, doc: &mut Doc) -> R {
+        let av = self.eval_list(args, env, doc)?;
+        let cls = self.lookup(env, K_CLS_VAR).unwrap_or(Value::Undef);
+        let this = self.lookup(env, "this").unwrap_or(Value::Undef);
+        let Value::Obj(c) = &cls else { return Err(err("super: class tashqarisida")) };
+        if let Some(s) = own(c, K_SUPER) {
+            self.construct(&s, av, &this, doc)?;
+        }
+        if let Some(i) = own(c, K_INIT) {
+            self.call(&i, Vec::new(), this, doc)?;
+        }
+        Ok(Value::Undef)
+    }
+
     fn assign_to(&mut self, target: &Expr, v: Value, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
         match target {
             Expr::Id(n) => {
@@ -2332,12 +2637,12 @@ impl Engine {
             }
             Expr::Mem(o, k) => {
                 let ov = self.eval(o, env, doc)?;
-                self.put(&ov, k, v, doc)
+                self.put_acc(&ov, k, v, doc)
             }
             Expr::Idx(o, k) => {
                 let ov = self.eval(o, env, doc)?;
                 let kv = self.eval(k, env, doc)?.to_string();
-                self.put(&ov, &kv, v, doc)
+                self.put_acc(&ov, &kv, v, doc)
             }
             Expr::Arr(_) | Expr::Obj(_) => self.bind(target, v, env, doc, false),
             _ => Err(err("notöğri tayinlaş")),
@@ -2525,7 +2830,7 @@ impl Engine {
             "any.toString" => Value::str(&this.to_string()),
             "json.stringify" => Value::str(&json(&arg(0), 0)),
             "obj.keys" | "obj.values" | "obj.entries" => match arg(0) {
-                Value::Obj(o) => new_arr(o.borrow().iter().map(|(k, v)| match name {
+                Value::Obj(o) => new_arr(o.borrow().iter().filter(|(k, _)| !hidden(k)).map(|(k, v)| match name {
                     "obj.keys" => Value::str(k),
                     "obj.values" => v.clone(),
                     _ => new_arr(alloc::vec![Value::str(k), v.clone()]),
@@ -3207,7 +3512,25 @@ fn binop(op: &str, l: &Value, r: &Value) -> Value {
             Value::Arr(a) => (l.num() as usize) < a.borrow().len(),
             _ => false,
         }),
-        "instanceof" => Value::Bool(false),
+        "instanceof" => Value::Bool({
+            let target = match r {
+                Value::Obj(c) if is_class(r) => own(c, "prototype"),
+                _ => None,
+            };
+            let mut res = false;
+            if let (Some(Value::Obj(t)), Value::Obj(o)) = (&target, l) {
+                let mut cur = own(o, K_PROTO);
+                for _ in 0..64 {
+                    let Some(Value::Obj(p)) = cur else { break };
+                    if Rc::ptr_eq(&p, t) {
+                        res = true;
+                        break;
+                    }
+                    cur = own(&p, K_PROTO);
+                }
+            }
+            res
+        }),
         _ => Value::Undef,
     }
 }
@@ -3582,6 +3905,11 @@ pub fn self_test() -> Result<usize, String> {
         ("const k = 'nom'; const o = {[k + '1']: 5, ...{a: 1, nom1: 7}}; o.nom1 + o.a", "8"),
         ("let a = null; a ??= 4; let b = 0; b ||= 6; let c = 1; c &&= 3; a + b + c", "13"),
         ("let [, q] = 'xy'; const {length} = [1, 2, 3]; q + length", "y3"),
+        ("class A { constructor(x) { this.x = x; } get dbl() { return this.x * 2; } inc() { this.x++; return this; } static of(v) { return new A(v); } } const a = A.of(4).inc(); a.x + a.dbl + (a instanceof A ? 'h' : 'y')", "15h"),
+        ("class H { #n = 1; nom = 'hayvon'; ovoz() { return '...'; } tanit() { return this.nom + ':' + this.ovoz() + this.#n; } } class It extends H { constructor() { super(); this.nom = 'it'; } ovoz() { return 'vov+' + super.ovoz(); } } new It().tanit()", "it:vov+...1"),
+        ("class P { static k = 3; set v(x) { this._v = x * 10; } get v() { return this._v; } } class Q extends P {} const q = new Q(); q.v = 2; q.v + Q.k + (q instanceof P) + typeof Q + Object.keys(q).length", "24function1"),
+        ("class S { constructor() { this.t = 0; } yig(xs) { xs.forEach(x => { this.t += x; }); return this.t; } } new S().yig([1, 2, 3])", "6"),
+        ("const o = { _a: 1, get a() { return this._a + 1; }, set a(v) { this._a = v; } }; o.a = 5; o.a + JSON.stringify({...new (class { x = 1; })()})", "6{\"x\":1}"),
         ("async function f(x) { return x * 2; } let r = 0; f(21).then(v => { r = v; }); r", "0"),
         ("async function g() { const a = await Promise.resolve(5); const b = await new Promise(r => r(7)); return a + b; } let z = 0; g().then(v => { z = v; }); z", "0"),
         ("JSON.parse('{\"a\": [1, 2, {\"b\": \"x\"}], \"n\": -3.5}').a[2].b + JSON.parse('[1,2]').length", "x2"),
