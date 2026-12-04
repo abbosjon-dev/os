@@ -629,7 +629,11 @@ körsatiladi.) Rasm eskizlari keşlanadi: papka qayta yuklanganda qayta dekodlan
 
 - **JavaScript (`js` moduli, noldan)** — leksik tahlil → AST → bajarish. `let/const/var`,
   funksiyalar (deklaratsiya, ifoda, strelkali), yopilmalar, `if/for/while/do`, `for…of/in`,
-  `try/catch/throw`, `?:`, `&&`/`||`/`??`, `...` (spread), shablon satrlar `${…}`, massiv
+  `try/catch/throw`, `switch/case/default` (fall-through bilan), `?:`, `&&`/`||`/`??`,
+  `??=`/`||=`/`&&=`, `...` (spread massivda, chaqiruvda va obyektda `{...o}`), hisoblangan
+  kalitlar `{[k]: v}`, **destrukturlash** (`let [a, b = 2, ...r] = …`, `const {x, y: z, ...o} = …`,
+  almashtirish `[a, b] = [b, a]`, `for (const [k, v] of …)`), standart va `...rest`
+  parametrlar (`function f(a, b = a * 2, ...c)`, `({n, m = 1}) => …`), shablon satrlar `${…}`, massiv
   usullari (`map/filter/reduce/sort/…`), satr usullari, `Math`, `Date`, `JSON.stringify`,
   `Object.keys`. **DOM**: `document.getElementById/querySelector/write/title`,
   `element.textContent/innerHTML/style.*`, `onclick` va `addEventListener('click')`,

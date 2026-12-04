@@ -557,9 +557,44 @@
       "title": "Bosqich yakuni: versiya 0.0.37",
       "detail": "verify.sh full, README, Cargo.toml, malumot.json.",
       "status": "done"
+    },
+    {
+      "id": "T72",
+      "batch": 12,
+      "title": "JS sintaksisi: destrukturlash, standart/rest parametrlar, switch, obyekt spread, ??=",
+      "detail": "Namuna = Expr (Arr/Obj/Assign/Spread), bind() bitta funksiya; self-test 30.",
+      "status": "done"
+    },
+    {
+      "id": "T73",
+      "batch": 12,
+      "title": "JS class: constructor, metodlar, static, extends, super, get/set",
+      "detail": "prototip zanjiri obyektda yashirin kalit orqali.",
+      "status": "todo"
+    },
+    {
+      "id": "T74",
+      "batch": 12,
+      "title": "JS Map/Set, RegExp va satr usullari (test/match/replace/split)",
+      "detail": "o'z regex dvigateli (backtracking).",
+      "status": "todo"
+    },
+    {
+      "id": "T75",
+      "batch": 12,
+      "title": "README moslik jadvali (HTML/CSS/JS) va zamin://js2 sinov sahifasi",
+      "detail": "skrinshot docs/",
+      "status": "todo"
+    },
+    {
+      "id": "T76",
+      "batch": 12,
+      "title": "Bosqich yakuni: versiya 0.0.38",
+      "detail": "verify.sh full, README, Cargo.toml, malumot.json.",
+      "status": "todo"
     }
   ],
-  "batch": 11,
+  "batch": 12,
   "plan_notes": [
     "Ma'lum nuqson: zamin://matn sahifasida bloklar chetida kichik qora 'tishchalar' (yumaloq burchak chizish xatosi) — birinchi navbatda tuzat.",
     "Har to'plamda kamida bitta vazifa veb/brauzerdan tashqari bo'lsin (ilovalar, terminal, fayl menejeri, sozlamalar, yadro).",

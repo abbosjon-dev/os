@@ -27,8 +27,8 @@ enum Tok {
     Eof,
 }
 
-const PUNCT: [&str; 48] = [
-    "===", "!==", "**=", "...", "**", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "+=", "-=", "*=", "/=", "%=",
+const PUNCT: [&str; 51] = [
+    "??=", "||=", "&&=", "===", "!==", "**=", "...", "**", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "+=", "-=", "*=", "/=", "%=",
     "?.", "{", "}", "(", ")", "[", "]", ";", ",", ".", "<", ">", "+", "-", "*", "/", "%", "=", "!", "?", ":", "&", "|", "^",
     "~", "<<", ">>", "@",
 ];
@@ -201,6 +201,10 @@ enum TPart {
     E(Expr),
 }
 
+/// Obyekt literalidagi maxsus kalitlar: `...o` va `[k]: v`.
+const OBJ_SPREAD: &str = "\u{0}...";
+const OBJ_COMPUTED: &str = "\u{0}[]";
+
 #[derive(Clone)]
 enum Expr {
     Num(f64),
@@ -228,13 +232,14 @@ enum Expr {
 
 #[derive(Clone)]
 enum Stmt {
-    Var(Vec<(String, Option<Expr>)>),
+    Var(Vec<(Expr, Option<Expr>)>), // nom yoki destrukturlaş namunasi
     Expr(Expr),
     If(Expr, Box<Stmt>, Option<Box<Stmt>>),
     While(Expr, Box<Stmt>),
     DoWhile(Box<Stmt>, Expr),
     For(Option<Box<Stmt>>, Option<Expr>, Option<Expr>, Box<Stmt>),
-    ForOf(String, Expr, Box<Stmt>, bool), // true — of, false — in
+    ForOf(Expr, Expr, Box<Stmt>, bool), // true — of, false — in
+    Switch(Expr, Vec<(Option<Expr>, Vec<Stmt>)>),
     Block(Vec<Stmt>),
     Ret(Option<Expr>),
     Break,
@@ -246,7 +251,7 @@ enum Stmt {
 }
 
 pub struct FDef {
-    params: Vec<String>,
+    params: Vec<Expr>, // Id | namuna | Assign("=") — standart | Spread — qolgani
     body: Vec<Stmt>,
     expr: Option<Expr>, // strelkali funksiya: qisqa tana
     is_async: core::cell::Cell<bool>,
@@ -323,7 +328,7 @@ impl Parser {
         self.i += 1; // let/const/var
         let mut v = Vec::new();
         loop {
-            let n = self.ident()?;
+            let n = self.pattern()?;
             let init = if self.eat("=") { Some(self.assign()?) } else { None };
             v.push((n, init));
             if !self.eat(",") {
@@ -331,6 +336,63 @@ impl Parser {
             }
         }
         Ok(Stmt::Var(v))
+    }
+    /// Bog'laş namunasi: nom, [a, b] yoki {a, b: c}.
+    fn pattern(&mut self) -> PR<Expr> {
+        if self.is("[") || self.is("{") {
+            self.primary()
+        } else {
+            Ok(Expr::Id(self.ident()?))
+        }
+    }
+    /// Funksiya parametrlari "(" dan keyin, ")" gaça.
+    fn params(&mut self) -> PR<Vec<Expr>> {
+        let mut params = Vec::new();
+        while !self.is(")") {
+            if self.eat("...") {
+                params.push(Expr::Spread(Box::new(self.pattern()?)));
+            } else {
+                let p = self.pattern()?;
+                if self.eat("=") {
+                    params.push(Expr::Assign("=", Box::new(p), Box::new(self.assign()?)));
+                } else {
+                    params.push(p);
+                }
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(params)
+    }
+    fn switch_stmt(&mut self) -> PR<Stmt> {
+        self.expect("(")?;
+        let d = self.expr()?;
+        self.expect(")")?;
+        self.expect("{")?;
+        let mut cases = Vec::new();
+        while !self.eat("}") {
+            let test = if self.is_id("case") {
+                self.i += 1;
+                Some(self.expr()?)
+            } else if self.is_id("default") {
+                self.i += 1;
+                None
+            } else {
+                return Err(format!("switch: case kutilgan edi, {:?} keldi", self.peek()));
+            };
+            self.expect(":")?;
+            let mut body = Vec::new();
+            while !self.is("}") && !self.is_id("case") && !self.is_id("default") {
+                if *self.peek() == Tok::Eof {
+                    return Err(String::from("'}' yetişmaydi"));
+                }
+                body.push(self.stmt()?);
+            }
+            cases.push((test, body));
+        }
+        Ok(Stmt::Switch(d, cases))
     }
     fn stmt(&mut self) -> PR<Stmt> {
         if self.is("{") {
@@ -358,6 +420,10 @@ impl Parser {
                     let f = self.fn_rest()?;
                     f.is_async.set(true);
                     return Ok(Stmt::Fun(n, f));
+                }
+                "switch" => {
+                    self.i += 1;
+                    return self.switch_stmt();
                 }
                 "if" => {
                     self.i += 1;
@@ -407,7 +473,18 @@ impl Parser {
                             self.i += 2;
                             let it = self.expr()?;
                             self.expect(")")?;
-                            return Ok(Stmt::ForOf(n, it, Box::new(self.stmt()?), of));
+                            return Ok(Stmt::ForOf(Expr::Id(n), it, Box::new(self.stmt()?), of));
+                        }
+                    } else if self.is("[") || self.is("{") {
+                        // for (const [k, v] of …)
+                        if let Ok(p) = self.pattern() {
+                            if self.is_id("of") || self.is_id("in") {
+                                let of = self.is_id("of");
+                                self.i += 1;
+                                let it = self.expr()?;
+                                self.expect(")")?;
+                                return Ok(Stmt::ForOf(p, it, Box::new(self.stmt()?), of));
+                            }
                         }
                     }
                     self.i = save;
@@ -479,18 +556,7 @@ impl Parser {
     }
     fn fn_rest(&mut self) -> PR<Rc<FDef>> {
         self.expect("(")?;
-        let mut params = Vec::new();
-        while !self.is(")") {
-            self.eat("...");
-            params.push(self.ident()?);
-            if self.eat("=") {
-                self.assign()?; // standart qiymat — taşlanadi
-            }
-            if !self.eat(",") {
-                break;
-            }
-        }
-        self.expect(")")?;
+        let params = self.params()?;
         let body = self.block()?;
         Ok(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false) }))
     }
@@ -533,24 +599,13 @@ impl Parser {
         false
     }
     fn arrow(&mut self) -> PR<Expr> {
-        let mut params = Vec::new();
-        if let Tok::Id(n) = self.peek().clone() {
+        let params = if let Tok::Id(n) = self.peek().clone() {
             self.i += 1;
-            params.push(n);
+            alloc::vec![Expr::Id(n)]
         } else {
             self.expect("(")?;
-            while !self.is(")") {
-                self.eat("...");
-                params.push(self.ident()?);
-                if self.eat("=") {
-                    self.assign()?;
-                }
-                if !self.eat(",") {
-                    break;
-                }
-            }
-            self.expect(")")?;
-        }
+            self.params()?
+        };
         self.expect("=>")?;
         if self.is("{") {
             let body = self.block()?;
@@ -577,7 +632,7 @@ impl Parser {
             return self.arrow();
         }
         let lhs = self.cond()?;
-        for op in ["=", "+=", "-=", "*=", "/=", "%=", "**="] {
+        for op in ["=", "+=", "-=", "*=", "/=", "%=", "**=", "??=", "||=", "&&="] {
             if self.is(op) {
                 self.i += 1;
                 let rhs = self.assign()?;
@@ -737,6 +792,12 @@ impl Parser {
             Tok::P("[") => {
                 let mut v = Vec::new();
                 while !self.is("]") {
+                    if self.is(",") {
+                        // teşik: [, b]
+                        self.i += 1;
+                        v.push(Expr::Undef);
+                        continue;
+                    }
                     if self.eat("...") {
                         v.push(Expr::Spread(Box::new(self.assign()?)));
                     } else {
@@ -752,6 +813,29 @@ impl Parser {
             Tok::P("{") => {
                 let mut v = Vec::new();
                 while !self.is("}") {
+                    if self.eat("...") {
+                        v.push((String::from(OBJ_SPREAD), self.assign()?));
+                        if !self.eat(",") {
+                            break;
+                        }
+                        continue;
+                    }
+                    if self.eat("[") {
+                        // hisoblangan kalit: {[k]: v}
+                        let k = self.assign()?;
+                        self.expect("]")?;
+                        let val = if self.is("(") {
+                            Expr::Fun(self.fn_rest()?)
+                        } else {
+                            self.expect(":")?;
+                            self.assign()?
+                        };
+                        v.push((String::from(OBJ_COMPUTED), Expr::Arr(alloc::vec![k, val])));
+                        if !self.eat(",") {
+                            break;
+                        }
+                        continue;
+                    }
                     let key = match self.next() {
                         Tok::Id(s) | Tok::Str(s) => s,
                         Tok::Num(n) => num_str(n),
@@ -762,6 +846,10 @@ impl Parser {
                         v.push((key, Expr::Fun(f)));
                     } else if self.eat(":") {
                         v.push((key, self.assign()?));
+                    } else if self.eat("=") {
+                        // namunadagi standart: {a = 1} = o
+                        let d = self.assign()?;
+                        v.push((key.clone(), Expr::Assign("=", Box::new(Expr::Id(key)), Box::new(d))));
                     } else {
                         v.push((key.clone(), Expr::Id(key)));
                     }
@@ -1363,7 +1451,10 @@ impl Engine {
                         Some(e) => self.eval(e, env, doc)?,
                         None => Value::Undef,
                     };
-                    env.borrow_mut().vars.push((n.clone(), v));
+                    match n {
+                        Expr::Id(n) => env.borrow_mut().vars.push((n.clone(), v)),
+                        p => self.bind(p, v, env, doc, true)?,
+                    }
                 }
             }
             Stmt::Expr(e) => {
@@ -1416,6 +1507,7 @@ impl Engine {
                 return Err(Ctl::Throw(v));
             }
             Stmt::Try(body, catch, fin) => self.exec_try(body, catch.as_ref(), fin, env, doc)?,
+            Stmt::Switch(d, cases) => self.exec_switch(d, cases, env, doc)?,
         }
         Ok(Value::Undef)
     }
@@ -1448,7 +1540,7 @@ impl Engine {
     }
 
     #[inline(never)]
-    fn exec_for_of(&mut self, n: &String, it: &Expr, body: &Stmt, of: bool, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+    fn exec_for_of(&mut self, n: &Expr, it: &Expr, body: &Stmt, of: bool, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
             let coll = self.eval(it, env, doc)?;
             let items: Vec<Value> = match (&coll, of) {
                 (Value::Arr(a), true) => a.borrow().clone(),
@@ -1460,7 +1552,7 @@ impl Engine {
             };
             for v in items {
                 let e2 = new_env(Some(env.clone()));
-                e2.borrow_mut().vars.push((n.clone(), v));
+                self.bind(n, v, &e2, doc, true)?;
                 match self.exec(body, &e2, doc) {
                     Err(Ctl::Brk) => break,
                     Err(Ctl::Cont) | Ok(_) => {}
@@ -1468,6 +1560,103 @@ impl Engine {
                 }
             }
         Ok(())
+    }
+
+    #[inline(never)]
+    fn exec_switch(&mut self, d: &Expr, cases: &[(Option<Expr>, Vec<Stmt>)], env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+        let v = self.eval(d, env, doc)?;
+        let mut start = None;
+        for (k, (t, _)) in cases.iter().enumerate() {
+            if let Some(t) = t {
+                if strict_eq(&v, &self.eval(t, env, doc)?) {
+                    start = Some(k);
+                    break;
+                }
+            }
+        }
+        let start = match start.or_else(|| cases.iter().position(|(t, _)| t.is_none())) {
+            Some(k) => k,
+            None => return Ok(()),
+        };
+        let e2 = new_env(Some(env.clone()));
+        for (_, body) in &cases[start..] {
+            match self.exec_block(body, &e2, doc) {
+                Err(Ctl::Brk) => break,
+                Err(e) => return Err(e),
+                Ok(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Namunaga qiymatni bog'laş (destrukturlaş). decl — yangi özgaruvçi e'lon qilinadi.
+    #[inline(never)]
+    fn bind(&mut self, p: &Expr, v: Value, env: &Env, doc: &mut Doc, decl: bool) -> Result<(), Ctl> {
+        match p {
+            Expr::Id(n) => {
+                if decl {
+                    env.borrow_mut().vars.push((n.clone(), v));
+                } else {
+                    self.set_var(env, n, v);
+                }
+                Ok(())
+            }
+            Expr::Undef => Ok(()), // [, b] dagi teşik
+            Expr::Assign("=", t, def) => {
+                let v = if matches!(v, Value::Undef) { self.eval(def, env, doc)? } else { v };
+                self.bind(t, v, env, doc, decl)
+            }
+            Expr::Arr(items) => {
+                let list: Vec<Value> = match &v {
+                    Value::Arr(a) => a.borrow().clone(),
+                    Value::Str(s) => s.chars().map(|c| Value::str(&c.to_string())).collect(),
+                    Value::Undef | Value::Null => return Err(err("Destrukturlaş: qiymat yöq (undefined)")),
+                    _ => Vec::new(),
+                };
+                for (k, item) in items.iter().enumerate() {
+                    if let Expr::Spread(rest) = item {
+                        let r = list.get(k..).map(|x| x.to_vec()).unwrap_or_default();
+                        return self.bind(rest, Value::Arr(Rc::new(RefCell::new(r))), env, doc, decl);
+                    }
+                    self.bind(item, list.get(k).cloned().unwrap_or(Value::Undef), env, doc, decl)?;
+                }
+                Ok(())
+            }
+            Expr::Obj(props) => {
+                if matches!(v, Value::Undef | Value::Null) {
+                    return Err(err("Destrukturlaş: qiymat yöq (undefined)"));
+                }
+                let mut used: Vec<String> = Vec::new();
+                for (k, pat) in props {
+                    if k == OBJ_SPREAD {
+                        let mut rest = Vec::new();
+                        if let Value::Obj(o) = &v {
+                            for (kk, vv) in o.borrow().iter() {
+                                if !used.iter().any(|u| u == kk) {
+                                    rest.push((kk.clone(), vv.clone()));
+                                }
+                            }
+                        }
+                        self.bind(pat, Value::Obj(Rc::new(RefCell::new(rest))), env, doc, decl)?;
+                        continue;
+                    }
+                    let (key, pat) = if k == OBJ_COMPUTED {
+                        match pat {
+                            Expr::Arr(kv) if kv.len() == 2 => (self.eval(&kv[0], env, doc)?.to_string(), &kv[1]),
+                            _ => return Err(err("notöğri namuna")),
+                        }
+                    } else {
+                        (k.clone(), pat)
+                    };
+                    let val = self.get(&v, &key, doc)?;
+                    used.push(key);
+                    self.bind(pat, val, env, doc, decl)?;
+                }
+                Ok(())
+            }
+            Expr::Mem(..) | Expr::Idx(..) if !decl => self.assign_to(p, v, env, doc),
+            _ => Err(err("notöğri namuna")),
+        }
     }
 
     #[inline(never)]
@@ -1500,11 +1689,18 @@ impl Engine {
                 let e = new_env(Some(cenv.clone()));
                 {
                     let mut b = e.borrow_mut();
-                    for (k, p) in def.params.iter().enumerate() {
-                        b.vars.push((p.clone(), args.get(k).cloned().unwrap_or(Value::Undef)));
-                    }
                     b.vars.push((String::from("this"), this));
                     b.vars.push((String::from("arguments"), Value::Arr(Rc::new(RefCell::new(args.clone())))));
+                }
+                for (k, p) in def.params.iter().enumerate() {
+                    match p {
+                        Expr::Id(n) => e.borrow_mut().vars.push((n.clone(), args.get(k).cloned().unwrap_or(Value::Undef))),
+                        Expr::Spread(rest) => {
+                            let r = args.get(k..).map(|x| x.to_vec()).unwrap_or_default();
+                            self.bind(rest, Value::Arr(Rc::new(RefCell::new(r))), &e, doc, true)?;
+                        }
+                        p => self.bind(p, args.get(k).cloned().unwrap_or(Value::Undef), &e, doc, true)?,
+                    }
                 }
                 let r = if let Some(x) = &def.expr {
                     self.eval(x, &e, doc)
@@ -1962,9 +2158,40 @@ impl Engine {
     #[inline(never)]
     fn eval_obj(&mut self, props: &[(String, Expr)], env: &Env, doc: &mut Doc) -> R {
         Ok({
-                let mut v = Vec::new();
+                let mut v: Vec<(String, Value)> = Vec::new();
+                fn put_kv(v: &mut Vec<(String, Value)>, k: String, x: Value) {
+                    match v.iter_mut().find(|(n, _)| *n == k) {
+                        Some(slot) => slot.1 = x,
+                        None => v.push((k, x)),
+                    }
+                }
                 for (k, x) in props {
-                    v.push((k.clone(), self.eval(x, env, doc)?));
+                    if k == OBJ_SPREAD {
+                        match self.eval(x, env, doc)? {
+                            Value::Obj(o) => {
+                                let src = o.borrow().clone();
+                                for (kk, vv) in src {
+                                    put_kv(&mut v, kk, vv);
+                                }
+                            }
+                            Value::Arr(a) => {
+                                let src = a.borrow().clone();
+                                for (i, vv) in src.into_iter().enumerate() {
+                                    put_kv(&mut v, num_str(i as f64), vv);
+                                }
+                            }
+                            _ => {}
+                        }
+                    } else if k == OBJ_COMPUTED {
+                        if let Expr::Arr(kv) = x {
+                            let key = self.eval(&kv[0], env, doc)?.to_string();
+                            let val = self.eval(&kv[1], env, doc)?;
+                            put_kv(&mut v, key, val);
+                        }
+                    } else {
+                        let val = self.eval(x, env, doc)?;
+                        put_kv(&mut v, k.clone(), val);
+                    }
                 }
                 Value::Obj(Rc::new(RefCell::new(v)))
         })
@@ -1993,6 +2220,20 @@ impl Engine {
     #[inline(never)]
     fn eval_assign(&mut self, op: &str, target: &Expr, rhs: &Expr, env: &Env, doc: &mut Doc) -> R {
         Ok({
+                if op == "??=" || op == "||=" || op == "&&=" {
+                    let old = self.eval(target, env, doc)?;
+                    let keep = match op {
+                        "??=" => !matches!(old, Value::Undef | Value::Null),
+                        "||=" => old.truthy(),
+                        _ => !old.truthy(),
+                    };
+                    if keep {
+                        return Ok(old);
+                    }
+                    let v = self.eval(rhs, env, doc)?;
+                    self.assign_to(target, v.clone(), env, doc)?;
+                    return Ok(v);
+                }
                 let mut v = self.eval(rhs, env, doc)?;
                 if op != "=" {
                     let old = self.eval(target, env, doc)?;
@@ -2098,6 +2339,7 @@ impl Engine {
                 let kv = self.eval(k, env, doc)?.to_string();
                 self.put(&ov, &kv, v, doc)
             }
+            Expr::Arr(_) | Expr::Obj(_) => self.bind(target, v, env, doc, false),
             _ => Err(err("notöğri tayinlaş")),
         }
     }
@@ -3328,7 +3570,18 @@ pub fn self_test_canvas() -> Result<usize, String> {
 }
 
 pub fn self_test() -> Result<usize, String> {
-    let cases: [(&str, &str); 19] = [
+    let cases: &[(&str, &str)] = &[
+        ("let [a, b = 5, ...r] = [1, undefined, 3, 4]; a + b + r.length", "8"),
+        ("let {x, y: z, w = 9, ...o} = {x: 1, y: 2, p: 3, q: 4}; x + z + w + Object.keys(o).join('')", "12pq"),
+        ("let a = 1, b = 2; [a, b] = [b, a]; '' + a + b", "21"),
+        ("function f(a, b = a * 2, ...c) { return a + b + c.length; } f(3) + f(1, 1, 7, 7)", "13"),
+        ("const g = ({n, m = 1}, [p]) => n * m + p; g({n: 4}, [6])", "10"),
+        ("let s = ''; for (const [k, v] of [['a', 1], ['b', 2]]) s += k + v; s", "a1b2"),
+        ("function t(x) { switch (x) { case 1: return 'bir'; case 2: case 3: return 'ikki'; default: return 'boşqa'; } } t(1) + t(3) + t(9)", "birikkiboşqa"),
+        ("let n = 0; switch ('b') { case 'a': n += 1; case 'b': n += 2; case 'c': n += 4; break; case 'd': n += 8; } n", "6"),
+        ("const k = 'nom'; const o = {[k + '1']: 5, ...{a: 1, nom1: 7}}; o.nom1 + o.a", "8"),
+        ("let a = null; a ??= 4; let b = 0; b ||= 6; let c = 1; c &&= 3; a + b + c", "13"),
+        ("let [, q] = 'xy'; const {length} = [1, 2, 3]; q + length", "y3"),
         ("async function f(x) { return x * 2; } let r = 0; f(21).then(v => { r = v; }); r", "0"),
         ("async function g() { const a = await Promise.resolve(5); const b = await new Promise(r => r(7)); return a + b; } let z = 0; g().then(v => { z = v; }); z", "0"),
         ("JSON.parse('{\"a\": [1, 2, {\"b\": \"x\"}], \"n\": -3.5}').a[2].b + JSON.parse('[1,2]').length", "x2"),
@@ -3350,7 +3603,7 @@ pub fn self_test() -> Result<usize, String> {
         ("[1, 2, 3, 4].filter(x => x % 2 == 0).reduce((s, x) => s + x, 0)", "6"),
     ];
     let mut n = 0;
-    for (code, want) in cases {
+    for &(code, want) in cases {
         let mut e = Engine::new();
         let mut doc = Doc::empty();
         // oxirgi ifoda qiymatini oliş uçun: __r = (…)

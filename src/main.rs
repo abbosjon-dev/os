@@ -699,7 +699,7 @@ fn self_tests() {
 
     // JavaScript interpretatori va HTML/CSS tahlilçisi
     match js::self_test() {
-        Ok(n) => println!("  [ok] JavaScript: {} ta sinov (funksiyalar, yopilmalar, massivlar, shablonlar); çaqiruv ~{} bayt stek", n, js::stack_per_call()),
+        Ok(n) => println!("  [ok] JavaScript: {} ta sinov (funksiyalar, yopilmalar, destrukturlaş, switch, shablonlar); çaqiruv ~{} bayt stek", n, js::stack_per_call()),
         Err(e) => panic!("JavaScript interpretatori yiqildi: {}", e),
     }
     match js::self_test_canvas() {
