@@ -620,6 +620,27 @@
       "title": "Bosqich yakuni: versiya 0.0.40",
       "detail": "verify.sh full, README moslik jadvali, Cargo.toml, malumot.json.",
       "status": "done"
+    },
+    {
+      "id": "T81",
+      "batch": 15,
+      "title": "CSS to'liq: filter, :is/:where, forma holatlari, tomonlama çegara, outline, clip-path",
+      "detail": "Rasm piksellariga filter, drop-shadow soya sifatida.",
+      "status": "done"
+    },
+    {
+      "id": "T82",
+      "batch": 15,
+      "title": "CSS: font-family, small-caps, text-indent, order, align-self, space-evenly, auto-fill grid",
+      "detail": "zamin://css4, [ok] CSS to'liq (18).",
+      "status": "done"
+    },
+    {
+      "id": "T83",
+      "batch": 15,
+      "title": "Bosqich yakuni: versiya 0.0.41",
+      "detail": "verify.sh full, README.",
+      "status": "in_progress"
     }
   ],
   "batch": 12,

@@ -86,6 +86,131 @@ pub struct Sty {
     // aspect-ratio (en / bo'y; 0 — yöq) va object-fit (0 — fill, 1 — contain, 2 — cover, 3 — none, 4 — scale-down)
     pub ar: f32,
     pub ofit: u8,
+    // Çegara tomonlari (bit0 — top, bit1 — right, bit2 — bottom, bit3 — left; 15 — hammasi), meros bölib ötmaydi
+    pub bside: u8,
+    pub mono: bool,          // font-family: monospace (meros)
+    pub tind: f32,           // text-indent: birinçi qator çekinişi, CSS px (meros)
+    pub filt: Option<Filt>,  // filter (meros bölib ötmaydi)
+    pub ord: i16,            // order (flex bolasi)
+    pub aself: u8,           // align-self: 0 — auto, 1 — center, 2 — end, 3 — start
+    pub gmin: f32,           // grid: repeat(auto-fill, minmax(Npx, 1fr)) — ustun eng kiçik eni (CSS px)
+}
+
+/// filter: rang özgartirişlari (CSS Filter Effects tartibida qöllanadi).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Filt {
+    pub gray: f32,
+    pub sepia: f32,
+    pub invert: f32,
+    pub bright: f32,
+    pub contrast: f32,
+    pub sat: f32,
+    pub op: f32,
+    pub hue: f32, // gradus
+}
+
+impl Filt {
+    pub const ID: Filt = Filt { gray: 0.0, sepia: 0.0, invert: 0.0, bright: 1.0, contrast: 1.0, sat: 1.0, op: 1.0, hue: 0.0 };
+    /// Bitta RGB rangga filterni qöllaydi.
+    pub fn apply(&self, c: u32) -> u32 {
+        let (mut r, mut g, mut b) = ((c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0);
+        // grayscale / saturate / sepia / hue-rotate — W3C matritsalari
+        let mat = |m: [f32; 9], r: f32, g: f32, b: f32| (m[0] * r + m[1] * g + m[2] * b, m[3] * r + m[4] * g + m[5] * b, m[6] * r + m[7] * g + m[8] * b);
+        if self.gray > 0.0 {
+            let a = 1.0 - self.gray.min(1.0);
+            (r, g, b) = mat([0.2126 + 0.7874 * a, 0.7152 - 0.7152 * a, 0.0722 - 0.0722 * a, 0.2126 - 0.2126 * a, 0.7152 + 0.2848 * a, 0.0722 - 0.0722 * a, 0.2126 - 0.2126 * a, 0.7152 - 0.7152 * a, 0.0722 + 0.9278 * a], r, g, b);
+        }
+        if self.sepia > 0.0 {
+            let a = 1.0 - self.sepia.min(1.0);
+            (r, g, b) = mat([0.393 + 0.607 * a, 0.769 - 0.769 * a, 0.189 - 0.189 * a, 0.349 - 0.349 * a, 0.686 + 0.314 * a, 0.168 - 0.168 * a, 0.272 - 0.272 * a, 0.534 - 0.534 * a, 0.131 + 0.869 * a], r, g, b);
+        }
+        if self.sat != 1.0 {
+            let a = self.sat.max(0.0);
+            (r, g, b) = mat([0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a, 0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a, 0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a], r, g, b);
+        }
+        if self.hue != 0.0 {
+            let a = self.hue * 0.017453292;
+            let (c, s) = (crate::image::vector::cos(a), crate::image::vector::sin(a));
+            (r, g, b) = mat(
+                [
+                    0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928,
+                    0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283,
+                    0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072,
+                ],
+                r, g, b,
+            );
+        }
+        if self.invert > 0.0 {
+            let a = self.invert.min(1.0);
+            let f = |x: f32| x * (1.0 - a) + (1.0 - x) * a;
+            (r, g, b) = (f(r), f(g), f(b));
+        }
+        if self.bright != 1.0 {
+            (r, g, b) = (r * self.bright, g * self.bright, b * self.bright);
+        }
+        if self.contrast != 1.0 {
+            let f = |x: f32| (x - 0.5) * self.contrast + 0.5;
+            (r, g, b) = (f(r), f(g), f(b));
+        }
+        let q = |x: f32| ((x.clamp(0.0, 1.0) * 255.0 + 0.5) as u32).min(255);
+        (q(r) << 16) | (q(g) << 8) | q(b)
+    }
+    pub fn is_color(&self) -> bool {
+        Filt { op: 1.0, ..*self } != Filt::ID
+    }
+}
+
+/// filter: "grayscale(1) brightness(120%) drop-shadow(…)" — rang qismi va (bölsa) drop-shadow (soya sifatida).
+pub fn parse_filter(v: &str, fs: f32) -> (Option<Filt>, Option<Shadow>) {
+    let low = v.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "none" {
+        return (None, None);
+    }
+    let mut f = Filt::ID;
+    let mut sh = None;
+    let mut rest = low.as_str();
+    let num = |a: &str, def: f32| -> f32 {
+        let a = a.trim();
+        if a.is_empty() {
+            return def;
+        }
+        match a.strip_suffix('%') {
+            Some(p) => parse_f(p).map(|x| x / 100.0).unwrap_or(def),
+            None => parse_f(a).unwrap_or(def),
+        }
+    };
+    while let Some(o) = rest.find('(') {
+        let name = rest[..o].trim();
+        // drop-shadow içida rgba(...) bölişi mumkin — qavslar muvozanati
+        let mut depth = 0;
+        let mut c = rest.len();
+        for (k, ch) in rest[o..].char_indices() {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+                if depth == 0 {
+                    c = o + k;
+                    break;
+                }
+            }
+        }
+        let a = &rest[o + 1..c.min(rest.len())];
+        match name {
+            "grayscale" => f.gray = num(a, 1.0),
+            "sepia" => f.sepia = num(a, 1.0),
+            "invert" => f.invert = num(a, 1.0),
+            "brightness" => f.bright *= num(a, 1.0),
+            "contrast" => f.contrast *= num(a, 1.0),
+            "saturate" => f.sat *= num(a, 1.0),
+            "opacity" => f.op *= num(a, 1.0),
+            "hue-rotate" => f.hue += parse_transform(&alloc::format!("rotate({})", a.trim()), fs).map(|t| t.rot).unwrap_or(0.0),
+            "drop-shadow" => sh = parse_shadow(a),
+            _ => {} // blur() va boşqalar — e'tiborsiz
+        }
+        rest = if c < rest.len() { &rest[c + 1..] } else { "" };
+    }
+    (if f == Filt::ID { None } else { Some(f) }, sh)
 }
 
 /// transform: siljiş (px yoki elementning öz ölçamidan foiz), masştab va burilş (gradus).
@@ -482,6 +607,7 @@ impl Sty {
             h: None, minh: None, lh: 0.0, tt: 0, ws: 0, ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, cw: 0.0, ib: false, valign: 0, invis: false,
             z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
             tsh: None, tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
+            bside: 15, mono: false, tind: 0.0, filt: None, ord: 0, aself: 0, gmin: 0.0,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -492,6 +618,7 @@ impl Sty {
             pos: 0, ins: [None; 4], float: 0, clear: 0, grad: None, shadow: None, h: None, minh: None,
             ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, ib: false, valign: 0, z: None, bbox: false,
             tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
+            bside: 15, filt: None, ord: 0, aself: 0, gmin: 0.0,
             ..*self
         }
     }
@@ -537,6 +664,7 @@ pub enum Pseudo {
     NthLastChild(i32, i32),
     NthOfType(i32, i32),    // :first-of-type = (0,1)
     Not(Vec<Compound>),
+    Is(Vec<Compound>, bool), // :is() / :where() (true — specificity 0)
 }
 
 #[derive(Clone)]
@@ -1058,6 +1186,34 @@ fn parse_compound(s: &str, depth: u8) -> Option<Compound> {
                     ("root", None) => c.root = true,
                     ("hover", None) => c.hover = true,
                     ("link" | "visited" | "any-link", None) => {}
+                    // Forma holatlari — atributlar orqali (statik holat)
+                    ("checked" | "disabled" | "required" | "selected" | "open", None) => c.attrs.push(AttrSel { name: name.clone(), op: 0, val: String::new(), ci: false }),
+                    ("enabled" | "optional" | "read-write", None) => {
+                        let an = String::from(match name.as_str() {
+                            "enabled" => "disabled",
+                            "optional" => "required",
+                            _ => "readonly",
+                        });
+                        let mut inner = Compound::default();
+                        inner.attrs.push(AttrSel { name: an, op: 0, val: String::new(), ci: false });
+                        c.pseudo.push(Pseudo::Not(alloc::vec![inner]));
+                    }
+                    ("read-only", None) => c.attrs.push(AttrSel { name: String::from("readonly"), op: 0, val: String::new(), ci: false }),
+                    ("is" | "where" | "matches" | "any" | "-webkit-any", Some(a)) => {
+                        let mut inner = Vec::new();
+                        for part in split_sel(a, b',') {
+                            let Some(toks) = split_chain(part.trim()) else { continue };
+                            if toks.len() == 1 {
+                                if let Some(x) = parse_compound(toks[0].0, depth + 1) {
+                                    inner.push(x);
+                                }
+                            }
+                        }
+                        if inner.is_empty() {
+                            return None;
+                        }
+                        c.pseudo.push(Pseudo::Is(inner, name == "where"));
+                    }
                     ("first-child", None) => c.pseudo.push(Pseudo::FirstChild),
                     ("last-child", None) => c.pseudo.push(Pseudo::LastChild),
                     ("only-child", None) => c.pseudo.push(Pseudo::OnlyChild),
@@ -1304,6 +1460,7 @@ fn pseudo_ok(p: &Pseudo, e: &ElRef, top: bool) -> bool {
             e.nth > 0 && e.prev.len() + 1 == e.nth as usize && nth_ok(*a, *b, 1 + e.prev.iter().filter(|s| s.tag == e.tag).count() as i32)
         }
         Pseudo::Not(list) => !list.iter().any(|x| compound_match(x, e, top)),
+        Pseudo::Is(list, _) => list.iter().any(|x| compound_match(x, e, top)),
     }
 }
 
@@ -1376,7 +1533,8 @@ fn spec_c(c: &Compound) -> u32 {
     let mut s = (ids << 20) + (cls << 10) + c.tag.is_some() as u32 + (c.pe != 0) as u32;
     for p in &c.pseudo {
         s += match p {
-            Pseudo::Not(l) => l.iter().map(spec_c).max().unwrap_or(0),
+            Pseudo::Not(l) | Pseudo::Is(l, false) => l.iter().map(spec_c).max().unwrap_or(0),
+            Pseudo::Is(_, true) => 0,
             _ => 1 << 10,
         };
     }
@@ -1397,7 +1555,7 @@ pub fn needs(rules: &[Rule]) -> (bool, bool, bool) {
             match p {
                 Pseudo::NthOfType(..) => n.1 = true,
                 Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::NthLastChild(..) => n.2 = true,
-                Pseudo::Not(l) => l.iter().for_each(|x| walk(x, n)),
+                Pseudo::Not(l) | Pseudo::Is(l, _) => l.iter().for_each(|x| walk(x, n)),
                 _ => {}
             }
         }
@@ -1897,6 +2055,15 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
             }
         }
         "grid-template-columns" => {
+            // repeat(auto-fill|auto-fit, minmax(200px, 1fr)) — ustunlar soni eni böyiça (maketda)
+            if let Some(r) = low.strip_prefix("repeat(").filter(|r| r.starts_with("auto-fill") || r.starts_with("auto-fit")) {
+                let inner = r.split_once(',').map(|x| x.1).unwrap_or("");
+                let first = inner.trim().trim_start_matches("minmax(").split(',').next().unwrap_or("").trim().trim_end_matches(')');
+                s.gmin = length(first, s.size).unwrap_or(200.0).clamp(20.0, 2000.0);
+                s.gcols = 1;
+                return;
+            }
+            s.gmin = 0.0;
             // repeat(3, 1fr) yoki "1fr 2fr 1fr" — ustunlar soni
             let n = if let Some(r) = low.strip_prefix("repeat(") {
                 r.split(',').next().and_then(|x| x.trim().parse::<u8>().ok()).unwrap_or(2)
@@ -1908,7 +2075,9 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         "justify-content" => {
             s.justify = match low.as_str() {
                 "center" => 1,
-                "space-between" | "space-around" | "space-evenly" => 2,
+                "space-between" => 2,
+                "space-around" => 4,
+                "space-evenly" => 5,
                 "flex-end" | "end" | "right" => 3,
                 _ => 0,
             }
@@ -1940,7 +2109,119 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 s.pad = -0.0;
             }
         }
-        "border" | "border-top" | "border-bottom" => {
+        "border-left" | "border-right" | "border-top" | "border-bottom" | "border-inline-start" | "border-inline-end" | "border-block-start" | "border-block-end" => {
+            // Bitta tomon: faqat şu tomon çiziladi (oldin butun çegara bölsa — u saqlanadi)
+            let bit = match prop {
+                "border-top" | "border-block-start" => 1,
+                "border-right" | "border-inline-end" => 2,
+                "border-bottom" | "border-block-end" => 4,
+                _ => 8,
+            };
+            let none = low == "none" || low == "0" || low.contains("hidden");
+            if none {
+                if s.bw > 0.0 {
+                    s.bside &= !bit;
+                    if s.bside == 0 {
+                        s.bw = 0.0;
+                        s.bside = 15;
+                    }
+                }
+                return;
+            }
+            let full = s.bw > 0.0 && s.bside == 15;
+            let mut w = None;
+            for t in low.split_whitespace() {
+                if let Some(c) = parse_color(t) {
+                    s.bc = Some(c);
+                } else if let Some(x) = length(t, s.size) {
+                    w = Some(x.clamp(0.0, 12.0));
+                }
+            }
+            if !full {
+                s.bside = if s.bw > 0.0 { s.bside | bit } else { bit };
+            }
+            s.bw = w.unwrap_or(if s.bw > 0.0 { s.bw } else { 3.0 }).max(if full { s.bw } else { 0.0 });
+            if s.bc.is_none() {
+                s.bc = Some(0x808080);
+            }
+        }
+        "border-left-color" | "border-right-color" | "border-top-color" | "border-bottom-color" => {
+            if let Some(c) = parse_color(&low) {
+                s.bc = Some(c);
+            }
+        }
+        "outline" => {
+            // outline joylaşuvga ta'sir qilmaydi — kengayuvçi soya sifatida çiziladi
+            if low == "none" || low == "0" {
+                return;
+            }
+            let (mut w, mut c) = (3.0f32, 0x101010u32);
+            for t in low.split_whitespace() {
+                if let Some(x) = parse_color(t) {
+                    c = x;
+                } else if let Some(x) = length(t, s.size) {
+                    w = x.clamp(0.0, 12.0);
+                } else if t == "thin" {
+                    w = 1.0;
+                } else if t == "thick" {
+                    w = 5.0;
+                }
+            }
+            if w > 0.0 && s.shadow.is_none() {
+                s.shadow = Some(Shadow { dx: 0.0, dy: 0.0, blur: 0.0, spread: w, color: c, alpha: 255 });
+            }
+        }
+        "filter" => {
+            let (f, sh) = parse_filter(&low, s.size);
+            s.filt = f;
+            if let (Some(sh), None) = (sh, s.shadow) {
+                s.shadow = Some(sh);
+            }
+        }
+        "clip-path" => {
+            // circle()/ellipse() — doira (radius 50%); inset(… round R) — burçak radiusi
+            let t = low.trim();
+            if t.starts_with("circle(") || t.starts_with("ellipse(") {
+                s.radius = [-50.0; 4];
+                if s.pad == 0.0 {
+                    s.pad = -0.0; // fonli quti eng kiçik ichki çekinişsiz — doira tekis qoladi
+                }
+            } else if let Some(r) = t.strip_prefix("inset(").and_then(|x| x.split("round").nth(1)) {
+                if let Some(v) = radius_val(r.trim().trim_end_matches(')').split_whitespace().next().unwrap_or(""), s.size) {
+                    s.radius = [v; 4];
+                }
+            }
+        }
+        "font-family" => {
+            let f = low.as_str();
+            s.mono = f.contains("monospace") || f.contains("mono") || f.contains("courier") || f.contains("consolas") || f.contains("menlo") || f.contains("monaco");
+        }
+        "font-variant" | "font-variant-caps" => {
+            if low.contains("small-caps") {
+                s.tt = 1;
+                s.size = (s.size * 0.85).max(6.0);
+            }
+        }
+        "text-indent" => {
+            if let Some(v) = lenp(low.split_whitespace().next().unwrap_or(""), s.size) {
+                s.tind = v.clamp(-200.0, 400.0);
+            }
+        }
+        "order" => {
+            if let Ok(v) = low.trim().parse::<i32>() {
+                s.ord = v.clamp(-999, 999) as i16;
+            }
+        }
+        "align-self" => {
+            s.aself = match low.trim() {
+                "center" => 1,
+                "flex-end" | "end" | "self-end" => 2,
+                "flex-start" | "start" | "self-start" => 3,
+                _ => 0,
+            }
+        }
+        "border" => {
+            s.bside = 15;
             if low == "none" || low == "0" {
                 s.bw = 0.0;
             } else {

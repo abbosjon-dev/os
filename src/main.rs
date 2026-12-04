@@ -779,6 +779,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] CSS3: transform, transition, animation + @keyframes, vaqt funksiyalari, @supports, flex-wrap, align-items, aspect-ratio, text-shadow ({} sinov)", n),
         Err(e) => panic!("CSS3 tekşiruvi yiqildi: {}", e),
     }
+    match gui::self_test_css4() {
+        Ok(n) => println!("  [ok] CSS to'liq: filter (grayscale/invert/brightness/hue-rotate/drop-shadow), :is/:where/:disabled, border-left, outline, font-family, small-caps, text-indent, order, auto-fill grid, space-evenly, align-self ({} sinov)", n),
+        Err(e) => panic!("CSS to'liq tekşiruvi yiqildi: {}", e),
+    }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
         Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),

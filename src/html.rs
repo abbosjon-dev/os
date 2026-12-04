@@ -133,6 +133,12 @@ pub struct Block {
     pub z: i16,                  // z-index qatlami (eng yaqin joylaşgan ajdodniki; 0 — oddiy oqim)
     pub fopt: u8,                // flex konteyner: bit0 — flex-wrap, bit1..2 — align-items (1 — center, 2 — end)
     pub fit: u8,                 // rasm: object-fit (css::Sty::ofit)
+    pub bside: u8,               // quti çegarasi tomonlari (css::Sty::bside)
+    pub tind: f32,               // text-indent (CSS px)
+    pub ford: i16,               // flex bolasi: order
+    pub fself: u8,               // flex bolasi: align-self
+    pub fgmin: f32,              // grid: auto-fill ustun eng kiçik eni (CSS px)
+    pub ifilt: Option<css::Filt>, // rasm: öz filter i
 }
 
 /// Konteyner (quti) xossalari: fon, çegara, padding, kenglik, chekinişlar, soya, alfa, relative siljiş.
@@ -154,6 +160,7 @@ pub struct Cbox {
     pub op: u8,
     pub dx: f32,
     pub dy: f32,
+    pub bside: u8,
 }
 
 impl Block {
@@ -161,7 +168,7 @@ impl Block {
     pub fn chain(&self) -> Vec<Cbox> {
         let mut v = self.outer.clone();
         if self.bgk != 0 {
-            v.push(Cbox { ser: self.bgk, bg: self.bg, pad: self.pad, bw: self.bw, bc: self.bc, radius: self.radius, grad: self.grad, shadow: self.shadow, maxw: self.maxw, wpx: self.wpx, center: self.center, mt: self.bmt, mb: self.bmb, op: self.bop, dx: self.bdx, dy: self.bdy });
+            v.push(Cbox { ser: self.bgk, bg: self.bg, pad: self.pad, bw: self.bw, bc: self.bc, radius: self.radius, grad: self.grad, shadow: self.shadow, maxw: self.maxw, wpx: self.wpx, center: self.center, mt: self.bmt, mb: self.bmb, op: self.bop, dx: self.bdx, dy: self.bdy, bside: self.bside });
         }
         v
     }
@@ -265,6 +272,7 @@ pub struct ElFx {
     pub ser: u32,
     pub ser_end: u32, // avlodlar seriyalari: ser..=ser_end (0 — hali yopilmagan)
     pub el_end: u16,  // avlod elementlar: el..=el_end
+    pub filt: Option<css::Filt>,
     pub tr: Option<css::Trans>,
     pub an: Option<css::Anim>,
     pub sticky: Option<f32>,
@@ -1401,6 +1409,14 @@ impl P {
             None => (0, 0, 0, 0.0, 0, 0, None, 0.0, 1, 0.0),
         };
         let fopt = self.stack.iter().rfind(|o| o.sty.flex == 1 || o.sty.flex == 3).map(|c| c.sty.fwrap as u8 | (c.sty.aitems.min(3) << 1)).unwrap_or(0);
+        // flex bolasi: order, align-self; grid konteyner: auto-fill eng kiçik eni
+        let fchild = match self.stack.iter().rposition(|o| o.sty.flex == 1 || o.sty.flex == 3) {
+            Some(k) => {
+                let (o, a) = self.stack.get(k + 1).map(|ch| (ch.sty.ord, ch.sty.aself)).unwrap_or((0, 0));
+                (o, a, self.stack[k].sty.gmin)
+            }
+            None => (0, 0, 0.0),
+        };
         // Quti: flex konteynerdan içkaridagisi (aks holda butun qator bitta qutiga tuşib qoladi)
         let fk = self.stack.iter().rposition(|o| o.sty.flex == 1 || o.sty.flex == 3).map(|k| k + 1).unwrap_or(0);
         // display: inline-block — eng yaqin flex konteyner içidagi eng taşqi inline-block ajdod
@@ -1503,7 +1519,7 @@ impl P {
                 if t.invis {
                     (t.bg, t.pad, t.bw, t.grad, t.shadow) = (None, t.pad + t.bw, 0.0, None, None);
                 }
-                Cbox { ser: c.serial, bg: t.bg, pad: t.pad, bw: t.bw, bc: t.bc, radius: t.radius, grad: t.grad, shadow: t.shadow, maxw: t.maxw, wpx: t.wpx, center: t.center, mt: t.mt, mb: t.mb, op, dx, dy }
+                Cbox { ser: c.serial, bg: t.bg, pad: t.pad, bw: t.bw, bc: t.bc, radius: t.radius, grad: t.grad, shadow: t.shadow, maxw: t.maxw, wpx: t.wpx, center: t.center, mt: t.mt, mb: t.mb, op, dx, dy, bside: t.bside }
             })
             .collect();
         Block {
@@ -1516,6 +1532,7 @@ impl P {
             oser, okind, ow, owpx, oins, pk, aser, rdx, rdy, bdx, bdy, clear: st.clear,
             hser, hmin, hfix, lh: line_factor(&st),
             ws: st.ws, clip, ellip, op, bop, outer, z, fopt, fit: 0,
+            bside: cs.bside, tind: st.tind, ford: fchild.0, fself: fchild.1, fgmin: fchild.2, ifilt: None,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -1564,6 +1581,7 @@ impl P {
                 }
             }
             blk.fit = st.ofit;
+            blk.ifilt = st.filt;
         }
     }
     /// `<iframe srcdoc>` (yoki yuklangan bir xil manbali `src`): ichki hujjat alohida — öz CSS i
@@ -1641,7 +1659,7 @@ impl P {
             b.hidden |= tmpl.hidden;
             if tmpl.flex != 0 {
                 // iframe ning özi flex/grid ustunida — ichki flex tekislanadi
-                (b.flex, b.fcol, b.fmode, b.fgap, b.gcols, b.fjust, b.fw, b.fgrow, b.rspan, b.fopt) = (tmpl.flex, tmpl.fcol, tmpl.fmode, tmpl.fgap, tmpl.gcols, tmpl.fjust, tmpl.fw, tmpl.fgrow, tmpl.rspan, tmpl.fopt);
+                (b.flex, b.fcol, b.fmode, b.fgap, b.gcols, b.fjust, b.fw, b.fgrow, b.rspan, b.fopt, b.ford, b.fself, b.fgmin) = (tmpl.flex, tmpl.fcol, tmpl.fmode, tmpl.fgap, tmpl.gcols, tmpl.fjust, tmpl.fw, tmpl.fgrow, tmpl.rspan, tmpl.fopt, tmpl.ford, tmpl.fself, tmpl.fgmin);
             } else {
                 (b.flex, b.fcol) = (sh(b.flex), sh(b.fcol));
             }
@@ -1767,7 +1785,7 @@ impl P {
             s = text_transform(&s, st.tt, prev);
         }
         let underline = st.underline.unwrap_or(false) && link.is_some();
-        b.spans.push(Span { text: s, link, bold: st.bold, code, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls, tsh: st.tsh });
+        b.spans.push(Span { text: s, link, bold: st.bold, code: code || st.mono, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls, tsh: st.tsh });
     }
     /// Forma maydonini ro'yxatga oladi. `el` — tayyor element (yöq bölsa id/onclick dan yaratiladi).
     fn add_input(&mut self, kind: u8, tag: &str, value: String, el: Option<u16>) -> u16 {
@@ -1970,10 +1988,10 @@ impl P {
             self.el()
         };
         // Effektli element: transform / transition / animation / sticky
-        if (st.tf.is_some() || st.tr.is_some() || st.an.is_some() || st.sticky) && self.doc.fx.len() < 4000 && name != "html" && name != "body" {
+        if (st.tf.is_some() || st.tr.is_some() || st.an.is_some() || st.sticky || st.filt.is_some()) && self.doc.fx.len() < 4000 && name != "html" && name != "body" {
             let v = FxV::of(&st);
             let sticky = if st.sticky { st.ins[0].or(Some(0.0)) } else { None };
-            self.doc.fx.push(ElFx { el, ser: self.serial + 1, ser_end: 0, el_end: el, tr: st.tr, an: st.an, sticky, from: v, to: v, t0: now_ms() });
+            self.doc.fx.push(ElFx { el, ser: self.serial + 1, ser_end: 0, el_end: el, filt: st.filt, tr: st.tr, an: st.an, sticky, from: v, to: v, t0: now_ms() });
             // şaffoflik effektda qöllanadi (animatsiya 0 dan boşlasa ham matn ranglari buzilmaydi)
             st.opacity = 1.0;
         }
@@ -3233,6 +3251,7 @@ pub fn plain(text: &str) -> Doc {
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
         ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0, fopt: 0, fit: 0,
+        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None,
     });
     d
 }
