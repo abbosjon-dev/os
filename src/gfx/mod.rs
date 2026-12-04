@@ -1475,3 +1475,78 @@ pub fn flush() {
 pub fn backend() -> &'static str {
     if gpu::present() { "virtio-gpu" } else if crate::drivers::fb::present() { "UEFI GOP" } else { "-" }
 }
+
+/// CSS background-image: rasm qutiga (bx, by — ekranda, manfiy bölişi mumkin; bw × bh) `tw × th` ölçamda,
+/// quti içidagi (ox, oy) siljişda çiziladi; `rep` — butun quti böyiça takrorlanadi.
+#[allow(clippy::too_many_arguments)]
+pub fn bg_image(bx: isize, by: isize, bw: usize, bh: usize, tw: usize, th: usize, ox: isize, oy: isize, rep: bool, iw: usize, ih: usize, px: &[u32]) {
+    if iw == 0 || ih == 0 || tw == 0 || th == 0 || bw == 0 || bh == 0 {
+        return;
+    }
+    let g = FB.lock();
+    let Some(f) = g.as_ref() else { return };
+    // körinadigan soha: quti ∩ qirqiş ∩ ekran
+    let x0 = bx.max(CLIP_X0.load(Ordering::Relaxed) as isize).max(0);
+    let y0 = by.max(CLIP_Y0.load(Ordering::Relaxed) as isize).max(0);
+    let x1 = (bx + bw as isize).min(CLIP_X1.load(Ordering::Relaxed).min(isize::MAX as usize) as isize).min(f.w as isize);
+    let y1 = (by + bh as isize).min(CLIP_Y1.load(Ordering::Relaxed).min(isize::MAX as usize) as isize).min(f.h as isize);
+    let (tw, th) = (tw as isize, th as isize);
+    for y in y0..y1 {
+        let mut ry = y - by - oy;
+        if rep {
+            ry = ry.rem_euclid(th);
+        } else if ry < 0 || ry >= th {
+            continue;
+        }
+        let row = (ry as usize * ih / th as usize).min(ih - 1) * iw;
+        for x in x0..x1 {
+            let mut rx = x - bx - ox;
+            if rep {
+                rx = rx.rem_euclid(tw);
+            } else if rx < 0 || rx >= tw {
+                continue;
+            }
+            if let Some(&c) = px.get(row + (rx as usize * iw / tw as usize).min(iw - 1)) {
+                put(f, x as usize, y as usize, c);
+            }
+        }
+    }
+}
+
+/// border-style: dashed (1) / dotted (2) — quti çegarasi uzuq çiziqlar bilan (yuqori çap burçak manfiy bölişi mumkin).
+pub fn dash_border(bx: isize, by: isize, w: usize, h: usize, bw: usize, c: Color, style: u8, sides: u8) {
+    let bw = bw.max(1) as isize;
+    let (on, off) = if style == 2 { (bw, bw) } else { (bw * 3, bw * 2) };
+    let g = FB.lock();
+    let Some(f) = g.as_ref() else { return };
+    let dot = |x: isize, y: isize, sw: isize, sh: isize| {
+        for yy in y.max(0)..(y + sh).max(0) {
+            for xx in x.max(0)..(x + sw).max(0) {
+                put(f, xx as usize, yy as usize, c);
+            }
+        }
+    };
+    let (w, h) = (w as isize, h as isize);
+    let mut t = 0;
+    while t < w {
+        let l = on.min(w - t);
+        if sides & 1 != 0 {
+            dot(bx + t, by, l, bw);
+        }
+        if sides & 4 != 0 {
+            dot(bx + t, by + h - bw, l, bw);
+        }
+        t += on + off;
+    }
+    let mut t = 0;
+    while t < h {
+        let l = on.min(h - t);
+        if sides & 8 != 0 {
+            dot(bx, by + t, bw, l);
+        }
+        if sides & 2 != 0 {
+            dot(bx + w - bw, by + t, bw, l);
+        }
+        t += on + off;
+    }
+}

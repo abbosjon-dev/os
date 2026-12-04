@@ -783,6 +783,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] CSS to'liq: filter (grayscale/invert/brightness/hue-rotate/drop-shadow), :is/:where/:disabled, border-left, outline, font-family, small-caps, text-indent, order, auto-fill grid, space-evenly, align-self ({} sinov)", n),
         Err(e) => panic!("CSS to'liq tekşiruvi yiqildi: {}", e),
     }
+    match gui::self_test_css5() {
+        Ok(n) => println!("  [ok] CSS quti: padding V H, margin-left/right, background-image (cover/contain/position/repeat), dashed/dotted, counter(), grid span, :has(), :focus/:focus-within, blur ({} sinov)", n),
+        Err(e) => panic!("CSS quti tekşiruvi yiqildi: {}", e),
+    }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
         Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),

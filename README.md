@@ -222,8 +222,8 @@ Quyidagi jadval — hozirgi holat (har versiyada yangilanadi).
 | Soha | Qo'llanadi | Hali yo'q |
 |---|---|---|
 | **HTML** | Barcha HTML5 teglari (shu jumladan `dialog`, `ruby/rt/rp`, `bdo/bdi`, `output`, `hgroup`, `search`, `datalist`, `track/param`) va eskirganlari (`center`, `font`, `marquee`, `nobr`, `xmp/listing/plaintext`, `frameset/frame`, `acronym`, `strike`, `tt`, `dir`), maxsus elementlar (`<my-widget>`), ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar, `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1. **"Iflos" HTML**: HTML5 nazarda tutilgan yopilishlar (`<td>`, `<tr>`, `<li>`, `<dt>/<dd>`, `<p>`, sarlavhalar, `<a>`), noto'g'ri ichma-ichlik, matndagi `<`, atribut ichidagi `>`, katta harfli teglar, qo'shtirnoqsiz atributlar, nuqta-vergulsiz `&amp`, BOM | `<video>` ijrosi (faqat poster), `<template>` mazmuni, shadow DOM, `marquee` harakati |
-| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, **`:is()`, `:where()`**, **`:checked`, `:disabled/:enabled`, `:required/:optional`, `:read-only`**, `:hover`, `::before/::after`, `@media`, `@import`, `@supports`, `@layer`, `@container` (ichidagi qoidalar qo'llanadi), `@keyframes` | `:has()`, `:focus`/`:active` (holat), `:last-of-type`, `:empty`, `::placeholder`, `@container` shartlari |
-| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/sticky), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, `transform`, `transition`, `animation` + `@keyframes`, `flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, **`filter`** (grayscale/sepia/invert/brightness/contrast/saturate/hue-rotate/opacity/drop-shadow, rasmlarga ham), **`border-left/right/top/bottom`**, **`outline`**, **`font-family`** (monospace), **`font-variant: small-caps`**, **`text-indent`**, **`order`**, **`align-self`**, **`justify-content: space-around/evenly`**, **`repeat(auto-fill, minmax())`**, **`clip-path: circle()/inset(round)`** | `@font-face` (veb shriftlar — TTF/WOFF2 rasterizatori kerak), `background-image: url()`, `counter()`, `padding`/`margin` har tomonga alohida, `border-style: dashed/dotted`, `filter: blur()`, `backdrop-filter`, matn burilishi va `skew`, 3D, `grid-column: span`, `column-count` |
+| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, **`:is()`, `:where()`**, **`:checked`, `:disabled/:enabled`, `:required/:optional`, `:read-only`**, `:hover`, **`:has()`**, **`:focus`, `:focus-visible`, `:focus-within`**, `::before/::after`, `@media`, `@import`, `@supports`, `@layer`, `@container` (ichidagi qoidalar qo'llanadi), `@keyframes` | `:active` (holat), `:last-of-type`, `:empty`, `::placeholder`, `@container` shartlari |
+| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/sticky), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, `transform`, `transition`, `animation` + `@keyframes`, `flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, **`filter`** (grayscale/sepia/invert/brightness/contrast/saturate/hue-rotate/opacity/drop-shadow, rasmlarga ham), **`border-left/right/top/bottom`**, **`outline`**, **`font-family`** (monospace), **`font-variant: small-caps`**, **`text-indent`**, **`order`**, **`align-self`**, **`justify-content: space-around/evenly`**, **`repeat(auto-fill, minmax())`**, **`clip-path: circle()/inset(round)`**, **`padding`/`margin` 2–4 qiymatli**, **`background-image: url()`** (size/position/repeat), **`border-style: dashed/dotted`**, **`counter()`**, **`grid-column: span`**, **`filter: blur()`** | `@font-face` (veb shriftlar — TTF/WOFF2 rasterizatori kerak), `backdrop-filter`, matn burilishi va `skew`, 3D, `column-count`, `grid-row` span |
 | **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await` | generatorlar (`function*`, `yield`), `Symbol`/iteratorlar protokoli, yorliqli `break`, `Proxy`, `BigInt`, modullar (`import/export`) |
 | **JS kutubxonasi** | `Array` (map/filter/reduce/sort/find/…/`Array.from`), `String` (jumladan `match/matchAll/replace/split` RegExp bilan, `at`, `padStart`), **`RegExp`** (o'z dvigatelimiz), **`Map/Set`**, `Math`, `Date`, `JSON`, `Promise` (`then`, `async/await`), `URLSearchParams`, `encodeURIComponent` | `Intl`, `WeakRef`, typed arrays, `structuredClone` |
 | **DOM va Web API** | `getElementById/querySelector(All)`, `textContent/innerHTML/innerText` (jadval qismlari ham), `style.*`, `classList`, `createElement/appendChild`, `onclick/addEventListener`, `setTimeout/setInterval`, `fetch` (GET/POST), `localStorage`, `console`, `alert`, `<canvas>` 2D | `XMLHttpRequest`, `requestAnimationFrame`, klaviatura hodisalari (`keydown`), `removeChild`, `dataset`, WebSocket |
@@ -276,6 +276,27 @@ CSS bir bosqichda to'ldirildi:
 - **Flex/grid**: `order`, `align-self`, `justify-content: space-around/space-evenly`,
   `grid-template-columns: repeat(auto-fill|auto-fit, minmax(160px, 1fr))` — ustunlar soni eniga qarab.
 - Yuklanishda `[ok] CSS to'liq` self-testi (18 holat).
+
+### Brauzer: CSS — quti modeli, fon rasmi, hisoblagichlar, `:has()` (`zamin://css5`)
+
+| `padding V H`, `margin`, `background-image` (repeat / cover) | `dashed/dotted`, `counter()`, grid `span` | `:has(img)`, `:focus-within`, `filter: blur` |
+|---|---|---|
+| ![CSS quti va fon rasmi](docs/web-css5.png) | ![CSS hisoblagich va grid span](docs/web-css5-2.png) | ![CSS :has va focus](docs/web-css5-3.png) |
+
+- **Quti modeli**: `padding: V H [B [L]]` — vertikal va gorizontal chekinish alohida
+  (`padding-top/bottom/left/right` ham); `margin: V H [B [L]]`, `margin-left/right` — quti siljiydi va torayadi.
+- **`background-image: url()`** (va `background` qisqa yozuvida): `background-size` (`cover`, `contain`,
+  px, %), `background-position` (kalit so'zlar), `background-repeat`; rasm sahifa bilan birga yuklanadi
+  (`data:` URI ham), SVG plitkalar tabiiy o'lchamida takrorlanadi.
+- **`border-style: dashed / dotted`** (va `border: 2px dashed …`).
+- **CSS hisoblagichlari**: `counter-reset`, `counter-increment` (qiymat bilan), `counter()` /
+  `counters()` `::before/::after` ichida, uslublar (`decimal`, `upper-roman`, `lower-alpha`…).
+- **Grid**: `grid-column: span N`, `grid-column: 1 / -1` (butun qator), `grid-area`.
+- **Selektorlar**: `:has()` (avlod va `> bola`), `:focus`, `:focus-visible`, `:focus-within`
+  (forma maydoni fokusda — konteyner foni va chegarasi o'zgaradi).
+- **`filter: blur()`** rasmlarga (ikki o'tishli quti xiralashi).
+- CSS deklaratsiyalari endi `;` ni qavs va qo'shtirnoq ichida bo'lmaydi (`url("data:image/svg+xml;base64,…")`).
+- Yuklanishda `[ok] CSS quti` self-testi (25 holat).
 
 ### Brauzer: HTML bardoshi va kamdan-kam teglar (`zamin://html2`)
 
@@ -2064,7 +2085,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.41**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.42**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2226,5 +2247,8 @@ bosqiç (etap) yakunlanganda kötariladi.
   (`:checked`, `:disabled`…), tomonlama chegaralar, `outline`, `clip-path`, `font-family: monospace`,
   `small-caps`, `text-indent`, `order`, `align-self`, `space-around/evenly`, auto-fill grid;
   `zamin://css4` sahifasi, 18 holatli `[ok] CSS to'liq` self-testi.
+- 0.0.42 — **CSS 3-bosqich**: `padding/margin` 2–4 qiymatli, `background-image` (size/position/repeat),
+  `dashed/dotted`, CSS hisoblagichlari (`counter()`), grid `span`, `:has()`, `:focus/:focus-within`,
+  `filter: blur`; `zamin://css5` sahifasi, 25 holatli `[ok] CSS quti` self-testi.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.

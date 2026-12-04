@@ -139,6 +139,8 @@ pub struct Block {
     pub fself: u8,               // flex bolasi: align-self
     pub fgmin: f32,              // grid: auto-fill ustun eng kiçik eni (CSS px)
     pub ifilt: Option<css::Filt>, // rasm: öz filter i
+    pub bx: css::BoxX,           // quti: vertikal padding, margin-left/right, fon rasmi, çegara uslubi
+    pub fspan: u8,               // grid bolasi: grid-column span (255 — butun qator)
 }
 
 /// Konteyner (quti) xossalari: fon, çegara, padding, kenglik, chekinişlar, soya, alfa, relative siljiş.
@@ -161,6 +163,7 @@ pub struct Cbox {
     pub dx: f32,
     pub dy: f32,
     pub bside: u8,
+    pub bx: css::BoxX,
 }
 
 impl Block {
@@ -168,7 +171,7 @@ impl Block {
     pub fn chain(&self) -> Vec<Cbox> {
         let mut v = self.outer.clone();
         if self.bgk != 0 {
-            v.push(Cbox { ser: self.bgk, bg: self.bg, pad: self.pad, bw: self.bw, bc: self.bc, radius: self.radius, grad: self.grad, shadow: self.shadow, maxw: self.maxw, wpx: self.wpx, center: self.center, mt: self.bmt, mb: self.bmb, op: self.bop, dx: self.bdx, dy: self.bdy, bside: self.bside });
+            v.push(Cbox { ser: self.bgk, bg: self.bg, pad: self.pad, bw: self.bw, bc: self.bc, radius: self.radius, grad: self.grad, shadow: self.shadow, maxw: self.maxw, wpx: self.wpx, center: self.center, mt: self.bmt, mb: self.bmb, op: self.bop, dx: self.bdx, dy: self.bdy, bside: self.bside, bx: self.bx });
         }
         v
     }
@@ -224,6 +227,7 @@ pub struct ElInfo {
     pub attrs: Vec<(String, String)>, // [atribut] tanlagiçlari uçun (faqat ular bölsa to'ldiriladi)
     pub nth: u32,          // aka-ukalar orasidagi tartib raqami (1 dan; 0 — nomaʼlum)
     pub after: u32,        // keyingi aka-ukalar soni
+    pub ser: u32,          // element seriyasi (quti fonlari uçun; 0 — nomaʼlum)
 }
 
 #[derive(Clone)]
@@ -254,6 +258,8 @@ pub struct Doc {
     pub canvases: Vec<crate::canvas::Canvas>, // <canvas> buferlari (src = "canvas:N")
     pub fx: Vec<ElFx>,  // transform / transition / animation / sticky li elementlar
     pub kf: Vec<Kf>,    // @keyframes
+    pub bgurls: Vec<String>, // CSS background-image manzillari (yuklanadi)
+    pub focused: u16,   // :focus — fokusdagi element (NO_EL — yöq)
 }
 
 /// Effekt holati: transform, şaffoflik, rang, fon.
@@ -295,6 +301,28 @@ pub struct KfFrame {
 pub struct Kf {
     pub name: u64,
     pub frames: Vec<KfFrame>,
+}
+
+/// counter() joy belgilarini hisoblagiç qiymatlari bilan almaştiradi.
+fn fill_counters(t: &str, m: &BTreeMap<u64, i32>) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find('\u{E000}') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + '\u{E000}'.len_utf8()..];
+        let Some(e) = after.find('\u{E001}') else { break };
+        let body = &after[..e];
+        let (h, st) = body.split_once(':').unwrap_or((body, "1"));
+        let n = u64::from_str_radix(h, 16).ok().and_then(|h| m.get(&h).copied()).unwrap_or(0);
+        match st.chars().next().unwrap_or('1') {
+            '-' => {}
+            '1' => out.push_str(&alloc::format!("{}", n)),
+            c => out.push_str(list_marker(n, c).trim_end_matches('.')),
+        }
+        rest = &after[e + '\u{E001}'.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Animatsiya / transition boşlanişidan beri vaqt uçun soat (ms).
@@ -375,7 +403,7 @@ pub const NO_EL: u16 = u16::MAX;
 
 impl Doc {
     pub fn empty() -> Doc {
-        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new() }
+        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL }
     }
     /// <details> ni oçadi / yopadi.
     pub fn toggle_details(&mut self, d: u16) {
@@ -708,9 +736,29 @@ impl Doc {
                 v
             })
             .collect();
+        // :has() — zanjirdagi har element uçun avlodlar (faqat qoidalarda :has bölsa)
+        let want_desc = css::has_has(&self.rules);
+        let descs: Vec<Vec<(ElRef, bool)>> = ch
+            .iter()
+            .map(|&k| {
+                if !want_desc {
+                    return Vec::new();
+                }
+                let mut v = Vec::new();
+                let mut j = k + 1;
+                while j < self.elems.len() && v.len() < 800 && self.within(j as u16, k as u16) {
+                    let e = &self.elems[j];
+                    v.push((ElRef { tag: &e.tag, id: &e.id, classes: &e.classes, attrs: &e.attrs, ..ElRef::default() }, e.parent as usize == k));
+                    j += 1;
+                }
+                v
+            })
+            .collect();
+        let foc = self.focused;
         for (ci, &k) in ch.iter().enumerate() {
             let info = &self.elems[k];
-            let me = ElRef { tag: &info.tag, id: &info.id, classes: &info.classes, hover: self.hovered.contains(&(k as u16)), attrs: &info.attrs, nth: info.nth, after: info.after, prev: &prevs[ci] };
+            let focus = if foc == NO_EL { 0 } else if foc as usize == k { 3 } else if self.within(foc, k as u16) { 2 } else { 0 };
+            let me = ElRef { tag: &info.tag, id: &info.id, classes: &info.classes, hover: self.hovered.contains(&(k as u16)), attrs: &info.attrs, nth: info.nth, after: info.after, prev: &prevs[ci], focus, desc: &descs[ci] };
             let inline = if info.style.is_empty() { None } else { Some(info.style.as_str()) };
             let (st, v) = css::compute_v(&parent, &pvars, &self.rules, &me, &anc, inline);
             if k == el {
@@ -724,6 +772,58 @@ impl Doc {
     }
     /// Siçqonça `el` ustida (NO_EL — hech narsa): :hover qoidalari tegişli elementlarga qayta qöllanadi.
     /// Qaytaradi: nimadir özgardimi.
+    /// :has() — tahlildan keyin (avlodlar ma'lum): tegişli elementlar qayta uslublanadi.
+    pub fn apply_has(&mut self) {
+        if !css::has_has(&self.rules) {
+            return;
+        }
+        let n = self.elems.len().min(6000);
+        let mut todo: Vec<usize> = Vec::new();
+        for k in 0..n {
+            let e = &self.elems[k];
+            let (own, kids) = css::has_target(&self.rules, &e.tag, &e.id, &e.classes);
+            if own && !todo.contains(&k) {
+                todo.push(k);
+            }
+            if kids {
+                let mut j = k + 1;
+                while j < n && self.within(j as u16, k as u16) {
+                    if !todo.contains(&j) {
+                        todo.push(j);
+                    }
+                    j += 1;
+                }
+            }
+        }
+        for k in todo.into_iter().take(3000) {
+            self.restyle(k);
+        }
+    }
+    /// Fokus (forma maydoni) özgardi: :focus / :focus-within qoidalari qayta qöllanadi.
+    pub fn set_focus(&mut self, el: u16) -> bool {
+        if el == self.focused {
+            return false;
+        }
+        let old = self.focused;
+        self.focused = el;
+        if !css::has_focus(&self.rules) {
+            return false;
+        }
+        let mut todo: Vec<usize> = Vec::new();
+        for e in [old, el] {
+            if e != NO_EL && (e as usize) < self.elems.len() {
+                for k in self.chain(e as usize) {
+                    if !todo.contains(&k) {
+                        todo.push(k);
+                    }
+                }
+            }
+        }
+        for k in todo {
+            self.restyle(k);
+        }
+        true
+    }
     pub fn set_hover(&mut self, el: u16) -> bool {
         let new: Vec<u16> = if el == NO_EL { Vec::new() } else { self.chain(el as usize).into_iter().map(|k| k as u16).collect() };
         if new == self.hovered {
@@ -821,6 +921,32 @@ impl Doc {
                         sp.fx &= !FX_INVIS;
                     }
                 }
+            }
+        }
+        // Element qutisi (fon, çegara rangi): uning içidagi bloklarda (:focus-within, :has …)
+        let ser = self.elems[el].ser;
+        if ser != 0 {
+            for b in self.blocks.iter_mut() {
+                if b.bgk == ser {
+                    b.bg = st.bg;
+                    if st.bc.is_some() {
+                        b.bc = st.bc;
+                    }
+                }
+                for c in b.outer.iter_mut().filter(|c| c.ser == ser) {
+                    c.bg = st.bg;
+                    if st.bc.is_some() {
+                        c.bc = st.bc;
+                    }
+                }
+            }
+        }
+        // Forma maydoni ranglari (:focus, input:hover …)
+        if let Some(inp) = self.inputs.iter_mut().find(|i| i.el == e && matches!(i.kind, 0 | 3)) {
+            inp.bg = st.bg;
+            inp.bc = st.bc.filter(|_| st.bw > 0.0);
+            if st.color.is_some() {
+                inp.fg = st.color;
             }
         }
         // Yaşiriş butun avlod bloklariga
@@ -1292,6 +1418,8 @@ struct TGrid {
 }
 
 struct P {
+    counters: BTreeMap<u64, i32>, // CSS hisoblagiçlari (counter-reset / counter-increment)
+    dynb: bool,                   // :hover / :focus qoidalari fon/çegara beradi
     doc: Doc,
     rules: Vec<Rule>,
     stack: Vec<Open>,
@@ -1355,10 +1483,10 @@ impl P {
             .stack
             .iter()
             .enumerate()
-            .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k] })
+            .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k], focus: 0, desc: &[] })
             .collect();
         let after = if self.need.2 { self.next_after } else { u32::MAX };
-        let me = ElRef { tag: name, id, classes, hover: false, attrs, nth: self.kids_of(n).len() as u32 + 1, after, prev: &prevs[n] };
+        let me = ElRef { tag: name, id, classes, hover: false, attrs, nth: self.kids_of(n).len() as u32 + 1, after, prev: &prevs[n], focus: 0, desc: &[] };
         css::compute_v(parent, vars, &self.rules, &me, &anc, style)
     }
     fn top_vars(&self) -> css::Vars {
@@ -1412,10 +1540,10 @@ impl P {
         // flex bolasi: order, align-self; grid konteyner: auto-fill eng kiçik eni
         let fchild = match self.stack.iter().rposition(|o| o.sty.flex == 1 || o.sty.flex == 3) {
             Some(k) => {
-                let (o, a) = self.stack.get(k + 1).map(|ch| (ch.sty.ord, ch.sty.aself)).unwrap_or((0, 0));
-                (o, a, self.stack[k].sty.gmin)
+                let (o, a, sp) = self.stack.get(k + 1).map(|ch| (ch.sty.ord, ch.sty.aself, ch.sty.gspan)).unwrap_or((0, 0, 0));
+                (o, a, self.stack[k].sty.gmin, sp)
             }
-            None => (0, 0, 0.0),
+            None => (0, 0, 0.0, 0),
         };
         // Quti: flex konteynerdan içkaridagisi (aks holda butun qator bitta qutiga tuşib qoladi)
         let fk = self.stack.iter().rposition(|o| o.sty.flex == 1 || o.sty.flex == 3).map(|k| k + 1).unwrap_or(0);
@@ -1441,6 +1569,8 @@ impl P {
         // visibility: hidden quti — joyi (padding + çegara) qoladi, fon / çegara / soya çizilmaydi
         let bg = if cs.invis { None } else { bg };
         if cs.invis {
+            cs.bx.bgimg = None;
+            cs.bx.padv = cs.bx.padv.map(|v| v + cs.bw);
             (cs.pad, cs.bw, cs.grad, cs.shadow) = (cs.pad + cs.bw, 0.0, None, None);
         }
         // taşqi quti ajdodlar (eng yaqin qutidan taşqarida, şu flex ustuni içida)
@@ -1518,8 +1648,10 @@ impl P {
                 let mut t = c.sty;
                 if t.invis {
                     (t.bg, t.pad, t.bw, t.grad, t.shadow) = (None, t.pad + t.bw, 0.0, None, None);
+                    t.bx.bgimg = None;
+                    t.bx.padv = t.bx.padv.map(|v| v + c.sty.bw);
                 }
-                Cbox { ser: c.serial, bg: t.bg, pad: t.pad, bw: t.bw, bc: t.bc, radius: t.radius, grad: t.grad, shadow: t.shadow, maxw: t.maxw, wpx: t.wpx, center: t.center, mt: t.mt, mb: t.mb, op, dx, dy, bside: t.bside }
+                Cbox { ser: c.serial, bg: t.bg, pad: t.pad, bw: t.bw, bc: t.bc, radius: t.radius, grad: t.grad, shadow: t.shadow, maxw: t.maxw, wpx: t.wpx, center: t.center, mt: t.mt, mb: t.mb, op, dx, dy, bside: t.bside, bx: t.bx }
             })
             .collect();
         Block {
@@ -1533,6 +1665,7 @@ impl P {
             hser, hmin, hfix, lh: line_factor(&st),
             ws: st.ws, clip, ellip, op, bop, outer, z, fopt, fit: 0,
             bside: cs.bside, tind: st.tind, ford: fchild.0, fself: fchild.1, fgmin: fchild.2, ifilt: None,
+            bx: cs.bx, fspan: fchild.3,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -1615,7 +1748,7 @@ impl P {
             const KEEP: [&str; 5] = ["input", "textarea", "select", "button", "label"];
             let tag = if KEEP.contains(&e.tag.as_str()) { e.tag.clone() } else { String::from("#frame") };
             if keep {
-                self.doc.elems.push(ElInfo { id: String::new(), tag, onclick: None, classes: Vec::new(), parent: remap(e.parent), label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX });
+                self.doc.elems.push(ElInfo { id: String::new(), tag, onclick: None, classes: Vec::new(), parent: remap(e.parent), label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0 });
             }
         }
         let ioff = self.doc.inputs.len() as u16;
@@ -1795,7 +1928,7 @@ impl P {
             let classes: Vec<String> = attr(tag, "class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default();
             let parent = self.el();
             let attrs = if self.need.0 { all_attrs(tag) } else { Vec::new() };
-            self.doc.elems.push(ElInfo { id, tag: String::from("input"), onclick, classes, parent, label_for: String::new(), style: attr(tag, "style").unwrap_or_default(), attrs, nth: 0, after: u32::MAX });
+            self.doc.elems.push(ElInfo { id, tag: String::from("input"), onclick, classes, parent, label_for: String::new(), style: attr(tag, "style").unwrap_or_default(), attrs, nth: 0, after: u32::MAX, ser: 0 });
             (self.doc.elems.len() - 1) as u16
         });
         let size = attr(tag, "size").and_then(|v| v.parse().ok()).unwrap_or(if kind == 0 || kind == 3 { 20 } else { 0 });
@@ -1982,11 +2115,21 @@ impl P {
         // Har bir element ro'yxatga olinadi (JS: querySelectorAll, classList, hodisalar qalqişi)
         let el = if self.doc.elems.len() < 60_000 {
             let label_for = if name == "label" { attr(tag, "for").unwrap_or_default() } else { String::new() };
-            self.doc.elems.push(ElInfo { id: id.clone(), tag: String::from(name), onclick, classes: classes.clone(), parent: self.el(), label_for, style: attr(tag, "style").unwrap_or_default(), attrs: attrs.clone(), nth: 0, after: u32::MAX });
+            self.doc.elems.push(ElInfo { id: id.clone(), tag: String::from(name), onclick, classes: classes.clone(), parent: self.el(), label_for, style: attr(tag, "style").unwrap_or_default(), attrs: attrs.clone(), nth: 0, after: u32::MAX, ser: self.serial + 1 });
             (self.doc.elems.len() - 1) as u16
         } else {
             self.el()
         };
+        // :hover / :focus da fon oladigan blok element — quti oldindan (fonsiz) oçiladi
+        if self.dynb && !st.is_box() && !st.ib && (st.block == Some(true) || st.block.is_none() && matches!(name, "div" | "section" | "article" | "form" | "fieldset" | "aside" | "nav" | "header" | "footer" | "main" | "label")) && css::dyn_box(&self.rules, name, &id, &classes) {
+            st.bx.hot = true;
+        }
+        // CSS hisoblagiçlari
+        self.bump_counters(&st);
+        // background-image: url(...) — manzil qoidalardan topilib, yuklaş ro'yxatiga
+        if let Some(bi) = st.bx.bgimg {
+            self.note_bg_url(bi.url, attr(tag, "style").as_deref());
+        }
         // Effektli element: transform / transition / animation / sticky
         if (st.tf.is_some() || st.tr.is_some() || st.an.is_some() || st.sticky || st.filt.is_some()) && self.doc.fx.len() < 4000 && name != "html" && name != "body" {
             let v = FxV::of(&st);
@@ -2040,7 +2183,7 @@ impl P {
                 .stack
                 .iter()
                 .enumerate()
-                .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k] })
+                .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k], focus: 0, desc: &[] })
                 .collect();
             let o = &self.stack[n];
             css::compute_pseudo(&o.sty, &o.vars, &self.rules, &refs[n], &refs[..n], which)
@@ -2057,6 +2200,8 @@ impl P {
         self.serial += 1;
         let (el, vars, nb) = (self.el(), self.top_vars(), self.doc.blocks.len());
         self.stack.push(Open { tag: tag.clone(), id: String::new(), classes: Vec::new(), sty: st, el, link: None, serial: self.serial, input: NO_EL, rspan: 1, nb, vars, attrs: Vec::new(), nth: 0, after: u32::MAX, kids: Vec::new() });
+        self.bump_counters(&st);
+        let text = if text.contains('\u{E000}') { fill_counters(&text, &self.counters) } else { text };
         if !text.is_empty() {
             // CSS matni — HTML belgilar sifatida emas (& aynan qoladi)
             self.text(&text.replace('&', "&amp;"));
@@ -2150,6 +2295,26 @@ impl P {
         if let Some(k) = self.stack.iter().rposition(|o| o.tag == name) {
             self.end_fx(k);
             self.stack.truncate(k);
+        }
+    }
+    fn bump_counters(&mut self, st: &Sty) {
+        if let Some((n, v)) = st.creset {
+            self.counters.insert(n, v);
+        }
+        if let Some((n, v)) = st.cinc {
+            *self.counters.entry(n).or_insert(0) += v;
+        }
+    }
+    /// background-image url xeşi → haqiqiy manzil (qoidalar yoki inline style dan) — doc.bgurls ga.
+    fn note_bg_url(&mut self, h: u64, inline: Option<&str>) {
+        if self.doc.bgurls.len() >= 32 || self.doc.bgurls.iter().any(|u| css::name_hash(u) == h) {
+            return;
+        }
+        let found = inline
+            .and_then(|st| css::extract_url(st).filter(|u| css::name_hash(u) == h))
+            .or_else(|| self.rules.iter().flat_map(|r| r.decls.iter()).filter(|(k, _)| k.starts_with("background")).find_map(|(_, v)| css::extract_url(v).filter(|u| css::name_hash(u) == h)));
+        if let Some(u) = found {
+            self.doc.bgurls.push(u);
         }
     }
     /// Steqdan `k` dan yuqoridagilar yopilmoqda: effektli elementlarning avlodlar oralig'i yoziladi.
@@ -2454,13 +2619,15 @@ fn parse_doc(src: &str, extra_css: &str, depth: u8) -> Doc {
     }
     d.kf = collect_keyframes(&rules);
     d.rules = rules;
+    d.apply_has();
     d
 }
 
 fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc {
     let src = src.trim_start_matches('\u{feff}'); // UTF-8 BOM
     let rules: Vec<Rule> = rules.to_vec();
-    let mut p = P { doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, pse: false };
+    let dynb = rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.hover || c.focus != 0)));
+    let mut p = P { counters: BTreeMap::new(), dynb, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, pse: false };
     p.need = css::needs(&p.rules);
     p.pse = css::has_pseudo(&p.rules);
     // content: attr(…) — element atributlari saqlanişi kerak
@@ -2850,6 +3017,12 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                             }
                         }
                         p.pic_src.clear();
+                        // :has(img) — rasm ham element sifatida (faqat :has() qoidalari bölsa)
+                        if p.doc.elems.len() < 60_000 && css::has_has(&p.rules) {
+                            let classes: Vec<String> = attr(t, "class").unwrap_or_default().split_whitespace().map(String::from).collect();
+                            let parent = p.el();
+                            p.doc.elems.push(ElInfo { id: attr(t, "id").unwrap_or_default(), tag: String::from("img"), onclick: None, classes, parent, label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0 });
+                        }
                         let alt = attr(t, "alt").unwrap_or_default();
                         p.flush();
                         let mut blk = p.new_block(Kind::Img);
@@ -3251,7 +3424,7 @@ pub fn plain(text: &str) -> Doc {
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
         ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0, fopt: 0, fit: 0,
-        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None,
+        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0,
     });
     d
 }

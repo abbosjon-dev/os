@@ -14,6 +14,26 @@ pub fn decode(d: &[u8]) -> Option<Image> {
     Some(vector::render(&scene, 1000))
 }
 
+/// SVG ning tabiiy ölçami (width/height, bölmasa viewBox) — CSS fon rasmi uçun.
+pub fn intrinsic(d: &[u8]) -> Option<(usize, usize)> {
+    let text = core::str::from_utf8(d).ok()?;
+    let a = find_tag(text, "svg")?;
+    let w = attr(&a, "width").and_then(|s| num(strip_unit(&s)));
+    let h = attr(&a, "height").and_then(|s| num(strip_unit(&s)));
+    let (w, h) = match (w, h) {
+        (Some(w), Some(h)) => (w, h),
+        _ => {
+            let vb = attr(&a, "viewBox").or_else(|| attr(&a, "viewbox"))?;
+            let n: Vec<f32> = vb.split(|c: char| c == ' ' || c == ',').filter_map(num).collect();
+            if n.len() != 4 {
+                return None;
+            }
+            (n[2], n[3])
+        }
+    };
+    if w >= 1.0 && h >= 1.0 && w <= 4000.0 && h <= 4000.0 { Some((w as usize, h as usize)) } else { None }
+}
+
 fn parse(text: &str) -> Option<Scene> {
     // <svg ...> dagi viewBox / width / height
     let svg_attrs = find_tag(text, "svg")?;

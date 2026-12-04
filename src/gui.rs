@@ -2467,6 +2467,13 @@ fn desktop() {
             if web_media(w) {
                 changed = true;
             }
+            // :focus / :focus-within — fokusdagi forma maydoni elementi
+            if let Some(web) = w.web.as_mut() {
+                let el = web.focus.and_then(|i| web.doc.inputs.get(i)).map(|i| i.el).unwrap_or(NO_EL);
+                if web.doc.set_focus(el) {
+                    changed = true;
+                }
+            }
         }
         if (cx, cy) != hover_at {
             hover_at = (cx, cy);
@@ -10047,7 +10054,7 @@ localStorage.setItem("tashrif", String(k));
 document.cookie = "til=uz; path=/";
 document.getElementById("xotira").textContent = "localStorage: bu sahifa " + k + "-marta oçildi · cookie: " + document.cookie;
 </script>"##,
-        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.41", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
+        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.42", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
         "zamin://forma" => r##"<title>Formalar va fetch()</title>
 <style>
 body { background: #0f1724; color: #dbe3ee; }
@@ -10462,6 +10469,7 @@ a[href$=".pdf"]{color:#dc2626}
 <li><a href="zamin://html2">HTML bardoşi: yopilmagan teglar, ruby, dialog, xmp, frameset</a></li>
 <li><a href="zamin://css3">CSS3: transform, animation, transition, flex-wrap, aspect-ratio, object-fit</a></li>
 <li><a href="zamin://css4">CSS: filter, :is/:where, border-left, outline, order, auto-fill grid</a></li>
+<li><a href="zamin://css5">CSS: padding/margin, background-image, dashed, counter(), grid span, :has(), :focus-within</a></li>
 <li><a href="zamin://joylasuv">CSS position va float sinovi</a></li>
 <li><a href="zamin://ramka">iframe: ichki hujjatlar sinovi</a></li>
 <li><a href="zamin://matn">text-align, dir=rtl, height, line-height va text-transform sinovi</a></li>
@@ -10648,6 +10656,65 @@ input:checked + label{color:#34c759;font-weight:bold}
 <div class="ora"><div>A</div><div>B</div><div>C</div></div>
 <p></p>
 <div class="tor"><div>Karta 1</div><div>Karta 2</div><div>Karta 3</div><div>Karta 4</div><div>Karta 5</div><div>Karta 6</div><div>Karta 7</div></div>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>
+"##,
+        "zamin://css5" => r##"<title>CSS: quti, fon rasmi, hisoblagiçlar</title>
+<style>
+body{background:#f5f5f7;color:#1d1d1f;counter-reset:bob}
+h1{color:#0a58ca}
+h2{counter-increment:bob}
+h2::before{content:counter(bob) ". ";color:#ff9f0a}
+.izoh{color:#6e6e73;font-size:14px}
+.pad{padding:28px 10px;background:#ffffff;border:1px solid #c7ccd6;border-radius:8px}
+.chet{margin:0 80px 0 40px;background:#e8f0fe;padding:8px;border-radius:8px}
+.naqs{background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Crect width='24' height='24' fill='%23e8f0fe'/%3E%3Crect width='12' height='12' fill='%23c7d7fb'/%3E%3Crect x='12' y='12' width='12' height='12' fill='%23c7d7fb'/%3E%3C/svg%3E");padding:18px;border-radius:8px}
+.manzara{background:#64d2ff url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2364d2ff'/%3E%3Ccircle cx='240' cy='40' r='22' fill='%23ffd60a'/%3E%3Cpolygon points='0,150 90,50 170,150' fill='%2334c759'/%3E%3Cpolygon points='110,150 210,70 300,150' fill='%23248a3d'/%3E%3C/svg%3E") center / cover no-repeat;height:140px;border-radius:10px;padding:12px;color:#ffffff;font-weight:bold}
+.belgi{background:#ffffff url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23ff375f'/%3E%3Cpath d='M9 16 l5 5 l9 -10' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E") right center / 32px no-repeat;padding:14px;border:1px solid #c7ccd6;border-radius:8px}
+.uzuq{border:2px dashed #ff3b30;padding:10px;border-radius:6px}
+.nuqta{border:3px dotted #5e5ce6;padding:10px}
+ol.q{counter-reset:q 4;list-style:none}
+ol.q li{counter-increment:q 2}
+ol.q li::before{content:counter(q, upper-roman) ") ";color:#5e5ce6;font-weight:bold}
+.panel{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.panel div{background:#ffffff;border:1px solid #c7ccd6;padding:8px;border-radius:6px}
+.panel .bosh{grid-column:1 / -1;background:#0a58ca;color:#ffffff}
+.panel .keng{grid-column:span 2;background:#e8f0fe}
+.karta{padding:8px;border-radius:8px;background:#ffffff;border:1px solid #c7ccd6}
+.karta:has(img){background:#fff8ec;border-color:#ff9f0a}
+.forma{padding:10px;border:2px solid #c7ccd6;border-radius:8px}
+.forma:focus-within{background:#eafbee;border-color:#34c759}
+input:focus{background:#fffbe6}
+.xira{filter:blur(3px)}
+.rasmlar{display:flex;gap:14px}
+</style>
+<h1>CSS: quti modeli, fon rasmi va hisoblagiçlar</h1>
+<p class="izoh">padding V H, margin, background-image (cover / contain / position / repeat), dashed / dotted, counter(), grid-column span, :has(), :focus-within, filter: blur.</p>
+<h2>Quti: padding va margin</h2>
+<div class="pad">padding: 28px 10px — yuqori/past keng, yon tor</div>
+<p></p>
+<div class="chet">margin: 0 80px 0 40px — çapdan 40, öngdan 80 px</div>
+<h2>Fon rasmi</h2>
+<div class="naqs">background: url(naqş) — takrorlanadi (repeat)</div>
+<p></p>
+<div class="manzara">background: url() center / cover no-repeat</div>
+<p></p>
+<div class="belgi">Belgi öngda: right center / 32px no-repeat</div>
+<h2>Uzuq çegaralar</h2>
+<div class="uzuq">border: 2px dashed</div>
+<p></p>
+<div class="nuqta">border: 3px dotted</div>
+<h2>Hisoblagiçlar</h2>
+<ol class="q"><li>counter-reset: q 4</li><li>counter-increment: q 2</li><li>upper-roman uslubi</li></ol>
+<h2>Grid span</h2>
+<div class="panel"><div class="bosh">grid-column: 1 / -1 (butun qator)</div><div class="keng">span 2</div><div>1</div><div>2</div><div>3</div><div>4</div></div>
+<h2>:has() va :focus-within</h2>
+<div class="karta"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23ff375f'/%3E%3Cpath d='M9 16 l5 5 l9 -10' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E"> Rasmli karta (:has(img) — sariq)</div>
+<p></p>
+<div class="karta">Rasmsiz karta — oddiy</div>
+<p></p>
+<div class="forma"><p>Maydonni bosing — forma yaşil böladi</p><input placeholder="Ism"></div>
+<h2>filter: blur</h2>
+<div class="rasmlar"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2364d2ff'/%3E%3Ccircle cx='240' cy='40' r='22' fill='%23ffd60a'/%3E%3Cpolygon points='0,150 90,50 170,150' fill='%2334c759'/%3E%3Cpolygon points='110,150 210,70 300,150' fill='%23248a3d'/%3E%3C/svg%3E" width="150" height="75"><img class="xira" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2364d2ff'/%3E%3Ccircle cx='240' cy='40' r='22' fill='%23ffd60a'/%3E%3Cpolygon points='0,150 90,50 170,150' fill='%2334c759'/%3E%3Cpolygon points='110,150 210,70 300,150' fill='%23248a3d'/%3E%3C/svg%3E" width="150" height="75"></div>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>
 "##,
         "zamin://html2" => r##"<title>HTML bardoşi va kamdan-kam teglar</title>
@@ -10939,33 +11006,44 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
         }
         // Rasmlar
         let mut seen: Vec<String> = Vec::new();
-        for b in doc.blocks.iter().filter(|b| b.kind == HK::Img && !b.src.is_empty()) {
-            if seen.contains(&b.src) || seen.len() >= 24 {
+        // <img> manbalari va CSS background-image: url(...) lar
+        let srcs: Vec<String> = doc.blocks.iter().filter(|b| b.kind == HK::Img && !b.src.is_empty()).map(|b| b.src.clone()).chain(doc.bgurls.iter().cloned()).collect();
+        for src in srcs {
+            if seen.contains(&src) || seen.len() >= 32 {
                 continue;
             }
-            seen.push(b.src.clone());
+            seen.push(src.clone());
             // Ichki SVG va data: URI — tarmoqsiz
-            if let Some(n) = b.src.strip_prefix("svg:").and_then(|n| n.parse::<usize>().ok()) {
+            if let Some(n) = src.strip_prefix("svg:").and_then(|n| n.parse::<usize>().ok()) {
                 if let Some(img) = doc.svgs.get(n).and_then(|m| crate::image::decode_file("ichki.svg", m.as_bytes())) {
-                    images.push((b.src.clone(), shrink(img, 1200)));
+                    images.push((src.clone(), shrink(img, 1200)));
                 }
                 continue;
             }
-            if let Some(rest) = b.src.strip_prefix("data:") {
+            if let Some(rest) = src.strip_prefix("data:") {
                 let (meta, data) = rest.split_once(',').unwrap_or((rest, ""));
                 let bytes = if meta.ends_with(";base64") { base64_decode(data) } else { crate::js::url_decode(data).into_bytes() };
                 let ext = if meta.contains("svg") { "a.svg" } else if meta.contains("png") { "a.png" } else if meta.contains("gif") { "a.gif" } else if meta.contains("jpeg") || meta.contains("jpg") { "a.jpg" } else { "a.bin" };
                 if let Some(img) = crate::image::decode_file(ext, &bytes).or_else(|| crate::image::decode(&bytes)) {
-                    images.push((b.src.clone(), shrink(img, 1200)));
+                    // CSS fon rasmi (SVG): tabiiy ölçamda (naqş plitkalari 1000 px ga çözilmasin)
+                    let img = match crate::image::svg::intrinsic(&bytes).filter(|_| ext == "a.svg" && doc.bgurls.contains(&src)) {
+                        Some((w, h)) if w.max(h) < img.w.max(img.h) => make_thumb(&img, w.max(h)),
+                        _ => img,
+                    };
+                    images.push((src.clone(), shrink(img, 1200)));
                 }
                 continue;
             }
-            let full = crate::net::http::join(&final_url, &b.src);
+            let full = crate::net::http::join(&final_url, &src);
             if let Ok((d, _, fu)) = web_bytes(&full, None) {
                 if d.len() < 4 * 1024 * 1024 {
                     let nm = fu.rsplit('/').next().unwrap_or("rasm").split('?').next().unwrap_or("rasm");
                     if let Some(img) = crate::image::decode_file(nm, &d).or_else(|| crate::image::decode(&d)) {
-                        images.push((b.src.clone(), shrink(img, 1200)));
+                        let img = match crate::image::svg::intrinsic(&d).filter(|_| nm.ends_with(".svg") && doc.bgurls.contains(&src)) {
+                            Some((w, h)) if w.max(h) < img.w.max(img.h) => make_thumb(&img, w.max(h)),
+                            _ => img,
+                        };
+                        images.push((src.clone(), shrink(img, 1200)));
                     }
                 }
             }
@@ -11494,10 +11572,13 @@ struct Deco {
     ser: u32,                                   // konteyner elementi seriyasi (0 — yöq): effektlar uçun
     rot: f32,                                   // transform: rotate (gradus) — to'ldirilgan quti burilib çiziladi
     bside: u8,                                  // çegara tomonlari (15 — hammasi)
+    // background-image: (rasm raqami web.images da, parametrlar; size 3 — eni ekran px da)
+    bgimg: Option<(u16, crate::css::BgImg)>,
+    bsty: u8, // border-style: 0 — solid, 1 — dashed, 2 — dotted
 }
 
 fn dfill(x: usize, y: usize, w: usize, h: usize, c: Color) -> Deco {
-    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0, bside: 15 }
+    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0, bside: 15, bgimg: None, bsty: 0 }
 }
 
 /// Animatsiya kadrlari orasidagi qiymat: `get` berilgan kadrlar (yöq bölsa — `base` 0% / 100% da).
@@ -11636,6 +11717,11 @@ fn apply_fx(web: &Web, items: &mut [WItem], deco: &mut [Deco], page_bg: Color) {
         let mut v = v;
         if let Some(fl) = f.filt {
             v.op *= fl.op;
+            if fl.blur > 0.0 {
+                for it in items.iter_mut().filter(|it| in_it(it) && it.img.is_some()) {
+                    it.filt = Some(fl);
+                }
+            }
             if fl.is_color() {
                 for it in items.iter_mut().filter(|it| in_it(it)) {
                     if it.img.is_some() {
@@ -11918,6 +12004,88 @@ pub fn self_test_css4() -> Result<usize, String> {
     let yb = its.iter().find(|i| i.5.starts_with("Baland")).map(|i| i.2).ok_or("Baland")?;
     let yo = its.iter().find(|i| i.5.starts_with("Orta")).map(|i| i.2).ok_or("Orta")?;
     ok(yo > yb + 20, "align-self: center")?;
+    Ok(n)
+}
+
+/// CSS 5-bosqiç: padding V H, margin-left/right, background-image, border-style, hisoblagiçlar, grid span, :has(), :focus.
+pub fn self_test_css5() -> Result<usize, String> {
+    use crate::css;
+    let mut n = 0;
+    let mut ok = |c: bool, m: &str| -> Result<(), String> {
+        n += 1;
+        if c { Ok(()) } else { Err(String::from(m)) }
+    };
+    let blk = |d: &Doc, t: &str| -> Option<crate::html::Block> { d.blocks.iter().find(|b| b.spans.iter().any(|s| s.text.contains(t))).cloned() };
+    // padding: V H — vertikal alohida
+    let d = crate::html::parse("<div style=\"padding:30px 4px;background:#eee\">P</div><div style=\"padding:6px\">Q</div>");
+    let p = blk(&d, "P").ok_or("P")?;
+    ok(p.pad == 4.0 && p.bx.padv == Some(30.0), "padding: 30px 4px")?;
+    ok(blk(&d, "Q").ok_or("Q")?.bx.padv.is_none(), "padding: 6px — bir xil")?;
+    let yo = |src: &str, t: &str| -> Option<usize> { layout_probe_rects(crate::html::parse(src), 640).0.iter().find(|i| i.5.starts_with(t)).map(|i| i.2) };
+    let y1 = yo("<div style=\"padding:40px 2px;background:#eee\">Matn</div>", "Matn").unwrap_or(0);
+    let y0 = yo("<div style=\"padding:2px;background:#eee\">Matn</div>", "Matn").unwrap_or(0);
+    ok(y1 > y0 + 20, "vertikal padding matnni pastga suradi")?;
+    // margin-left: quti va matn öngga
+    let xo = |src: &str| -> Option<usize> { layout_probe_rects(crate::html::parse(src), 640).0.iter().find(|i| i.5.starts_with("Chet")).map(|i| i.1) };
+    ok(xo("<div style=\"margin-left:80px;background:#eee\">Chet</div>").unwrap_or(0) > xo("<div style=\"background:#eee\">Chet</div>").unwrap_or(0) + 60, "margin-left")?;
+    let (_, dc) = layout_probe_rects(crate::html::parse("<div style=\"margin:0 100px 0 0;background:#ff0000\">Tor</div><div style=\"background:#00ff00\">Keng</div>"), 640);
+    let wr = dc.iter().find(|d| d.4 == Some(0xff0000)).map(|d| d.2).ok_or("qizil quti")?;
+    let wg = dc.iter().find(|d| d.4 == Some(0x00ff00)).map(|d| d.2).ok_or("yaşil quti")?;
+    ok(wr + 60 < wg, "margin-right qutini toraytiradi")?;
+    // background-image / size / position / repeat
+    let d = crate::html::parse("<div style=\"background:url('a.png') center / cover no-repeat #123456\">B</div><div style=\"background-image:url(b.svg);background-size:40px;background-position:right bottom\">C</div>");
+    let b = blk(&d, "B").ok_or("B")?;
+    let g = b.bx.bgimg.ok_or("bgimg B")?;
+    ok(g.url == css::name_hash("a.png") && g.size == 1 && g.pos == 4 && !g.rep && b.bg == Some(0x123456), "background: url() center / cover no-repeat rang")?;
+    let g = blk(&d, "C").ok_or("C")?.bx.bgimg.ok_or("bgimg C")?;
+    ok(g.size == 3 && g.w == 40.0 && g.pos == 8 && g.rep, "background-size: 40px; position: right bottom")?;
+    ok(d.bgurls.iter().any(|u| u == "a.png") && d.bgurls.iter().any(|u| u == "b.svg"), "fon rasmlari yuklaş ro'yxatida")?;
+    // border-style
+    let d = crate::html::parse("<div style=\"border:2px dashed #f00\">D</div><div style=\"border-style:dotted;border-width:3px\">E</div>");
+    ok(blk(&d, "D").ok_or("D")?.bx.bsty == 1, "border: dashed")?;
+    ok(blk(&d, "E").ok_or("E")?.bx.bsty == 2, "border-style: dotted")?;
+    // CSS hisoblagiçlari
+    let d = crate::html::parse("<style>body{counter-reset:bob} h3{counter-increment:bob} h3::before{content:counter(bob) \". \"}</style><h3>Bir</h3><h3>Ikki</h3><h3>Uç</h3>");
+    let txt: String = d.blocks.iter().flat_map(|b| b.spans.iter()).map(|s| s.text.as_str()).collect();
+    ok(txt.contains("1. Bir") && txt.contains("2. Ikki") && txt.contains("3. Uç"), "counter-reset / increment / counter()")?;
+    let d = crate::html::parse("<style>ol{counter-reset:x 4} li{counter-increment:x 2} li::before{content:counter(x, upper-roman) \") \"}</style><ol style=\"list-style:none\"><li>A</li><li>B</li></ol>");
+    let txt: String = d.blocks.iter().flat_map(|b| b.spans.iter()).map(|s| s.text.as_str()).collect();
+    ok(txt.contains("VI) A") && txt.contains("VIII) B"), "counter-reset N, increment N, upper-roman")?;
+    // grid-column: span 2 — birinçi element ikki ustun eni
+    let (its, _) = layout_probe_rects(crate::html::parse("<div style=\"display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px\"><div style=\"grid-column:span 2\">Keng</div><div>Tor1</div><div>Tor2</div><div>Tor3</div></div>"), 640);
+    let f = |t: &str| its.iter().find(|i| i.5.starts_with(t)).map(|i| (i.1, i.2));
+    let (k, t1, t2) = (f("Keng").ok_or("Keng")?, f("Tor1").ok_or("Tor1")?, f("Tor2").ok_or("Tor2")?);
+    ok(k.1 == t1.1 && t2.1 > t1.1, "span 2: 1-qatorda 2 element, keyingisi pastda")?;
+    ok(t1.0 > k.0 + 300, "span 2: ikkinçi element üçinçi ustunda")?;
+    let (its, _) = layout_probe_rects(crate::html::parse("<div style=\"display:grid;grid-template-columns:repeat(3,1fr)\"><div style=\"grid-column:1 / -1\">Sarlavha</div><div>S1</div><div>S2</div></div>"), 640);
+    let ys = |t: &str| its.iter().find(|i| i.5.starts_with(t)).map(|i| i.2);
+    ok(ys("S1") > ys("Sarlavha") && ys("S1") == ys("S2"), "grid-column: 1 / -1 — butun qator")?;
+    // :has()
+    let span_col = |src: &str, id: &str| -> Option<u32> {
+        let d = crate::html::parse(src);
+        let e = d.find_id(id)? as u16;
+        d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.el == e).and_then(|s| s.color)
+    };
+    ok(span_col("<style>div:has(img) p{color:#ff0000}</style><div><img src=x.png><p id=x>T</p></div>", "x") == Some(0xff0000), "div:has(img) p")?;
+    ok(span_col("<style>div:has(img) p{color:#ff0000}</style><div><p id=x>T</p></div>", "x") != Some(0xff0000), ":has() — mos kelmasa qöllanmaydi")?;
+    ok(span_col("<style>.k:has(> b){color:#00ff00}</style><p class=k id=x>a<b>b</b></p>", "x") == Some(0x00ff00), ":has(> b) bevosita bola")?;
+    // :focus / :focus-within
+    let mut d = crate::html::parse("<style>.f:focus-within{background:#00ff00} input:focus{background:#ffff00}</style><div class=f><p>Forma</p><input id=i></div>");
+    let i = d.find_id("i").ok_or("input")? as u16;
+    ok(blk(&d, "Forma").ok_or("Forma")?.bg != Some(0x00ff00), "fokussiz — oddiy fon")?;
+    ok(d.set_focus(i), "set_focus özgariş")?;
+    ok(blk(&d, "Forma").ok_or("Forma2")?.bg == Some(0x00ff00), ":focus-within — konteyner foni")?;
+    ok(d.inputs.iter().find(|x| x.el == i).is_some_and(|x| x.bg == Some(0xffff00)), "input:focus foni")?;
+    d.set_focus(NO_EL);
+    ok(blk(&d, "Forma").ok_or("Forma3")?.bg != Some(0x00ff00), "fokus ketdi — fon qaytdi")?;
+    // filter: blur — rang emas, rasmga
+    let (fl, _) = css::parse_filter("blur(4px)", 16.0);
+    let fl = fl.ok_or("blur")?;
+    ok(fl.blur == 4.0 && !fl.is_color(), "filter: blur(4px)")?;
+    let mut px = alloc::vec![0u32; 9];
+    px[4] = 0xffffff;
+    box_blur(&mut px, 3, 3, 1);
+    ok(px[0] & 255 > 0 && px[4] & 255 < 255, "quti xiralaşi")?;
     Ok(n)
 }
 
@@ -12347,6 +12515,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             } else {
                 Vec::new()
             };
+            let span_of = |c: &(u32, Vec<&crate::html::Block>)| match c.1[0].fspan {
+                0 | 1 => 1,
+                v => (v as usize).min(gcols),
+            };
+            let gspan = b.fmode == 3 && cols.iter().any(|c| c.1[0].fspan > 1);
             let mut rows: Vec<core::ops::Range<usize>> = Vec::new();
             if wrap {
                 let (mut s0, mut acc) = (0, 0);
@@ -12359,6 +12532,19 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     } else {
                         acc = need;
                     }
+                }
+                rows.push(s0..cols.len());
+            } else if gspan {
+                // grid-column: span N — qator ustun joylariga (slot) qarab töldiriladi
+                let (mut s0, mut acc) = (0, 0);
+                for k in 0..cols.len() {
+                    let sp = span_of(&cols[k]);
+                    if k > s0 && acc + sp > gcols {
+                        rows.push(s0..k);
+                        s0 = k;
+                        acc = 0;
+                    }
+                    acc += sp;
                 }
                 rows.push(s0..cols.len());
             } else {
@@ -12389,6 +12575,15 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 let gsum: f32 = grows.iter().sum::<f32>().max(0.001);
                 let rest = avail.saturating_sub(used);
                 let widths: Vec<usize> = fixed.iter().zip(grows.iter()).map(|(f, g)| f.unwrap_or((rest as f32 * g / gsum) as usize).max(u * 2)).collect();
+                let widths: Vec<usize> = if gspan {
+                    let slot = full.saturating_sub(gap * (gcols - 1)) / gcols;
+                    row.iter().map(|c| {
+                        let sp = span_of(c);
+                        slot * sp + gap * (sp - 1)
+                    }).collect()
+                } else {
+                    widths
+                };
                 let total: usize = widths.iter().sum::<usize>() + gap * (n.saturating_sub(1));
                 let extra = full.saturating_sub(total);
                 let (mut x, step_extra) = match b.fjust {
@@ -12482,16 +12677,40 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let cx = px + if c.center { pw.saturating_sub(cw) / 2 } else { 0 };
             let bwp = if c.bw > 0.0 { lpx(c.bw).max(1) } else { 0 };
             // aniq "padding: 0" (-0.0) — eng kiçik çekiniş qöşilmaydi
-            let padp = if c.pad.is_sign_negative() { 0 } else { lpx(c.pad).max(if c.bg.is_some() || bwp > 0 { u / 2 } else { 0 }) };
+            let has_vis = c.bg.is_some() || bwp > 0 || c.bx.bgimg.is_some();
+            let padp = if c.pad.is_sign_negative() { 0 } else { lpx(c.pad).max(if has_vis { u / 2 } else { 0 }) };
+            // padding: V H — vertikal çekiniş alohida
+            let padvp = match c.bx.padv {
+                Some(v) if v.is_sign_negative() => 0,
+                Some(v) => lpx(v).max(if has_vis { u / 4 } else { 0 }),
+                None => padp,
+            };
             let inset = padp + bwp;
+            let insv = padvp + bwp;
+            // margin-left / margin-right: quti siljiydi va torayadi
+            let (ml, mr) = (lpx(c.bx.ml.max(0.0)).min(cw / 2), lpx(c.bx.mr.max(0.0)).min(cw / 2));
+            let (cx, cw) = (cx + ml, cw.saturating_sub(ml + mr).max(u * 2));
             y += lpx(c.mt);
             let shadow = c.shadow.map(|s| (spx(s.dx) as i32, spx(s.dy) as i32, lpx(s.blur), spx(s.spread) as i32, s.color, s.alpha));
-            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op, z: 0, ser: c.ser, rot: 0.0, bside: c.bside });
+            // background-image: yuklangan rasm topilsa; ölçam ekran px ga aylantiriladi (size 3)
+            let bgimg = c.bx.bgimg.and_then(|g| {
+                let i = web.images.iter().position(|(s, _)| crate::css::name_hash(s) == g.url)?;
+                let im = &web.images[i].1;
+                let mut g = g;
+                match g.size {
+                    0 => (g.size, g.w) = (3, lpx(im.w as f32) as f32),
+                    3 => g.w = lpx(g.w) as f32,
+                    4 => (g.size, g.w) = (3, cw as f32 * g.w / 100.0),
+                    _ => {}
+                }
+                Some((i as u16, g))
+            });
+            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op, z: 0, ser: c.ser, rot: 0.0, bside: c.bside, bgimg, bsty: c.bx.bsty });
             if c.dx != 0.0 || c.dy != 0.0 {
                 box_shifts.push((deco.len() - 1, spx(c.dx), spx(c.dy)));
             }
-            y += inset;
-            open_box.push((c.ser, deco.len() - 1, inset, cx + inset, cw.saturating_sub(inset * 2), lpx(c.mb)));
+            y += insv;
+            open_box.push((c.ser, deco.len() - 1, insv, cx + inset, cw.saturating_sub(inset * 2), lpx(c.mb)));
         }
         let (bx, bwid) = open_box.last().map(|o| (o.3, o.4)).unwrap_or((page_pad, full));
         // --- display: inline-block: ketma-ket qutilar qatorda yonma-yon, sig'masa keyingi qatorga ---
@@ -12736,7 +12955,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 x: ix, y: iy, w: iw, h: ih,
                 text: if found.is_some() { String::new() } else { alloc::format!("[rasm] {}", alt) },
                 col: mix(text_col, page_bg, 110),
-                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff, filt: b.ifilt.filter(|f| f.is_color()) });
+                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff, filt: b.ifilt.filter(|f| f.is_color() || f.blur > 0.0) });
             y += h + if last_in_box { 0 } else { gap_bot };
             close_box(&mut y, deco, &mut open_box);
             continue;
@@ -13147,8 +13366,9 @@ fn draw_browser(win: &Window) {
                     (None, Some(c)) => gfx::BoxFill::Solid(c),
                     (None, None) => gfx::BoxFill::None,
                 };
-                // Faqat ayrim tomonlar (border-left …): avval fon çegarasiz, keyin tomon tasmalari
-                let part = d.bw > 0 && d.bside != 15;
+                // Faqat ayrim tomonlar (border-left …) yoki uzuq çegara: avval fon çegarasiz, keyin tomonlar
+                let dash = d.bw > 0 && d.bsty != 0;
+                let part = d.bw > 0 && (d.bside != 15 || dash);
                 let (sbw, sides, sbc) = (d.bw, d.bside, fade(d.bc));
                 let d_bw = if part { 0 } else { d.bw };
                 let d = &Deco { bw: d_bw, ..*d };
@@ -13160,7 +13380,31 @@ fn draw_browser(win: &Window) {
                     gfx::BoxFill::Solid(c) if r == [[0, 0]; 4] && d.bw == 0 => fill_rect(dx, dy, d.w, dh, c),
                     _ => gfx::round_box(dx, dy, d.w, d.h, skip, r, fill, d.bw, fade(d.bc)),
                 }
-                if part {
+                // background-image: quti içida (cover / contain / ölçam, joy, takrorlaş)
+                if let Some((ii, g)) = d.bgimg {
+                    if let Some((_, im)) = web.images.get(ii as usize) {
+                        let (iw, ih) = (im.w.max(1), im.h.max(1));
+                        let (tw, th) = match g.size {
+                            1 | 2 => {
+                                let (sx, sy) = (d.w as f32 / iw as f32, d.h as f32 / ih as f32);
+                                let s = if g.size == 1 { sx.max(sy) } else { sx.min(sy) };
+                                ((iw as f32 * s) as usize, (ih as f32 * s) as usize)
+                            }
+                            _ => {
+                                let w = (g.w as usize).max(1);
+                                (w, (w * ih / iw).max(1))
+                            }
+                        };
+                        let ox = (d.w as isize - tw as isize) * (g.pos % 3) as isize / 2;
+                        let oy = (d.h as isize - th as isize) * (g.pos / 3) as isize / 2;
+                        let by = py0 as isize + d.y as isize - sc as isize;
+                        let rep = g.rep && g.size != 1;
+                        gfx::bg_image((px0 + d.x) as isize, by, d.w, d.h, tw.max(1), th.max(1), ox, oy, rep, iw, ih, &im.px);
+                    }
+                }
+                if dash {
+                    gfx::dash_border(dx as isize, py0 as isize + d.y as isize - sc as isize, d.w, d.h, sbw, sbc, d.bsty, sides);
+                } else if part {
                     if sides & 8 != 0 {
                         fill_rect(dx, dy, sbw.min(d.w), dh, sbc);
                     }
@@ -13209,8 +13453,16 @@ fn draw_browser(win: &Window) {
                 let im = match it.filt {
                     Some(fl) if im.w * im.h <= 2_000_000 => {
                         let mut px = im.px.clone();
-                        for p in px.iter_mut() {
-                            *p = (*p & 0xff00_0000) | fl.apply(*p & 0x00ff_ffff);
+                        if fl.is_color() {
+                            for p in px.iter_mut() {
+                                *p = (*p & 0xff00_0000) | fl.apply(*p & 0x00ff_ffff);
+                            }
+                        }
+                        // blur(N): CSS px → rasm pikseli; ikki ötişli quti xiralaşi
+                        if fl.blur > 0.0 {
+                            let k = (small() * 11 / 10) as f32 / 16.0;
+                            let r = (fl.blur * k * im.w as f32 / it.w.max(1) as f32) as usize;
+                            box_blur(&mut px, im.w, im.h, r.clamp(1, 40));
                         }
                         filtered = crate::image::Image { w: im.w, h: im.h, px };
                         &filtered
@@ -14246,4 +14498,35 @@ fn dock_ctx(windows: &[Window], cx: usize, cy: usize) -> Option<Ctx> {
     }
     let (ix, _, isz) = dock_icon_rect(sw, sh, i);
     Some(Ctx { x: ix + isz / 2, y: usize::MAX, items })
+}
+
+/// Ikki ötişli (gorizontal + vertikal) quti xiralaşi — CSS filter: blur() taxmini.
+fn box_blur(px: &mut [u32], w: usize, h: usize, r: usize) {
+    if w == 0 || h == 0 || r == 0 || px.len() < w * h {
+        return;
+    }
+    let mut tmp = alloc::vec![0u32; w * h];
+    for pass in 0..2 {
+        let (n, m, step, line) = if pass == 0 { (h, w, 1, w) } else { (w, h, w, 1) };
+        for a in 0..n {
+            let base = a * line;
+            let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
+            let at = |i: isize| -> u32 { px[base + (i.clamp(0, m as isize - 1) as usize) * step] };
+            for i in -(r as isize)..=(r as isize) {
+                let c = at(i);
+                sr += (c >> 16) & 255;
+                sg += (c >> 8) & 255;
+                sb += c & 255;
+            }
+            let d = (2 * r + 1) as u32;
+            for i in 0..m {
+                tmp[base + i * step] = (px[base + i * step] & 0xff00_0000) | ((sr / d) << 16) | ((sg / d) << 8) | (sb / d);
+                let (o, nn) = (at(i as isize - r as isize), at(i as isize + r as isize + 1));
+                sr = sr + ((nn >> 16) & 255) - ((o >> 16) & 255);
+                sg = sg + ((nn >> 8) & 255) - ((o >> 8) & 255);
+                sb = sb + (nn & 255) - (o & 255);
+            }
+        }
+        px[..w * h].copy_from_slice(&tmp);
+    }
 }

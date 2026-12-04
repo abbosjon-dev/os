@@ -24,7 +24,7 @@ mod qoi;
 mod sample;
 mod sample_gif;
 mod sample_svg;
-mod svg;
+pub mod svg;
 mod testdata;
 mod text;
 mod tga;

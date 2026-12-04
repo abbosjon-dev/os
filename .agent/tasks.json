@@ -641,6 +641,27 @@
       "title": "Bosqich yakuni: versiya 0.0.41",
       "detail": "verify.sh full, README.",
       "status": "done"
+    },
+    {
+      "id": "T84",
+      "batch": 16,
+      "title": "CSS quti: padding/margin 2–4 qiymatli, background-image (size/position/repeat), dashed/dotted",
+      "detail": "Deco.bgimg, gfx::bg_image, gfx::dash_border; SVG fon tabiiy ölçamda.",
+      "status": "done"
+    },
+    {
+      "id": "T85",
+      "batch": 16,
+      "title": "CSS: counter(), grid-column span, :has(), :focus/:focus-within, filter: blur",
+      "detail": "zamin://css5, [ok] CSS quti (25). parse_decls qavs/qöştirnoqni hisobga oladi.",
+      "status": "done"
+    },
+    {
+      "id": "T86",
+      "batch": 16,
+      "title": "Bosqich yakuni: versiya 0.0.42",
+      "detail": "verify.sh full, README.",
+      "status": "done"
     }
   ],
   "batch": 12,

@@ -94,6 +94,115 @@ pub struct Sty {
     pub ord: i16,            // order (flex bolasi)
     pub aself: u8,           // align-self: 0 — auto, 1 — center, 2 — end, 3 — start
     pub gmin: f32,           // grid: repeat(auto-fill, minmax(Npx, 1fr)) — ustun eng kiçik eni (CSS px)
+    pub bx: BoxX,            // quti qöşimçalari: vertikal padding, gorizontal margin, fon rasmi, çegara uslubi
+    pub creset: Option<(u64, i32)>, // counter-reset: (nom xeşi, qiymat)
+    pub cinc: Option<(u64, i32)>,   // counter-increment: (nom xeşi, qadam)
+    pub gspan: u8,           // grid-column: span N (0 — 1; 255 — butun qator)
+}
+
+/// Quti qöşimçalari (meros bölib ötmaydi).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct BoxX {
+    pub padv: Option<f32>, // vertikal padding (yöq — gorizontal bilan bir xil); -0.0 — aniq nol
+    pub ml: f32,           // margin-left (CSS px)
+    pub mr: f32,           // margin-right
+    pub bgimg: Option<BgImg>,
+    pub bsty: u8,          // border-style: 0 — solid, 1 — dashed, 2 — dotted
+    pub hot: bool,         // :hover / :focus holatida fon yoki çegara oladi — quti oldindan oçiladi
+}
+
+impl BoxX {
+    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false };
+}
+
+/// background-image: url(...) — manzil xeşi, ölçam (0 — auto, 1 — cover, 2 — contain, 3 — eni px),
+/// eni (px yoki %, `size == 3`), joyi (x + 3·y; 0 — çap/yuqori, 1 — markaz, 2 — öng/past), takrorlaş.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct BgImg {
+    pub url: u64,
+    pub size: u8,
+    pub w: f32,
+    pub pos: u8,
+    pub rep: bool,
+}
+
+/// "url(\"a.png\")" → "a.png".
+pub fn extract_url(v: &str) -> Option<String> {
+    let low = v.to_ascii_lowercase();
+    let i = low.find("url(")?;
+    let rest = &v[i + 4..];
+    let e = rest.find(')')?;
+    let u = rest[..e].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    if u.is_empty() { None } else { Some(String::from(u)) }
+}
+
+/// background-position kalit sözlari → x + 3·y.
+fn bg_pos(v: &str) -> u8 {
+    let (mut x, mut y) = (0u8, 0u8);
+    let t: Vec<&str> = v.split_whitespace().collect();
+    for (k, w) in t.iter().enumerate() {
+        match *w {
+            "left" => x = 0,
+            "right" => x = 2,
+            "top" => y = 0,
+            "bottom" => y = 2,
+            "center" | "50%" => {
+                if t.len() == 1 {
+                    (x, y) = (1, 1);
+                } else if k == 0 {
+                    x = 1;
+                } else {
+                    y = 1;
+                }
+            }
+            "100%" => {
+                if k == 0 { x = 2 } else { y = 2 }
+            }
+            _ => {}
+        }
+    }
+    x + 3 * y
+}
+
+fn bg_size(v: &str, fs: f32) -> (u8, f32) {
+    let t = v.split_whitespace().next().unwrap_or("auto");
+    match t {
+        "cover" => (1, 0.0),
+        "contain" => (2, 0.0),
+        "auto" => (0, 0.0),
+        _ => match t.strip_suffix('%') {
+            Some(p) => (4, parse_f(p).unwrap_or(100.0)),
+            None => length(t, fs).map(|w| (3, w)).unwrap_or((0, 0.0)),
+        },
+    }
+}
+
+/// counter() ni joy belgisi bilan almaştiriş (HTML tahlilçisi hisoblagiç qiymatini qöyadi):
+/// U+E000, nom xeşi (16 lik), ':', uslub belgisi ('1', 'a', 'A', 'i', 'I', '-'), U+E001.
+pub fn counter_mark(name: &str, style: char) -> String {
+    alloc::format!("\u{E000}{:x}:{}\u{E001}", name_hash(name), style)
+}
+
+fn counter_style(v: &str) -> char {
+    match v.trim() {
+        "lower-alpha" | "lower-latin" => 'a',
+        "upper-alpha" | "upper-latin" => 'A',
+        "lower-roman" => 'i',
+        "upper-roman" => 'I',
+        "none" => '-',
+        _ => '1',
+    }
+}
+
+/// counter-reset / counter-increment: "nom [son]" (birinçisi).
+fn parse_counter(v: &str, def: i32) -> Option<(u64, i32)> {
+    let mut it = v.split_whitespace();
+    let n = it.next()?;
+    if n == "none" {
+        return None;
+    }
+    let val = it.next().and_then(|x| x.parse::<i32>().ok()).unwrap_or(def);
+    Some((name_hash(n), val))
 }
 
 /// filter: rang özgartirişlari (CSS Filter Effects tartibida qöllanadi).
@@ -107,10 +216,11 @@ pub struct Filt {
     pub sat: f32,
     pub op: f32,
     pub hue: f32, // gradus
+    pub blur: f32, // CSS px (faqat rasmlarga)
 }
 
 impl Filt {
-    pub const ID: Filt = Filt { gray: 0.0, sepia: 0.0, invert: 0.0, bright: 1.0, contrast: 1.0, sat: 1.0, op: 1.0, hue: 0.0 };
+    pub const ID: Filt = Filt { gray: 0.0, sepia: 0.0, invert: 0.0, bright: 1.0, contrast: 1.0, sat: 1.0, op: 1.0, hue: 0.0, blur: 0.0 };
     /// Bitta RGB rangga filterni qöllaydi.
     pub fn apply(&self, c: u32) -> u32 {
         let (mut r, mut g, mut b) = ((c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0);
@@ -156,7 +266,7 @@ impl Filt {
         (q(r) << 16) | (q(g) << 8) | q(b)
     }
     pub fn is_color(&self) -> bool {
-        Filt { op: 1.0, ..*self } != Filt::ID
+        Filt { op: 1.0, blur: 0.0, ..*self } != Filt::ID
     }
 }
 
@@ -206,7 +316,8 @@ pub fn parse_filter(v: &str, fs: f32) -> (Option<Filt>, Option<Shadow>) {
             "opacity" => f.op *= num(a, 1.0),
             "hue-rotate" => f.hue += parse_transform(&alloc::format!("rotate({})", a.trim()), fs).map(|t| t.rot).unwrap_or(0.0),
             "drop-shadow" => sh = parse_shadow(a),
-            _ => {} // blur() va boşqalar — e'tiborsiz
+            "blur" => f.blur = length(a.trim(), fs).unwrap_or(0.0).clamp(0.0, 40.0),
+            _ => {}
         }
         rest = if c < rest.len() { &rest[c + 1..] } else { "" };
     }
@@ -608,6 +719,7 @@ impl Sty {
             z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
             tsh: None, tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
             bside: 15, mono: false, tind: 0.0, filt: None, ord: 0, aself: 0, gmin: 0.0,
+            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -619,12 +731,13 @@ impl Sty {
             ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, ib: false, valign: 0, z: None, bbox: false,
             tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
             bside: 15, filt: None, ord: 0, aself: 0, gmin: 0.0,
+            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0,
             ..*self
         }
     }
     /// Konteynermi (fon, çegara yoki kenglik çeklovi bor)?
     pub fn is_box(&self) -> bool {
-        self.bg.is_some() || self.bw > 0.0 || self.maxw.is_some() || self.pad > 0.0 || self.grad.is_some() || self.shadow.is_some()
+        self.bg.is_some() || self.bw > 0.0 || self.maxw.is_some() || self.pad > 0.0 || self.grad.is_some() || self.shadow.is_some() || self.bx.bgimg.is_some() || self.bx.padv.is_some_and(|v| v > 0.0) || self.bx.ml > 0.0 || self.bx.mr > 0.0 || self.bx.hot
     }
 }
 
@@ -639,6 +752,7 @@ pub struct Compound {
     pub attrs: Vec<AttrSel>,
     pub pseudo: Vec<Pseudo>,
     pub pe: u8,       // psevdo-element: 0 — yöq, PE_BEFORE, PE_AFTER (faqat zanjirning oxirgi bölagida)
+    pub focus: u8,    // 1 — :focus / :focus-visible, 2 — :focus-within
 }
 
 /// `::before` / `::after` psevdo-elementlari (`Compound::pe`).
@@ -665,6 +779,7 @@ pub enum Pseudo {
     NthOfType(i32, i32),    // :first-of-type = (0,1)
     Not(Vec<Compound>),
     Is(Vec<Compound>, bool), // :is() / :where() (true — specificity 0)
+    Has(Vec<(Compound, bool)>), // :has(x) / :has(> x) — avlod (true — faqat bevosita bola)
 }
 
 #[derive(Clone)]
@@ -1199,6 +1314,28 @@ fn parse_compound(s: &str, depth: u8) -> Option<Compound> {
                         c.pseudo.push(Pseudo::Not(alloc::vec![inner]));
                     }
                     ("read-only", None) => c.attrs.push(AttrSel { name: String::from("readonly"), op: 0, val: String::new(), ci: false }),
+                    ("focus" | "focus-visible", None) => c.focus |= 1,
+                    ("focus-within", None) => c.focus |= 2,
+                    ("has", Some(a)) => {
+                        let mut inner = Vec::new();
+                        for part in split_sel(a, b',') {
+                            let p = part.trim();
+                            let (child, p) = match p.strip_prefix('>') {
+                                Some(r) => (true, r.trim()),
+                                None => (false, p),
+                            };
+                            let Some(toks) = split_chain(p) else { continue };
+                            if toks.len() == 1 {
+                                if let Some(x) = parse_compound(toks[0].0, depth + 1) {
+                                    inner.push((x, child));
+                                }
+                            }
+                        }
+                        if inner.is_empty() {
+                            return None;
+                        }
+                        c.pseudo.push(Pseudo::Has(inner));
+                    }
                     ("is" | "where" | "matches" | "any" | "-webkit-any", Some(a)) => {
                         let mut inner = Vec::new();
                         for part in split_sel(a, b',') {
@@ -1284,7 +1421,25 @@ fn parse_selectors(s: &str) -> Vec<Vec<Compound>> {
 
 /// "color: red; font-size: 12px" — e'lonlar.
 pub fn parse_decls(s: &str) -> Vec<(String, String)> {
-    s.split(';')
+    // ';' — faqat qavs va qöştirnoqdan taşqarida (url("data:image/svg+xml;base64,…"))
+    let mut parts: Vec<&str> = Vec::new();
+    let (mut depth, mut q, mut st) = (0i32, 0u8, 0usize);
+    for (i, b) in s.bytes().enumerate() {
+        match b {
+            b'"' | b'\'' if q == 0 => q = b,
+            c if q != 0 && c == q => q = 0,
+            b'(' if q == 0 => depth += 1,
+            b')' if q == 0 => depth = (depth - 1).max(0),
+            b';' if q == 0 && depth == 0 => {
+                parts.push(&s[st..i]);
+                st = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[st..]);
+    parts
+        .into_iter()
         .filter_map(|d| d.split_once(':'))
         .map(|(k, v)| (String::from(k.trim()).to_ascii_lowercase(), String::from(v.trim().trim_end_matches("!important").trim())))
         .filter(|(k, v)| !k.is_empty() && !v.is_empty())
@@ -1399,17 +1554,20 @@ pub struct ElRef<'a> {
     pub nth: u32,   // aka-ukalar (element) orasidagi tartib raqami, 1 dan; 0 — nomaʼlum
     pub after: u32, // keyingi aka-ukalar soni; u32::MAX — nomaʼlum
     pub prev: &'a [ElRef<'a>], // oldingi aka-ukalar (eng yaqini — oxirida); to'liq bölmasligi mumkin
+    pub focus: u8,  // 1 — element fokusda, 2 — fokus uning içida (yoki özida)
+    pub desc: &'a [(ElRef<'a>, bool)], // :has() uçun avlodlar (true — bevosita bola); böş — nomaʼlum
 }
 
 impl Default for ElRef<'_> {
     fn default() -> Self {
-        ElRef { tag: "", id: "", classes: &[], hover: false, attrs: &[], nth: 0, after: u32::MAX, prev: &[] }
+        ElRef { tag: "", id: "", classes: &[], hover: false, attrs: &[], nth: 0, after: u32::MAX, prev: &[], focus: 0, desc: &[] }
     }
 }
 
 /// Teg / id / klass / :hover / :root — tuzilma va atributlarsiz.
 fn simple_match(c: &Compound, e: &ElRef, top: bool) -> bool {
     (!c.hover || e.hover)
+        && (c.focus == 0 || e.focus & c.focus != 0)
         && (!c.root || top || e.tag == "html")
         && c.tag.as_ref().is_none_or(|t| t == e.tag)
         && c.id.as_ref().is_none_or(|i| i == e.id)
@@ -1461,6 +1619,7 @@ fn pseudo_ok(p: &Pseudo, e: &ElRef, top: bool) -> bool {
         }
         Pseudo::Not(list) => !list.iter().any(|x| compound_match(x, e, top)),
         Pseudo::Is(list, _) => list.iter().any(|x| compound_match(x, e, top)),
+        Pseudo::Has(list) => list.iter().any(|(x, child)| e.desc.iter().any(|(d, dc)| (!child || *dc) && compound_match(x, d, false))),
     }
 }
 
@@ -1529,12 +1688,13 @@ pub fn matches(chain: &[Compound], el: &ElRef, ancestors: &[ElRef]) -> bool {
 
 fn spec_c(c: &Compound) -> u32 {
     let ids = c.id.is_some() as u32;
-    let cls = (c.classes.len() + c.attrs.len()) as u32 + c.hover as u32 + c.root as u32;
+    let cls = (c.classes.len() + c.attrs.len()) as u32 + c.hover as u32 + c.root as u32 + c.focus.count_ones();
     let mut s = (ids << 20) + (cls << 10) + c.tag.is_some() as u32 + (c.pe != 0) as u32;
     for p in &c.pseudo {
         s += match p {
             Pseudo::Not(l) | Pseudo::Is(l, false) => l.iter().map(spec_c).max().unwrap_or(0),
             Pseudo::Is(_, true) => 0,
+            Pseudo::Has(l) => l.iter().map(|x| spec_c(&x.0)).max().unwrap_or(0),
             _ => 1 << 10,
         };
     }
@@ -1556,6 +1716,7 @@ pub fn needs(rules: &[Rule]) -> (bool, bool, bool) {
                 Pseudo::NthOfType(..) => n.1 = true,
                 Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::NthLastChild(..) => n.2 = true,
                 Pseudo::Not(l) | Pseudo::Is(l, _) => l.iter().for_each(|x| walk(x, n)),
+                Pseudo::Has(l) => l.iter().for_each(|x| walk(&x.0, n)),
                 _ => {}
             }
         }
@@ -1917,7 +2078,8 @@ pub fn self_test_radius() -> Result<usize, &'static str> {
     // aniq "padding: 0" — -0.0 (doira avatar uçun maket çekiniş qöşmaydi), boşqalari — oddiy
     let el = ElRef { tag: "div", ..ElRef::default() };
     let pd = |d: &str| compute(&root, &[], &el, &[], Some(d)).pad;
-    if !pd("padding: 0").is_sign_negative() || !pd("padding: 0 0").is_sign_negative() || pd("padding: 0 4px").is_sign_negative() || pd("padding: 0 4px") != 0.0
+    if !pd("padding: 0").is_sign_negative() || !pd("padding: 0 0").is_sign_negative() || pd("padding: 0 4px").is_sign_negative() || pd("padding: 0 4px") != 4.0
+        || !compute(&root, &[], &el, &[], Some("padding: 0 4px")).bx.padv.is_some_and(|v| v == 0.0 && v.is_sign_negative())
         || pd("padding-left: 0").is_sign_negative() || pd("").is_sign_negative() || pd("padding: 6px") != 6.0 {
         return Err("padding: 0 (aniq nol) belgisi xato");
     }
@@ -1945,9 +2107,15 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 s.color = Some(c);
             }
         }
+        "background-image" if low.contains("url(") && !low.contains("gradient(") => {
+            if let Some(u) = extract_url(val) {
+                s.bx.bgimg = Some(BgImg { url: name_hash(&u), size: 0, w: 0.0, pos: 0, rep: true });
+            }
+        }
         "background-image" => {
             if low.trim() == "none" {
                 s.grad = None;
+                s.bx.bgimg = None;
             } else if let Some(g) = parse_gradient(&low) {
                 s.grad = Some(g);
                 s.bg = Some(g.stops[0].0);
@@ -1955,6 +2123,23 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         }
         "box-shadow" => s.shadow = parse_shadow(&low),
         "background-color" | "background" => {
+            // background: url(a.jpg) center / cover no-repeat #fff
+            if prop == "background" && low.contains("url(") {
+                if let Some(u) = extract_url(val) {
+                    let after = low.split(')').skip(1).collect::<Vec<_>>().join(")");
+                    let (pos_part, size_part) = match after.split_once('/') {
+                        Some((p, z)) => (p, z),
+                        None => (after.as_str(), ""),
+                    };
+                    let (size, w) = if size_part.is_empty() { (0, 0.0) } else { bg_size(size_part, s.size) };
+                    s.bx.bgimg = Some(BgImg { url: name_hash(&u), size, w, pos: bg_pos(pos_part), rep: !after.contains("no-repeat") });
+                    if let Some(c) = after.split_whitespace().find_map(parse_color) {
+                        s.bg = Some(c);
+                    }
+                    s.grad = None;
+                }
+                return;
+            }
             if prop == "background" && low.contains("gradient(") {
                 // yaroqsiz gradient — e'tiborsiz (fon özgarmaydi)
                 if let Some(g) = parse_gradient(&low) {
@@ -2095,11 +2280,97 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
             s.mb = bot.clamp(0.0, 200.0);
             let horiz = if p.len() >= 2 { p[1] } else { p.first().copied().unwrap_or("") };
             s.center = horiz == "auto";
+            // margin: V H [B [L]] — gorizontal chekinişlar (auto — markazlaş)
+            if p.len() >= 2 {
+                let r = lenp(p[1], s.size).unwrap_or(0.0);
+                let l = p.get(3).and_then(|x| lenp(x, s.size)).unwrap_or(r);
+                s.bx.mr = r.clamp(0.0, 600.0);
+                s.bx.ml = if p.get(3) == Some(&"auto") { 0.0 } else { l.clamp(0.0, 600.0) };
+            }
         }
         "margin-top" => s.mt = lenp(&low, s.size).unwrap_or(0.0).clamp(0.0, 200.0),
         "margin-bottom" => s.mb = lenp(&low, s.size).unwrap_or(0.0).clamp(0.0, 200.0),
         "margin-left" | "margin-right" | "margin-inline" if low == "auto" => s.center = true,
-        "padding" | "padding-top" | "padding-left" | "padding-inline" | "padding-block" => {
+        "padding" if low.split_whitespace().count() >= 2 && !low.contains("calc(") => {
+            // padding: V H [B [L]] — vertikal va gorizontal alohida
+            let v: Vec<f32> = low.split_whitespace().map(|x| lenp(x, s.size).unwrap_or(0.0).clamp(0.0, 80.0)).collect();
+            let (top, right, bottom, left) = match v.len() {
+                2 => (v[0], v[1], v[0], v[1]),
+                3 => (v[0], v[1], v[2], v[1]),
+                _ => (v[0], v[1], v[2], v[3]),
+            };
+            let h = right.max(left);
+            let vv = top.max(bottom);
+            s.pad = if h == 0.0 { -0.0 } else { h };
+            s.bx.padv = Some(if vv == 0.0 { -0.0 } else { vv });
+        }
+        "padding-left" | "padding-right" | "padding-inline" | "padding-inline-start" | "padding-inline-end" => {
+            if let Some(v) = lenp(low.split_whitespace().next().unwrap_or(""), s.size) {
+                if s.bx.padv.is_none() {
+                    s.bx.padv = Some(if s.pad > 0.0 { s.pad } else { -0.0 });
+                }
+                s.pad = s.pad.max(v.clamp(0.0, 80.0));
+            }
+        }
+        "padding-top" | "padding-bottom" | "padding-block" => {
+            if let Some(v) = lenp(low.split_whitespace().next().unwrap_or(""), s.size) {
+                let cur = s.bx.padv.unwrap_or(if s.pad > 0.0 { s.pad } else { 0.0 });
+                s.bx.padv = Some(cur.max(v.clamp(0.0, 80.0)));
+            }
+        }
+        "margin-left" | "margin-right" | "margin-inline-start" | "margin-inline-end" if low != "auto" => {
+            if let Some(v) = lenp(low.trim(), s.size) {
+                let v = v.clamp(0.0, 600.0);
+                if prop.ends_with("left") || prop.ends_with("start") {
+                    s.bx.ml = v;
+                } else {
+                    s.bx.mr = v;
+                }
+            }
+        }
+        "background-size" => {
+            if let Some(b) = s.bx.bgimg.as_mut() {
+                (b.size, b.w) = bg_size(&low, s.size);
+            }
+        }
+        "background-position" => {
+            if let Some(b) = s.bx.bgimg.as_mut() {
+                b.pos = bg_pos(&low);
+            }
+        }
+        "background-repeat" => {
+            if let Some(b) = s.bx.bgimg.as_mut() {
+                b.rep = !low.contains("no-repeat");
+            }
+        }
+        "border-style" | "border-left-style" | "border-top-style" | "border-right-style" | "border-bottom-style" => {
+            s.bx.bsty = if low.contains("dashed") { 1 } else if low.contains("dotted") { 2 } else { 0 };
+            if low.trim() == "none" || low.trim() == "hidden" {
+                s.bw = 0.0;
+            } else if s.bw == 0.0 && prop == "border-style" {
+                s.bw = 3.0;
+                s.bc = s.bc.or(Some(0x808080));
+            }
+        }
+        "counter-reset" => s.creset = parse_counter(&low, 0),
+        "counter-increment" => s.cinc = parse_counter(&low, 1),
+        "grid-column" | "grid-column-end" | "grid-area" => {
+            let t = low.trim();
+            s.gspan = if let Some(n) = t.split("span").nth(1).and_then(|x| x.trim().split(|c: char| !c.is_ascii_digit()).next()).and_then(|x| x.parse::<u8>().ok()) {
+                n.clamp(1, 12)
+            } else if t.replace(' ', "").contains("1/-1") {
+                255
+            } else if let Some((a, b)) = t.split_once('/') {
+                match (a.trim().parse::<i32>(), b.trim().parse::<i32>()) {
+                    (Ok(a), Ok(b)) if b > a => (b - a).clamp(1, 12) as u8,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+        }
+        "padding" => {
+            s.bx.padv = None;
             if let Some(v) = low.split_whitespace().next().and_then(|x| lenp(x, s.size)) {
                 s.pad = s.pad.max(v.clamp(0.0, 80.0));
             }
@@ -2222,6 +2493,7 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         }
         "border" => {
             s.bside = 15;
+            s.bx.bsty = if low.contains("dashed") { 1 } else if low.contains("dotted") { 2 } else { 0 };
             if low == "none" || low == "0" {
                 s.bw = 0.0;
             } else {
@@ -2936,7 +3208,13 @@ pub fn parse_content(v: &str, attrs: &[(String, String)]) -> Option<String> {
                 "open-quote" => out.push('“'),
                 "close-quote" => out.push('”'),
                 "none" | "normal" => return None,
-                _ => {} // counter(), url(), no-open-quote …
+                "counter" | "counters" => {
+                    // counter(nom, uslub) / counters(nom, ajratgiç, uslub) — joy belgisi
+                    let parts: Vec<&str> = arg.split(',').collect();
+                    let st = parts.get(if name == "counters" { 2 } else { 1 }).map(|x| counter_style(x)).unwrap_or('1');
+                    out.push_str(&counter_mark(parts[0].trim(), st));
+                }
+                _ => {} // url(), no-open-quote …
             }
         }
     }
@@ -3400,13 +3678,18 @@ pub fn self_test_pseudo() -> Result<usize, &'static str> {
     for (v, want) in [
         ("\"→ \"", Some("→ ")), ("'a' attr(title) \"!\"", Some("aZamin!")), ("\"\\201C\"", Some("“")), ("\"x\\A y\"", Some("x\ny")),
         ("\"q\\\"q\"", Some("q\"q")), ("''", Some("")), ("none", None), ("normal", None), ("attr(yoq)", Some("")),
-        ("open-quote attr(data-n) close-quote", Some("“7”")), ("counter(c) \".\"", Some(".")), ("\"\\2014 \\00A0\"", Some("—\u{a0}")),
+        ("open-quote attr(data-n) close-quote", Some("“7”")), ("\"\\2014 \\00A0\"", Some("—\u{a0}")),
     ] {
         if parse_content(v, &attrs).as_deref() != want {
             return Err("content qiymati notöğri öqildi");
         }
         n += 1;
     }
+    // counter(c) — hisoblagiç belgisi (hujjatda qiymat bilan almaştiriladi)
+    if parse_content("counter(c) \".\"", &attrs) != Some(counter_mark("c", '1') + ".") {
+        return Err("counter() belgisi notöğri");
+    }
+    n += 1;
     // Kaskad: psevdo qoidalar elementning özi uçun qöllanmaydi; uslub elementdan meros
     let rules = parse_sheet("p { color: #112233 } p::before { content: '» '; font-weight: bold } p:after { content: attr(title); color: #445566 } p::before:hover { content: 'H' }");
     let el = ElRef { tag: "p", attrs: &attrs, ..ElRef::default() };
@@ -3437,4 +3720,43 @@ pub fn self_test_pseudo() -> Result<usize, &'static str> {
     }
     n += 6;
     Ok(n)
+}
+
+/// Qoidalarda :has() bormi (hujjat tahlilidan keyin avlodlar bilan qayta uslublanadi).
+pub fn has_has(rules: &[Rule]) -> bool {
+    rules.iter().any(|r| r.sel.iter().any(|ch| ch.iter().any(|c| c.pseudo.iter().any(|p| matches!(p, Pseudo::Has(_))))))
+}
+
+/// Qoidalarda :focus / :focus-within bormi.
+pub fn has_focus(rules: &[Rule]) -> bool {
+    rules.iter().any(|r| r.sel.iter().any(|ch| ch.iter().any(|c| c.focus != 0)))
+}
+
+/// :has() li compound elementga mos kelishi mumkinmi (teg/id/klass böyiça): (özi, avlodlari ham).
+pub fn has_target(rules: &[Rule], tag: &str, id: &str, classes: &[String]) -> (bool, bool) {
+    let me = ElRef { tag, id, classes, hover: true, focus: 3, ..ElRef::default() };
+    let (mut own, mut kids) = (false, false);
+    for r in rules {
+        for ch in &r.sel {
+            for (i, c) in ch.iter().enumerate() {
+                if c.pseudo.iter().any(|p| matches!(p, Pseudo::Has(_))) && simple_match(c, &me, false) {
+                    if i + 1 == ch.len() {
+                        own = true;
+                    } else {
+                        kids = true;
+                    }
+                }
+            }
+        }
+    }
+    (own, kids)
+}
+
+/// Element :hover / :focus / :focus-within holatida fon yoki çegara oladimi (quti oldindan oçilişi uçun).
+pub fn dyn_box(rules: &[Rule], tag: &str, id: &str, classes: &[String]) -> bool {
+    let me = ElRef { tag, id, classes, hover: true, focus: 3, ..ElRef::default() };
+    rules.iter().any(|r| {
+        r.decls.iter().any(|(k, _)| k.starts_with("background") || k.starts_with("border") || k == "outline" || k == "box-shadow")
+            && r.sel.iter().any(|ch| ch.last().is_some_and(|c| (c.hover || c.focus != 0) && simple_match(c, &me, false)))
+    })
 }
