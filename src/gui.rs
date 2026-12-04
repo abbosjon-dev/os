@@ -10451,6 +10451,7 @@ a[href$=".pdf"]{color:#dc2626}
 <h2>Tez havolalar</h2>
 <ul>
 <li><a href="zamin://sinov">JavaScript va CSS sinovi</a></li>
+<li><a href="zamin://js2">JavaScript ES6+ sinovi: class, destrukturlaş, RegExp, Map/Set</a></li>
 <li><a href="~/Hujjatlar/zamin.html">Zamin OS qöllanmasi</a> — mahalliy HTML fayl</li>
 <li><a href="zamin://forma">Formalar va fetch() sinovi</a></li>
 <li><a href="zamin://veb">Flex, grid, jadval, async/await sinovi</a></li>
@@ -10524,6 +10525,63 @@ function qosh(k) { jami += k; document.getElementById("natija").textContent = ja
 function nol() { jami = 0; document.getElementById("natija").textContent = "0"; }
 document.write("<p>Bu qator <b>document.write</b> bilan qöşildi. Sana: " + new Date().toLocaleDateString() + "</p>");
 console.log("Sinov sahifasi:", s.length, "ta Fibonaçi soni");
+</script>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
+        "zamin://js2" => r##"<title>JavaScript ES6+ sinovi</title>
+<style>
+body{background:#f5f5f7;color:#1d1d1f}
+h1{color:#0a58ca}
+table{border-collapse:collapse}
+td,th{border:1px solid #c7c7cc;padding:3px 8px}
+th{background:#e5e5ea}
+.ok{color:#248a3d;font-weight:bold}
+.xato{color:#d70015;font-weight:bold}
+#jami{font-size:20px;font-weight:bold}
+</style>
+<h1>JavaScript ES6+ sinovi</h1>
+<p>Har bir qator — öz interpretatorimizda bajarilgan ifoda va kutilgan natija bilan solişitiriş.</p>
+<p id="jami">…</p>
+<table><thead><tr><th>Imkoniyat</th><th>Natija</th><th>Holat</th></tr></thead><tbody id="qatorlar"></tbody></table>
+<script>
+class Hayvon {
+  #oyoq = 4;
+  static soni = 0;
+  constructor(nom) { this.nom = nom; Hayvon.soni++; }
+  get tavsif() { return `${this.nom} (${this.#oyoq} oyoq)`; }
+  ovoz() { return "..."; }
+}
+class It extends Hayvon {
+  ovoz() { return "vov! " + super.ovoz(); }
+}
+const sinovlar = [
+  ["Destrukturlaş", () => { const [a, , b = 7, ...r] = [1, 2, undefined, 4, 5]; const {x, y: z = 3} = {x: 9}; return [a, b, r.length, x, z].join(","); }, "1,7,2,9,3"],
+  ["Standart va ...rest parametrlar", () => { const f = (a, b = a * 2, ...c) => a + b + c.length; return f(2) + f(1, 1, 0, 0); }, "10"],
+  ["switch / case", () => { const t = x => { switch (x) { case 1: return "bir"; case 2: case 3: return "kichik"; default: return "katta"; } }; return [1, 3, 9].map(t).join(" "); }, "bir kichik katta"],
+  ["Obyekt spread, hisoblangan kalit", () => { const k = "rang"; return JSON.stringify({...{a: 1, b: 2}, [k + "1"]: "kök", b: 5}); }, '{"a":1,"b":5,"rang1":"kök"}'],
+  ["??= ||= &&=", () => { let a = null, b = 0, c = 1; a ??= "x"; b ||= "y"; c &&= "z"; return a + b + c; }, "xyz"],
+  ["class, extends, super, get, #xususiy", () => { const it = new It("Boboy"); return it.tavsif + " " + it.ovoz() + " " + (it instanceof Hayvon); }, "Boboy (4 oyoq) vov! ... true"],
+  ["static maydon", () => { new Hayvon("Mushuk"); return Hayvon.soni; }, "2"],
+  ["RegExp: test, guruhlar", () => { const m = "Sana: 2026-12-04".match(/(\d{4})-(\d\d)-(\d\d)/); return /^[\w.]+@\w+\.uz$/.test("info@zamin.uz") + " " + m[1] + "/" + m[2]; }, "true 2026/12"],
+  ["RegExp: replace funksiya bilan", () => "salom katta dunyo".replace(/\b\w/g, h => h.toUpperCase()), "Salom Katta Dunyo"],
+  ["RegExp: split, $1 almaştiriş", () => "a1b22c333".split(/\d+/).join("-") + " " + "Ali Vali".replace(/(\w+) (\w+)/, "$2 $1"), "a-b-c- Vali Ali"],
+  ["Map", () => { const m = new Map([["olma", 3]]); m.set("nok", 5).set("olma", 4); let s = ""; for (const [k, v] of m) s += k + "=" + v + " "; return s + m.size; }, "olma=4 nok=5 2"],
+  ["Set", () => { const s = new Set([3, 1, 3, 2, 1]); return [...s].join("") + " " + s.has(2) + " " + s.size; }, "312 true 3"],
+  ["Strelkali funksiya: leksik this", () => { const o = {t: 0, qosh(xs) { xs.forEach(x => { this.t += x; }); return this.t; }}; return o.qosh([1, 2, 3]); }, "6"],
+  ["async / await", () => typeof (async () => 1)().then, "function"],
+];
+let ok = 0, html = "";
+for (const [nom, f, kutilgan] of sinovlar) {
+  let natija;
+  try { natija = String(f()); } catch (e) { natija = "xato: " + e; }
+  const yaxshi = natija === kutilgan;
+  if (yaxshi) ok++;
+  html += `<tr><td>${nom}</td><td>${natija.replace(/</g, "&lt;")}</td><td class="${yaxshi ? "ok" : "xato"}">${yaxshi ? "OK" : "XATO (kutilgan " + kutilgan + ")"}</td></tr>`;
+}
+document.getElementById("qatorlar").innerHTML = html;
+const j = document.getElementById("jami");
+j.textContent = `${ok} / ${sinovlar.length} ta sinov ötdi`;
+j.className = ok === sinovlar.length ? "ok" : "xato";
+console.log("js2:", ok, "/", sinovlar.length);
 </script>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
         "zamin://ramka" => r##"<title>iframe sinovi</title>
@@ -11722,8 +11780,10 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 }
             }
             let per_row = if b.fmode == 3 { (b.gcols.max(1) as usize).min(cols.len().max(1)) } else { cols.len().clamp(1, 8) };
-            let gap = if b.fgap > 0.0 { lpx(b.fgap) } else { u / 2 };
-            y += u / 4;
+            // fgap < 0 — border-collapse: kataklar bir-biriga tegib turadi
+            let gap = if b.fgap > 0.0 { lpx(b.fgap) } else if b.fgap < 0.0 { 0 } else { u / 2 };
+            let row_gap = if b.fgap < 0.0 { 0 } else if b.fgap > 0.0 { gap } else { u / 4 };
+            y += row_gap;
             for row in cols.chunks(per_row) {
                 let n = row.len();
                 let avail = full.saturating_sub(gap * (n.saturating_sub(1)));
@@ -11771,7 +11831,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 }
                 rs_pend.retain(|p| p.1 > 0);
                 rs_pend.extend(rs_new);
-                y = bottom + u / 4;
+                y = bottom + row_gap;
             }
             open_box.clear();
             bi = j;

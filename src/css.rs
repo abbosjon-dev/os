@@ -72,6 +72,7 @@ pub struct Sty {
     pub lst: u8,
     // letter-spacing (meros bölib ötadi): harflar orasiga qöşiladigan CSS px (manfiy ham)
     pub ls: f32,
+    pub tsp: f32, // jadval kataklari orasi (meros): -1 — standart, 0 — border-collapse, > 0 — border-spacing px
 }
 
 /// list-style-type qiymatlari (`Sty::lst`).
@@ -133,7 +134,7 @@ impl Sty {
             flex: 0, gap: 0.0, gcols: 0, justify: 0, grow: 0.0,
             pos: 0, ins: [None; 4], float: 0, clear: 0, grad: None, shadow: None,
             h: None, minh: None, lh: 0.0, tt: 0, ws: 0, ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, cw: 0.0, ib: false, valign: 0, invis: false,
-            z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0,
+            z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -1510,6 +1511,14 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 s.flex = 2;
             } else if s.flex == 2 && low.starts_with("row") {
                 s.flex = 1;
+            }
+        }
+        "border-collapse" => s.tsp = if low.trim() == "collapse" { 0.0 } else { -1.0 },
+        "border-spacing" => {
+            if s.tsp != 0.0 {
+                if let Some(v) = low.split_whitespace().next().and_then(|x| length(x, s.size)) {
+                    s.tsp = v.clamp(0.0, 100.0);
+                }
             }
         }
         "gap" | "column-gap" | "grid-gap" | "grid-column-gap" => {

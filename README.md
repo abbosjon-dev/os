@@ -212,6 +212,30 @@ körsatiladi.) Rasm eskizlari keşlanadi: papka qayta yuklanganda qayta dekodlan
   (`rw-r--r--`, `rwxr-xr-x`, sticky `t`), begona foydalanuvçiga rad (ruxsat özgarmaydi) va
   admin özgartirişini tekşiradi.
 
+### Brauzer: veb moslik jadvali (HTML / CSS / JavaScript)
+
+Brauzer dvigatellari (HTML tahlilchi, CSS kaskad va joylashuv, JS interpretator, RegExp)
+to'liq noldan yozilgan, shuning uchun veb standartlari **bosqichma-bosqich** qo'shiladi:
+har bosqichda bitta modul butunligicha, sinov sahifasi va yuklanish self-testi bilan.
+Quyidagi jadval — hozirgi holat (har versiyada yangilanadi).
+
+| Soha | Qo'llanadi | Hali yo'q |
+|---|---|---|
+| **HTML** | Barcha matn/blok teglari, ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar (radio, select, range, color, file…), `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1 | `<video>` ijrosi (faqat poster), `<template>`, shadow DOM, Web Components |
+| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, `:hover`, `::before/::after`, `@media`, `@import` | `:focus` holati, `:has()`, `@container`, `@layer` |
+| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, **`border-collapse`, `border-spacing`** | `transform`, `transition`, `animation`, `@font-face` (veb shriftlar), `flex-wrap`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, `position: sticky` (relative kabi) |
+| **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await` | generatorlar (`function*`, `yield`), `Symbol`/iteratorlar protokoli, yorliqli `break`, `Proxy`, `BigInt`, modullar (`import/export`) |
+| **JS kutubxonasi** | `Array` (map/filter/reduce/sort/find/…/`Array.from`), `String` (jumladan `match/matchAll/replace/split` RegExp bilan, `at`, `padStart`), **`RegExp`** (o'z dvigatelimiz), **`Map/Set`**, `Math`, `Date`, `JSON`, `Promise` (`then`, `async/await`), `URLSearchParams`, `encodeURIComponent` | `Intl`, `WeakRef`, typed arrays, `structuredClone` |
+| **DOM va Web API** | `getElementById/querySelector(All)`, `textContent/innerHTML/innerText` (jadval qismlari ham), `style.*`, `classList`, `createElement/appendChild`, `onclick/addEventListener`, `setTimeout/setInterval`, `fetch` (GET/POST), `localStorage`, `console`, `alert`, `<canvas>` 2D | `XMLHttpRequest`, `requestAnimationFrame`, klaviatura hodisalari (`keydown`), `removeChild`, `dataset`, WebSocket |
+
+Sinov sahifasi **`zamin://js2`** — har bir yangi JS imkoniyati bajariladi va natija kutilgan
+qiymat bilan solishtiriladi (14/14). Shu sahifani yozishda ikkita brauzer xatosi topilib tuzatildi:
+`tbody.innerHTML` ga yozilgan `<tr>` qatorlari jadvaldan tashqarida tahlil qilinib yo'qolardi
+(endi fragment jadval kontekstida tahlil qilinadi, bo'sh element ham to'ldiriladi) va
+`border-collapse: collapse` e'tiborsiz qolardi (kataklar orasida bo'shliq).
+
+![JS ES6+ sinovi: zamin://js2](docs/web-js2.png)
+
 ### Brauzer: to'liq HTML (`zamin://html` sinov sahifasi)
 
 | Matn teglari va belgilar | Ro'yxatlar (A./iv./teskari), ichma-ich belgilar |

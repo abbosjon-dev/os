@@ -293,6 +293,46 @@ impl Doc {
     /// Element tarkibini almaştiradi: matn (textContent) yoki HTML (innerHTML).
     pub fn set_content(&mut self, el: usize, text: &str, html: bool) {
         let e = el as u16;
+        // 0) Jadval qismlari (table/thead/tbody/tfoot/tr): fragment jadval konteksida tahlil qilinadi
+        //    (<tr>/<td> teglari jadvaldan tashqarida tushib qolmasin); element böş bölsa ham ishlaydi.
+        let tag = self.elems.get(el).map(|x| x.tag.clone()).unwrap_or_default();
+        if html && matches!(tag.as_str(), "table" | "thead" | "tbody" | "tfoot" | "tr") {
+            let wrapped = if tag == "tr" { alloc::format!("<table><tr>{}</tr></table>", text) } else { alloc::format!("<table>{}</table>", text) };
+            let mut d = parse_frag(&wrapped, &self.rules);
+            let off = self.elems.len() as u16;
+            for x in d.elems.iter_mut() {
+                x.parent = if x.parent == NO_EL { e } else { x.parent + off };
+            }
+            let remap = |v: u16| if v == NO_EL { e } else { v + off };
+            // flex/joylaşuv seriyalari fragmentda 1 dan boşlanadi — hujjatdagilar bilan to'qnaşmasin
+            let sbase = self.blocks.iter().map(|b| b.flex.max(b.fcol)).max().unwrap_or(0) + 1;
+            for b in d.blocks.iter_mut() {
+                b.el = remap(b.el);
+                if b.flex != 0 {
+                    b.flex += sbase;
+                }
+                if b.fcol != 0 {
+                    b.fcol += sbase;
+                }
+                for sp in b.spans.iter_mut() {
+                    sp.el = remap(sp.el);
+                }
+            }
+            self.adopt_canvases(&mut d);
+            self.elems.extend(d.elems);
+            let range: Vec<usize> = (0..self.blocks.len()).filter(|&k| self.within(self.blocks[k].el, e)).collect();
+            let at = match range.first() {
+                Some(&f) => f,
+                // böş element: hujjat tartibida undan keyingi birinçi blok oldiga
+                None => (0..self.blocks.len()).find(|&k| self.blocks[k].el != NO_EL && self.blocks[k].el > e && !self.within(self.blocks[k].el, e)).unwrap_or(self.blocks.len()),
+            };
+            for k in range.iter().rev() {
+                self.blocks.remove(*k);
+            }
+            let at = at.min(self.blocks.len());
+            self.blocks.splice(at..at, d.blocks);
+            return;
+        }
         // 1) Blok darajasidagi element: içidagi barça bloklar → yangisi
         let range: Vec<usize> = (0..self.blocks.len()).filter(|&k| self.within(self.blocks[k].el, e)).collect();
         if let (Some(&first), Some(&last)) = (range.first(), range.last()) {
@@ -1675,6 +1715,10 @@ impl P {
                 let n: i32 = if let Some(r) = t.strip_prefix('+') { 3 + r.parse::<i32>().unwrap_or(0) } else if let Some(r) = t.strip_prefix('-') { 3 - r.parse::<i32>().unwrap_or(0) } else { t.parse().unwrap_or(3) };
                 st.size = SIZES[(n.clamp(1, 7) - 1) as usize];
             }
+        }
+        // Jadval qatori: border-collapse / border-spacing → kataklar orasi (-1 — nol)
+        if name == "tr" && st.gap == 0.0 && st.tsp >= 0.0 {
+            st.gap = if st.tsp > 0.0 { st.tsp } else { -1.0 };
         }
         // Jadval kataklari: border / cellpadding atributlari, colspan
         if name == "td" || name == "th" {
