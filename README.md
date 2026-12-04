@@ -221,7 +221,7 @@ Quyidagi jadval — hozirgi holat (har versiyada yangilanadi).
 
 | Soha | Qo'llanadi | Hali yo'q |
 |---|---|---|
-| **HTML** | Barcha matn/blok teglari, ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar (radio, select, range, color, file…), `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1 | `<video>` ijrosi (faqat poster), `<template>`, shadow DOM, Web Components |
+| **HTML** | Barcha HTML5 teglari (shu jumladan `dialog`, `ruby/rt/rp`, `bdo/bdi`, `output`, `hgroup`, `search`, `datalist`, `track/param`) va eskirganlari (`center`, `font`, `marquee`, `nobr`, `xmp/listing/plaintext`, `frameset/frame`, `acronym`, `strike`, `tt`, `dir`), maxsus elementlar (`<my-widget>`), ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar, `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1. **"Iflos" HTML**: HTML5 nazarda tutilgan yopilishlar (`<td>`, `<tr>`, `<li>`, `<dt>/<dd>`, `<p>`, sarlavhalar, `<a>`), noto'g'ri ichma-ichlik, matndagi `<`, atribut ichidagi `>`, katta harfli teglar, qo'shtirnoqsiz atributlar, nuqta-vergulsiz `&amp`, BOM | `<video>` ijrosi (faqat poster), `<template>` mazmuni, shadow DOM, `marquee` harakati |
 | **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, `:hover`, `::before/::after`, `@media`, `@import` | `:focus` holati, `:has()`, `@container`, `@layer` |
 | **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, **`border-collapse`, `border-spacing`** | `transform`, `transition`, `animation`, `@font-face` (veb shriftlar), `flex-wrap`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, `position: sticky` (relative kabi) |
 | **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await` | generatorlar (`function*`, `yield`), `Symbol`/iteratorlar protokoli, yorliqli `break`, `Proxy`, `BigInt`, modullar (`import/export`) |
@@ -235,6 +235,29 @@ qiymat bilan solishtiriladi (14/14). Shu sahifani yozishda ikkita brauzer xatosi
 `border-collapse: collapse` e'tiborsiz qolardi (kataklar orasida bo'shliq).
 
 ![JS ES6+ sinovi: zamin://js2](docs/web-js2.png)
+
+### Brauzer: HTML bardoshi va kamdan-kam teglar (`zamin://html2`)
+
+| Yopilmagan teglar, jadval, matndagi `<` | dialog, ruby, xmp, bdo, frameset |
+|---|---|
+| ![HTML bardoshi](docs/web-html2.png) | ![Kamdan-kam teglar](docs/web-html2b.png) |
+
+Haqiqiy saytlar HTMLni ko'pincha "iflos" yozadi, brauzer esa uni xatosiz ko'rsatishi kerak. Tahlilchiga
+HTML5 daraxt qurish qoidalarining asosiy qismi qo'shildi:
+- **Nazarda tutilgan yopilishlar**: yangi `<td>/<th>` oldingi katakni, `<tr>` oldingi qatorni,
+  `<tbody>` oldingi bo'limni, `<li>` oldingi elementni (ichki ro'yxatgacha), `<dt>/<dd>` bir-birini,
+  blok teg (`div`, `ul`, `table`, `h1`…) ochiq `<p>` ni yopadi. Sarlavha ichida yangi sarlavha va
+  `<a>` ichida yangi `<a>` ham yopiladi. Jadvaldan tashqaridagi `<td>/<tr>` e'tiborsiz qoladi.
+  Avval yopilmagan kataklar bir-birining ichiga kirib ketardi.
+- **Tokenizator**: `<` dan keyin harf bo'lmasa — oddiy matn (`3 < 5`); atribut qiymatidagi `>`
+  (`title="a>b"`); `<my-widget>`, `<x:y>` nomlari; `</br>`; `<image>` → `<img>`; BOM; nuqta-vergulsiz
+  `&amp &lt &gt &quot &nbsp &copy &reg`.
+- **Yangi teglar**: `dialog` (faqat `open` bilan, ramkali), `ruby/rt/rp`, `bdo dir=rtl` (belgilar
+  teskari; qator ichidagi `dir` blok yo'nalishini o'zgartirmaydi), `xmp/listing/plaintext` (ichidagi
+  teglar aynan matn), `frameset/frame` (har ramka havola), `noframes/noembed/datalist` yashirin,
+  `marquee`, `nobr`, `hgroup`, `search`, `output`, `track/param/keygen` (bo'sh teglar).
+- Yuklanish self-testi `[ok] HTML bardoshi` — 59 ta holat: 50 tasi matn natijasini, 9 tasi
+  daraxt tuzilmasini (elementning otasini) tekshiradi.
 
 ### Brauzer: to'liq HTML (`zamin://html` sinov sahifasi)
 

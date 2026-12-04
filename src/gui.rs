@@ -10456,6 +10456,7 @@ a[href$=".pdf"]{color:#dc2626}
 <li><a href="zamin://forma">Formalar va fetch() sinovi</a></li>
 <li><a href="zamin://veb">Flex, grid, jadval, async/await sinovi</a></li>
 <li><a href="zamin://html">Barça HTML elementlari sinovi</a></li>
+<li><a href="zamin://html2">HTML bardoşi: yopilmagan teglar, ruby, dialog, xmp, frameset</a></li>
 <li><a href="zamin://joylasuv">CSS position va float sinovi</a></li>
 <li><a href="zamin://ramka">iframe: ichki hujjatlar sinovi</a></li>
 <li><a href="zamin://matn">text-align, dir=rtl, height, line-height va text-transform sinovi</a></li>
@@ -10526,6 +10527,30 @@ function nol() { jami = 0; document.getElementById("natija").textContent = "0"; 
 document.write("<p>Bu qator <b>document.write</b> bilan qöşildi. Sana: " + new Date().toLocaleDateString() + "</p>");
 console.log("Sinov sahifasi:", s.length, "ta Fibonaçi soni");
 </script>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
+        "zamin://html2" => r##"<title>HTML bardoşi va kamdan-kam teglar</title>
+<style>
+body{background:#f5f5f7;color:#1d1d1f}
+h1{color:#0a58ca}
+.izoh{color:#6e6e73;font-size:14px}
+</style>
+<h1>HTML: kamdan-kam teglar va "iflos" yozuv</h1>
+<p class="izoh">Bu sahifa ataylab noto'g'ri yozilgan: yopilmagan teglar, katta harflar, qöştirnoqsiz atributlar.</p>
+<h2>Yopilmagan teglar</h2>
+<UL><LI>Birinçi element<LI>Ikkinçi (&lt;/LI&gt; yöq)<LI>Uçinçi</UL>
+<table border=1><tr><th>Ism<th>Ball<tr><td>Ali<td>95<tr><td>Vali<td>87</table>
+<p>Matnda belgilar: 3 < 5 va 7 > 2 — teg emas &amp &copy 2026
+<h2>Ruby (talaffuz izohi)</h2>
+<p><ruby>Тошкент<rp>(</rp><rt>Toşkent</rt><rp>)</rp></ruby> · <ruby>Самарқанд<rp>(</rp><rt>Samarqand</rt><rp>)</rp></ruby> — asosiy matn va uning öqilişi (rt)</p>
+<h2>Dialog</h2>
+<dialog>Bu yopiq dialog — körinmaydi</dialog>
+<dialog open><b>Oçiq dialog</b> (open atributi bilan)</dialog>
+<h2>xmp — teglar aynan matn</h2>
+<xmp><b>qalin emas</b> <i>kursiv emas</i></xmp>
+<h2>Boşqalar</h2>
+<p><bdo dir="rtl">Zamin</bdo> · <output>42</output> · <nobr>uzilmaydigan uzun qator</nobr> · <my-widget>maxsus element</my-widget></p>
+<marquee>marquee — yuguruvçi qator (statik körsatiladi)</marquee>
+<frameset><frame src="zamin://bosh"><frame src="zamin://js2"></frameset>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
         "zamin://js2" => r##"<title>JavaScript ES6+ sinovi</title>
 <style>

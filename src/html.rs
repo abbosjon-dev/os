@@ -983,6 +983,8 @@ fn entity(name: &str) -> Option<char> {
     })
 }
 
+const LEGACY_ENT: [(&str, char); 7] = [("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("nbsp", ' '), ("copy", '©'), ("reg", '®')];
+
 pub fn decode_entities(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -993,6 +995,12 @@ pub fn decode_entities(s: &str) -> String {
             Some((c, j)) => {
                 out.push(c);
                 rest = &tail[j + 1..];
+            }
+            // nuqta-vergulsiz eskirgan nomlar: &amp &lt &gt &quot &nbsp &copy &reg
+            None if LEGACY_ENT.iter().any(|(n, _)| tail.starts_with(n)) => {
+                let (n, c) = LEGACY_ENT.iter().find(|(n, _)| tail.starts_with(n)).unwrap();
+                out.push(*c);
+                rest = &tail[n.len()..];
             }
             None => {
                 out.push('&');
@@ -1036,9 +1044,11 @@ tr{display:flex}td,th{padding:3px}th{font-weight:bold}\
 h4{font-size:1em}h5{font-size:.83em}h6{font-size:.67em}dt{font-weight:bold}caption{text-align:center;font-weight:bold}\
 figcaption{font-size:.85em;text-align:center}fieldset{border:1px solid #808080;padding:8px;border-radius:6px;margin:8px 0}\
 legend{font-weight:bold}address{font-style:italic}summary{font-weight:bold}sub,sup{font-size:.75em}kbd{font-size:.9em}\
-figure{margin:8px 0}";
+figure{margin:8px 0}marquee,hgroup,search,dialog,frameset,listing,xmp,plaintext{display:block}nobr{white-space:nowrap}\
+dialog{border:2px solid #555555;padding:12px;margin:8px 0;border-radius:6px}rt{font-size:.75em}strike,s{text-decoration:line-through}\
+acronym{text-decoration:underline dotted}tt{font-size:.9em}dir{display:block}";
 
-const VOID: [&str; 12] = ["br", "hr", "img", "meta", "link", "input", "area", "base", "col", "embed", "source", "wbr"];
+const VOID: [&str; 18] = ["br", "hr", "img", "meta", "link", "input", "area", "base", "col", "embed", "source", "wbr", "track", "param", "frame", "keygen", "basefont", "isindex"];
 
 struct Open {
     tag: String,
@@ -1140,6 +1150,7 @@ struct P {
     form: u16,
     dets: Vec<(u16, bool)>,          // oçiq <details> steki
     tborder: Vec<bool>,              // <table border> steki
+    bdo_rtl: Vec<usize>,             // oçiq <bdo dir=rtl> lar (stek çuqurligi) — matn teskari
     tgrid: Vec<TGrid>,               // jadval qatorlari: rowspan egallagan ustunlar
     rs_new: bool,                    // oxirgi katak rowspan qöşdi (kengligini yozib qöyiş uçun)
     media: Option<(String, String, String, u16, u16)>, // <video>/<audio>: (turi, manba, poster, width, height)
@@ -1496,6 +1507,11 @@ impl P {
             return;
         }
         let mut s = decode_entities(t);
+        let depth = self.stack.len();
+        self.bdo_rtl.retain(|&d| d <= depth);
+        if !self.bdo_rtl.is_empty() {
+            s = s.chars().rev().collect();
+        }
         // white-space: pre / pre-wrap — bo'şliqlar va \n saqlanadi; pre-line — faqat \n
         let ws = self.top().ws;
         let keep = self.pre > 0 || ws == 2 || ws == 3;
@@ -1687,9 +1703,13 @@ impl P {
         let classes: Vec<String> = attr(tag, "class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default();
         let mut parent = self.top();
         // dir="rtl" / dir="ltr" — CSS `direction` dan oldin (CSS ustun turadi)
+        //   Qator içidagi elementlar (span, bdo…) blok yönalişini özgartirmaydi;
+        //   <bdo dir=rtl> — belgilar tartibi teskari çiziladi (bidi override).
+        let inline_dir = matches!(name, "bdo" | "bdi" | "span" | "a" | "b" | "i" | "em" | "strong" | "q" | "cite" | "output" | "small" | "mark");
         match attr(tag, "dir").map(|d| d.to_ascii_lowercase()).as_deref() {
-            Some("rtl") => parent.rtl = true,
-            Some("ltr") => parent.rtl = false,
+            Some("rtl") if name == "bdo" => self.bdo_rtl.push(self.stack.len() + 1),
+            Some("rtl") if !inline_dir => parent.rtl = true,
+            Some("ltr") if !inline_dir => parent.rtl = false,
             _ => {}
         }
         // Haqiqiy <html>/<body> tegi yaşirin elementning örnini egallaydi
@@ -1759,6 +1779,10 @@ impl P {
             };
         }
         if attr(tag, "hidden").is_some() || tag.split_whitespace().any(|w| w.eq_ignore_ascii_case("hidden")) {
+            st.hidden = true;
+        }
+        // <dialog> faqat `open` atributi bilan körinadi
+        if name == "dialog" && attr(tag, "open").is_none() && !tag.split_whitespace().any(|w| w.eq_ignore_ascii_case("open")) {
             st.hidden = true;
         }
         let onclick = attr(tag, "onclick");
@@ -2218,8 +2242,9 @@ fn parse_doc(src: &str, extra_css: &str, depth: u8) -> Doc {
 }
 
 fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc {
+    let src = src.trim_start_matches('\u{feff}'); // UTF-8 BOM
     let rules: Vec<Rule> = rules.to_vec();
-    let mut p = P { doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, pse: false };
+    let mut p = P { doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, pse: false };
     p.need = css::needs(&p.rules);
     p.pse = css::has_pseudo(&p.rules);
     // content: attr(…) — element atributlari saqlanişi kerak
@@ -2233,19 +2258,43 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
     let mut i = 0;
     let b = src.as_bytes();
     while i < b.len() {
-        if b[i] == b'<' {
+        // '<' dan keyin harf, '/', '!' yoki '?' kelmasa — bu teg emas, oddiy matn ("a < b")
+        if b[i] == b'<' && b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?')) {
             if src[i..].starts_with("<!--") {
                 i = src[i..].find("-->").map(|j| i + j + 3).unwrap_or(b.len());
                 continue;
             }
-            let qend = if is_iframe_at(b, i) { tag_end_quoted(src, i) } else { None };
+            // atribut qiymatidagi '>' teg oxiri emas: title="a>b"
+            let qend = tag_end_quoted(src, i);
             let Some(end) = qend.or_else(|| src[i..].find('>').map(|j| i + j)) else { break };
             let tag = &src[i + 1..end];
             i = end + 1;
             let closing = tag.starts_with('/');
             let t = tag.trim_start_matches('/');
-            let name: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-            if name.is_empty() {
+            // nom: harf-raqam, maxsus elementlar uçun '-' va ':' (my-widget, x:y)
+            let mut name: String = t.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == ':').collect::<String>().to_ascii_lowercase();
+            if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic() {
+                continue;
+            }
+            if name == "image" {
+                name = String::from("img"); // eskirgan sinonim
+            }
+            if closing && name == "br" {
+                p.br(); // </br> — <br> kabi
+                continue;
+            }
+            // xmp / listing / plaintext: içidagi hammasi aynan matn (teglar tahlil qilinmaydi)
+            if !closing && matches!(name.as_str(), "xmp" | "listing" | "plaintext") {
+                let low = src[i..].to_ascii_lowercase();
+                let e = if name == "plaintext" { b.len() } else { low.find(&alloc::format!("</{}", name)).map(|j| i + j).unwrap_or(b.len()) };
+                p.open("pre", "pre");
+                p.start(Kind::Pre);
+                p.pre += 1;
+                p.text(&src[i..e].trim_start_matches('\n').replace('&', "&amp;"));
+                p.pre -= 1;
+                p.flush();
+                p.close("pre");
+                i = e;
                 continue;
             }
             if p.need.2 && !closing {
@@ -2321,7 +2370,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 i = e;
                 continue;
             }
-            if !closing && (name == "script" || name == "style" || name == "noscript" || name == "template") {
+            if !closing && matches!(name.as_str(), "script" | "style" | "noscript" | "template" | "noframes" | "noembed" | "datalist") {
                 let close = alloc::format!("</{}", name);
                 let low = src[i..].to_ascii_lowercase();
                 let e = low.find(&close).map(|j| i + j).unwrap_or(b.len());
@@ -2348,63 +2397,20 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 p.flush();
                 continue;
             }
-            if closing {
-                // ::after — elementning oxirgi bolasi sifatida (yopilişdan oldin)
-                if p.pse && p.stack.last().is_some_and(|o| o.tag == name) {
-                    p.pseudo(css::PE_AFTER);
-                }
-                match name.as_str() {
-                    "video" | "audio" => {
-                        p.close(&name);
-                        if let Some((kind, msrc, poster, mw, mh)) = p.media.take() {
-                            if !p.hidden() {
-                                p.media_card(&kind, msrc, poster, mw, mh);
-                            }
-                        }
-                        continue;
-                    }
-                    "q" => p.text("”"),
-                    "details" => {
-                        p.flush();
-                        p.dets.pop();
-                    }
-                    "summary" | "caption" | "legend" | "figcaption" => p.flush(),
-                    "table" => {
-                        p.rs_fill(true);
-                        p.flush();
-                        p.tborder.pop();
-                        p.tgrid.pop();
-                    }
-                    "tr" => {
-                        p.rs_fill(true);
-                        p.flush();
-                        if let Some(g) = p.tgrid.last_mut() {
-                            g.in_row = false;
-                        }
-                    }
-                    "form" => {
-                        p.flush();
-                        p.form = NO_EL;
-                    }
-                    "title" => p.in_title = false,
-                    "p" | "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "td" | "th" | "center" | "aside" | "figure" | "dd" | "dt" | "dl" | "fieldset" | "address" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "blockquote" => p.flush(),
-                    "ul" | "ol" => {
-                        p.flush();
-                        p.lists.pop();
-                    }
-                    "pre" => {
-                        p.pre = p.pre.saturating_sub(1);
-                        p.flush();
-                    }
-                    _ => {}
-                }
-                // inline-block yopildi — keyingi mazmun yangi blokda (qöşni quti yoki ota matni)
-                if p.stack.iter().rev().find(|o| o.tag == name).is_some_and(|o| o.sty.ib) {
-                    p.flush();
-                }
-                p.close(&name);
+            // jadvalsiz </td> va h.k. — e'tiborsiz
+            if closing && matches!(name.as_str(), "td" | "th" | "tr") && !p.stack.iter().any(|o| o.tag == "table") {
                 continue;
             }
+            if closing {
+                end_tag(&mut p, &name);
+                continue;
+            }
+            // Jadval teglari jadvaldan taşqarida e'tiborsiz (HTML5: "in body" rejimi)
+            if matches!(name.as_str(), "td" | "th" | "tr" | "tbody" | "thead" | "tfoot" | "caption" | "colgroup") && !p.stack.iter().any(|o| o.tag == "table") {
+                continue;
+            }
+            // HTML5 nazarda tutilgan yopiliş: <td> oldingi katakni, <li> oldingi elementni, blok teg <p> ni yopadi…
+            implied_ends(&mut p, &name);
             // Yopilmagan <p>/<li> — yangisi boşlanganda yopamiz
             if (name == "p" || name == "li") && p.stack.last().is_some_and(|o| o.tag == name) {
                 p.stack.pop();
@@ -2602,6 +2608,17 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     p.start(Kind::Pre);
                     p.pre += 1;
                 }
+                "frame" => {
+                    // <frameset> ramkalari — har biri havola bloki (bosilsa oçiladi)
+                    if let Some(u) = attr(t, "src") {
+                        p.flush();
+                        p.open("a", &alloc::format!("a href=\"{}\"", u.replace('"', "%22")));
+                        p.start(Kind::P);
+                        p.text(&u.replace('&', "&amp;").replace('<', "&lt;"));
+                        p.flush();
+                        p.close("a");
+                    }
+                }
                 "blockquote" => p.start(Kind::Quote),
                 "img" => {
                     if !p.hidden() {
@@ -2709,7 +2726,9 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
             }
             continue;
         }
-        let next = src[i..].find('<').map(|j| i + j).unwrap_or(b.len());
+        // matn keyingi '<' gaça (joriy belgi oddiy '<' bölişi mumkin — undan keyin izlaymiz)
+        let step = src[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        let next = src[i + step..].find('<').map(|j| i + step + j).unwrap_or(b.len());
         let t = &src[i..next];
         p.text(t);
         i = next;
@@ -2718,6 +2737,116 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
     p.doc.title = String::from(p.doc.title.trim());
     sib_index(&mut p.doc.elems);
     p.doc
+}
+
+/// Steknining yuqorisidan `targets` dagi eng yaqin elementni yopadi (`stops` dagisiga yetguncha).
+fn close_upto(p: &mut P, targets: &[&str], stops: &[&str]) {
+    for _ in 0..64 {
+        let pos = p.stack.iter().rposition(|o| targets.contains(&o.tag.as_str()) || stops.contains(&o.tag.as_str()));
+        match pos {
+            Some(k) if targets.contains(&p.stack[k].tag.as_str()) => {
+                let t = p.stack[k].tag.clone();
+                end_tag(p, &t);
+            }
+            _ => return,
+        }
+    }
+}
+
+/// Boşlovçi teg kelganda yopilişi nazarda tutilgan elementlar (HTML5 tree construction, soddalaştirilgan).
+fn implied_ends(p: &mut P, name: &str) {
+    const P_CLOSERS: [&str; 44] = [
+        "address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption", "figure", "footer", "form",
+        "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "search", "summary", "table", "ul",
+        "li", "dd", "dt", "xmp", "listing", "plaintext", "marquee", "frameset", "caption",
+    ];
+    const P_SCOPE: [&str; 9] = ["button", "td", "th", "table", "caption", "object", "marquee", "template", "html"];
+    if P_CLOSERS.contains(&name) {
+        close_upto(p, &["p"], &P_SCOPE);
+    }
+    match name {
+        "td" | "th" => close_upto(p, &["td", "th"], &["tr", "table"]),
+        "tr" => {
+            close_upto(p, &["td", "th"], &["tr", "table"]);
+            close_upto(p, &["tr"], &["table", "thead", "tbody", "tfoot"]);
+        }
+        "thead" | "tbody" | "tfoot" => {
+            close_upto(p, &["td", "th"], &["table"]);
+            close_upto(p, &["tr"], &["table"]);
+            close_upto(p, &["thead", "tbody", "tfoot"], &["table"]);
+        }
+        "li" => close_upto(p, &["li"], &["ul", "ol", "menu", "dir", "td", "th", "table"]),
+        "dt" | "dd" => close_upto(p, &["dt", "dd"], &["dl", "td", "th", "table"]),
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            if p.stack.last().is_some_and(|o| matches!(o.tag.as_str(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6")) {
+                let t = p.stack.last().unwrap().tag.clone();
+                end_tag(p, &t);
+            }
+        }
+        "a" => close_upto(p, &["a"], &["td", "th", "table"]),
+        "button" => close_upto(p, &["button"], &["td", "th", "table"]),
+        "option" => close_upto(p, &["option"], &["select", "datalist", "optgroup"]),
+        "optgroup" => close_upto(p, &["option", "optgroup"], &["select"]),
+        _ => {}
+    }
+}
+
+/// Yopuvçi teg (</nom>) — aniq yoki nazarda tutilgan (HTML5 implied end tags).
+fn end_tag(p: &mut P, name: &str) {
+    // ::after — elementning oxirgi bolasi sifatida (yopilişdan oldin)
+    if p.pse && p.stack.last().is_some_and(|o| o.tag == name) {
+        p.pseudo(css::PE_AFTER);
+    }
+    match name {
+        "video" | "audio" => {
+            p.close(name);
+            if let Some((kind, msrc, poster, mw, mh)) = p.media.take() {
+                if !p.hidden() {
+                    p.media_card(&kind, msrc, poster, mw, mh);
+                }
+            }
+            return;
+        }
+        "q" => p.text("”"),
+        "details" => {
+            p.flush();
+            p.dets.pop();
+        }
+        "summary" | "caption" | "legend" | "figcaption" => p.flush(),
+        "table" => {
+            p.rs_fill(true);
+            p.flush();
+            p.tborder.pop();
+            p.tgrid.pop();
+        }
+        "tr" => {
+            p.rs_fill(true);
+            p.flush();
+            if let Some(g) = p.tgrid.last_mut() {
+                g.in_row = false;
+            }
+        }
+        "form" => {
+            p.flush();
+            p.form = NO_EL;
+        }
+        "title" => p.in_title = false,
+        "p" | "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "td" | "th" | "center" | "aside" | "figure" | "dd" | "dt" | "dl" | "fieldset" | "address" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "blockquote" => p.flush(),
+        "ul" | "ol" => {
+            p.flush();
+            p.lists.pop();
+        }
+        "pre" => {
+            p.pre = p.pre.saturating_sub(1);
+            p.flush();
+        }
+        _ => {}
+    }
+    // inline-block yoki display: block yopildi — keyingi mazmun yangi blokda (qöşni quti yoki ota matni)
+    if p.stack.iter().rev().find(|o| o.tag == name).is_some_and(|o| o.sty.ib || o.sty.block == Some(true)) {
+        p.flush();
+    }
+    p.close(name);
 }
 
 /// Elementlarning aka-ukalar orasidagi örni (qayta uslublaşda :nth-child, :last-child uçun).
@@ -3506,4 +3635,110 @@ pub fn self_test_pseudo() -> Result<usize, &'static str> {
         return Err("psevdo qoidasiz sahifa özgardi");
     }
     Ok(8)
+}
+
+/// Hujjat matni: körinadigan bloklar "|" bilan, bölaklar ketma-ket (sinovlar uçun).
+fn dump_text(d: &Doc) -> String {
+    d.blocks
+        .iter()
+        .filter(|b| !b.hidden)
+        .map(|b| b.spans.iter().filter(|s| !s.br).map(|s| s.text.as_str()).collect::<String>().trim().replace('\u{a0}', "_"))
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// O'z-özini tekşiruv: HTML5 tahlilçisining bardoşi — "iflos" yozilgan HTML (yopilmagan teglar,
+/// noto'g'ri ichma-ichlik, matndagi '<', atribut içida '>', eskirgan va kamdan-kam teglar).
+pub fn self_test_robust() -> Result<usize, String> {
+    let cases: &[(&str, &str)] = &[
+        ("a < b va c > d, 1<2", "a < b va c > d, 1<2"),
+        ("<p>bir<p>ikki<div>uç</div>", "bir|ikki|uç"),
+        ("<p>matn<ul><li>a<li>b</ul>", "matn|a|b"),
+        ("<p>x<h1>sarlavha</h1>y", "x|sarlavha|y"),
+        ("<table><tr><td>1<td>2<tr><td>3</table>", "1|2|3"),
+        ("<a title=\"x>y\" href=q>havola</a>", "havola"),
+        ("<b><i>x</b>y</i>z", "xyz"),
+        ("&amp &lt; &#65; &#x42; &copy &nbsp;.", "& < A B © ."),
+        ("<my-el>salom</my-el> <x-y:z>dunyo</x-y:z>", "salom dunyo"),
+        ("<dialog>yaşirin</dialog><dialog open>oçiq</dialog>", "oçiq"),
+        ("<p hidden>yöq</p>ha", "ha"),
+        ("<ruby>漢<rp>(</rp><rt>kan</rt><rp>)</rp></ruby>", "漢(kan)"),
+        ("<xmp><b>x</b></xmp>", "<b>x</b>"),
+        ("<P CLASS=x>Katta</P><BR>", "Katta"),
+        ("<dl><dt>a<dd>b<dt>c</dl>", "a|b|c"),
+        ("<datalist><option>v</datalist>körinadi", "körinadi"),
+        ("<bdo dir=rtl>abc</bdo>x", "cbax"),
+        ("<p>a</br>b</p>", "ab"),
+        ("<marquee>yuguruvçi</marquee><nobr>uzun qator</nobr>", "yuguruvçi|uzun qator"),
+        ("<hgroup><h1>A</h1><p>B</p></hgroup><output>42</output>", "A|B|42"),
+        ("<!DOCTYPE html><?xml version=\"1.0\"?><![CDATA[x]]>ok", "ok"),
+        ("<p>matn <!-- izoh <b> --> davom", "matn  davom"),
+        ("<frameset><frame src=\"a.html\"><frame src=b.html></frameset><noframes>eski</noframes>", "a.html|b.html"),
+        ("<table><caption>J</caption><colgroup><col></colgroup><thead><tr><th>h</thead><tbody><tr><td>d</tbody></table>", "J|h|d"),
+        ("<audio><track src=t.vtt>fallback</audio><object><param name=a value=b></object>z", "▶ Ijro / ■ töxtatiş — ♪ media ↓ yuklab oliş|z"),
+        ("<ul><li>1<ul><li>1.1</ul><li>2</ul>", "1|1.1|2"),
+        ("<select><optgroup label=g><option>a<option selected>b</optgroup></select>", ""),
+        ("<p>a<table><tr><td>t</table>b", "a|t|b"),
+        ("<span>i<div>blok</div>j</span>", "i|blok|j"),
+        ("<plaintext><b>hammasi matn", "<b>hammasi matn"),
+        ("<p>a<div>b</div>c</p>", "a|b|c"),
+        ("<h1>a<h2>b</h2>c", "a|b|c"),
+        ("<table>x<tr><td>y</table>", "x|y"),
+        ("<li>yolğiz<li>ikkinçi", "yolğiz|ikkinçi"),
+        ("<td>katak</td>ozod", "katakozod"),
+        ("<option>tanlov</option>", "tanlov"),
+        ("<a href=1>x<a href=2>y</a>", "xy"),
+        ("\u{feff}<p>bom\r\nbilan</p>", "bom bilan"),
+        ("a   b\n\t c", "a b c"),
+        ("<pre>\n  qator\n</pre>", "qator"),
+        ("<textarea><b>x</b></textarea>z", "z"),
+        ("<input type=hidden value=yashirin>k", "k"),
+        ("<div/>ichida", "ichida"),
+        ("<p>&hellip; &mdash; &euro;5 &unknown; &#128512;</p>", "… — €5 &unknown; 😀"),
+        ("<b>qalin<p>yangi</p></b>", "qalin|yangi"),
+        ("<!-- yopilmagan izoh <p>x", ""),
+        ("<style>p{color:red}</style><script>if (a<b) document.write('</div>')</script>matn", "matn"),
+        ("<UL><LI>A</LI><LI>B</UL>", "A|B"),
+        ("<span title='a\"b'>q</span>", "q"),
+        ("<img alt=rasm><br/><hr/>son", "rasm|son"),
+    ];
+    let mut n = 0;
+    let mut errs: Vec<String> = Vec::new();
+    for &(src, want) in cases {
+        let d = parse(src);
+        let got = dump_text(&d);
+        // select maydoni matn bölagi emas — faqat xato yöqligini tekşiramiz
+        if !want.is_empty() && got != want {
+            errs.push(alloc::format!("{:?} → {:?} (kutilgan {:?})", src, got, want));
+        }
+        n += 1;
+    }
+    // Tuzilma: nazarda tutilgan yopiliş — bola elementning otasi tögri bölişi kerak
+    let parent_of = |src: &str, tag: &str| -> Vec<String> {
+        let d = parse(src);
+        d.elems.iter().filter(|e| e.tag == tag).map(|e| d.elems.get(e.parent as usize).map(|x| x.tag.clone()).unwrap_or_default()).collect()
+    };
+    let st: &[(&str, &str, &str)] = &[
+        ("<table><tr><th>a<th>b<tr><td>1<td>2</table>", "td", "tr"),
+        ("<table><tr><th>a<th>b<tr><td>1<td>2</table>", "th", "tr"),
+        ("<table><tr><td>1<tr><td>2</table>", "tr", "table"),
+        ("<ul><li>a<li>b<li>c</ul>", "li", "ul"),
+        ("<dl><dt>a<dd>b<dt>c<dd>d</dl>", "dd", "dl"),
+        ("<p>matn<div>blok</div>", "div", "body"),
+        ("<h1>a<h2>b</h2>", "h2", "body"),
+        ("<a href=1>x<a href=2>y</a>", "a", "body"),
+        ("<ul><li>1<ul><li>1.1</ul><li>2</ul>", "li", "ul"),
+    ];
+    for &(src, tag, want) in st {
+        let got = parent_of(src, tag);
+        if got.is_empty() || got.iter().any(|g| g != want) {
+            errs.push(alloc::format!("tuzilma {:?}: <{}> otasi {:?} (kutilgan {})", src, tag, got, want));
+        }
+        n += 1;
+    }
+    if !errs.is_empty() {
+        return Err(errs.join("\n"));
+    }
+    Ok(n)
 }

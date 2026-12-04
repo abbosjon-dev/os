@@ -775,6 +775,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] CSS ::before / ::after (:after eski yozuvi, ::before:hover), content: matn, \\ escape, \\A, attr(), quotes, none; letter-spacing ({} sinov)", n),
         Err(e) => panic!("CSS psevdo-element tekşiruvi yiqildi: {}", e),
     }
+    match html::self_test_robust() {
+        Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
+        Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),
+    }
     match html::self_test_pseudo() {
         Ok(n) => println!("  [ok] psevdo-elementlar hujjatda: before → bolalar → after, havola ↗, “iqtibos”, attr(data-n), display: block blok, böş bezak bloki, letter-spacing ({} sinov)", n),
         Err(e) => panic!("psevdo-element maket tekşiruvi yiqildi: {}", e),
