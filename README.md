@@ -2023,7 +2023,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.38**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.39**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2173,5 +2173,9 @@ bosqiç (etap) yakunlanganda kötariladi.
   `get/set`, `#xususiy`), leksik `this`; noldan **RegExp dvigateli** (`src/regex.rs`, 25 self-test)
   va satr usullari bilan; `Map/Set`. Brauzer: jadval qismlariga `innerHTML`, `border-collapse`,
   `border-spacing`; `zamin://js2` sinov sahifasi (14/14) va README moslik jadvali.
+- 0.0.39 — **HTML to'liq**: HTML5 nazarda tutilgan yopilishlar (`td/tr/li/dt/dd/p`, sarlavha, `a`),
+  "iflos" HTMLga bardosh (matndagi `<`, atributdagi `>`, BOM, `&amp` nuqta-vergulsiz, maxsus
+  elementlar), qolgan teglar (`dialog`, `ruby`, `bdo`, `xmp/plaintext`, `frameset`, `marquee`, `nobr`…);
+  `zamin://html2` sahifasi, 59 holatli `[ok] HTML bardoshi` self-testi.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
