@@ -9876,7 +9876,13 @@ struct WItem {
     tsh: Option<(i16, i16, Color)>, // text-shadow (ekran px)
     filt: Option<crate::css::Filt>, // filter: rasm piksellariga çizişda
     ioff: (i16, i16), // rasm: çiziş siljişi (object-fit: cover — çap / yuqori çetdan taşqari qismi)
+    deco: u32, // css::Sty::tdeco; TD_GRAD bilan — matn gradienti (past 24 bit — öng çet rangi)
+    rot: i16,  // transform: rotate — matn burilişi (gradus)
+    vs: u8,    // vertikal siqiş (foiz; 0 — yöq): scaleY / rotateX dan
 }
+
+/// WItem::deco: matn gorizontal gradient bilan (col — çap, past 24 bit — öng çet rangi).
+const TD_GRAD: u32 = 1 << 30;
 
 /// Fonda yuklaş navbati: (raqam, manzil, olindimi, natija).
 struct WebJob {
@@ -10479,6 +10485,7 @@ a[href$=".pdf"]{color:#dc2626}
 <li><a href="zamin://css3">CSS3: transform, animation, transition, flex-wrap, aspect-ratio, object-fit</a></li>
 <li><a href="zamin://css4">CSS: filter, :is/:where, border-left, outline, order, auto-fill grid</a></li>
 <li><a href="zamin://css5">CSS: padding/margin, background-image, dashed, counter(), grid span, :has(), :focus-within</a></li>
+<li><a href="zamin://css6">CSS yakuniy: rang funksiyalari, gradientlar, ustunlar, line-clamp, matn bezaklari, outline, backdrop-filter, blend, skew</a></li>
 <li><a href="zamin://joylasuv">CSS position va float sinovi</a></li>
 <li><a href="zamin://ramka">iframe: ichki hujjatlar sinovi</a></li>
 <li><a href="zamin://matn">text-align, dir=rtl, height, line-height va text-transform sinovi</a></li>
@@ -10724,6 +10731,86 @@ input:focus{background:#fffbe6}
 <div class="forma"><p>Maydonni bosing — forma yaşil böladi</p><input placeholder="Ism"></div>
 <h2>filter: blur</h2>
 <div class="rasmlar"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2364d2ff'/%3E%3Ccircle cx='240' cy='40' r='22' fill='%23ffd60a'/%3E%3Cpolygon points='0,150 90,50 170,150' fill='%2334c759'/%3E%3Cpolygon points='110,150 210,70 300,150' fill='%23248a3d'/%3E%3C/svg%3E" width="150" height="75"><img class="xira" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2364d2ff'/%3E%3Ccircle cx='240' cy='40' r='22' fill='%23ffd60a'/%3E%3Cpolygon points='0,150 90,50 170,150' fill='%2334c759'/%3E%3Cpolygon points='110,150 210,70 300,150' fill='%23248a3d'/%3E%3C/svg%3E" width="150" height="75"></div>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>
+"##,
+        "zamin://css6" => r##"<title>CSS: yakuniy — selektorlar, ranglar, maket, effektlar</title>
+<style>
+body{background:#f5f5f7;color:#1d1d1f}
+h1{color:#0a58ca}
+.izoh{color:#6e6e73;font-size:14px}
+.qator{display:flex;gap:10px;flex-wrap:wrap}
+.r{width:90px;height:48px;border-radius:8px;color:#ffffff;font-size:13px;padding:6px}
+.r1{background:hsl(210 90% 50%)}
+.r2{background:oklch(70% 0.2 30)}
+.r3{background:hwb(140 10% 20%)}
+.r4{background:color-mix(in srgb, #ff3b30 50%, #0a84ff)}
+.r5{background:lab(60 60 -40)}
+.r6{background:light-dark(#34c759, #1f6f35)}
+.g1{height:70px;border-radius:10px;background:radial-gradient(circle at 30% 40%, #ffd60a, #ff9f0a 40%, #ff375f)}
+.g2{height:70px;border-radius:10px;background:conic-gradient(from 0deg, #ff3b30, #ffd60a, #34c759, #0a84ff, #ff3b30)}
+.g3{height:40px;border-radius:10px;background:repeating-linear-gradient(45deg, #0a58ca 0 10px, #e8f0fe 10px 20px)}
+.ust{column-count:3;column-gap:24px;background:#ffffff;padding:10px;border-radius:8px}
+.qisqa{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;background:#ffffff;padding:8px;border-radius:8px}
+.uz{overflow-wrap:anywhere;background:#fff8ec;padding:6px;border-radius:6px}
+.boy{font-size:clamp(14px, 4vw, 26px);color:#5e5ce6}
+.u1{text-decoration:underline wavy #ff3b30}
+.u2{text-decoration:underline double #0a84ff}
+.u3{text-decoration:overline dotted #34c759}
+.u4{text-decoration:line-through #ff9f0a}
+.u5{text-decoration:underline dashed #5e5ce6}
+.gm{font-size:34px;font-weight:bold;background:linear-gradient(90deg,#ff375f,#ff9f0a,#5e5ce6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ol{outline:2px solid #0a84ff;outline-offset:6px;padding:10px;background:#ffffff;border-radius:8px;margin:14px}
+.ol2{outline:3px dashed #ff3b30;padding:8px;margin:8px}
+.fon{background:repeating-linear-gradient(90deg,#ff9f0a 0 14px,#0a84ff 14px 28px);padding:18px;border-radius:10px}
+.shisha{backdrop-filter:blur(6px);background:rgba(255,255,255,0.35);padding:14px;border-radius:10px;font-weight:bold}
+.aralash{display:flex;gap:10px}
+.aralash div{width:110px;height:50px;padding:6px;font-size:13px;color:#1d1d1f}
+.m1{background:#ff9f0a;mix-blend-mode:multiply}
+.m2{background:#5e5ce6;mix-blend-mode:screen}
+.m3{background:#ffffff;mix-blend-mode:difference}
+.qiya{transform:skewX(-14deg);background:#34c759;color:#ffffff;padding:10px;width:220px;border-radius:6px}
+.bur{transform:rotate(-8deg);background:#ff375f;color:#ffffff;padding:10px;width:240px;margin:24px 0}
+.yassi{transform:rotateX(55deg);background:#0a84ff;color:#ffffff;padding:10px;width:260px}
+.ötmas{pointer-events:none;opacity:0.6}
+li:nth-last-of-type(1){color:#ff3b30}
+li::marker{color:#ff9f0a}
+p.bosh::first-letter{font-size:30px;color:#0a58ca;font-weight:bold}
+input::placeholder{color:#ff9f0a}
+</style>
+<h1>CSS: yakuniy bosqiç</h1>
+<p class="izoh">Rang funksiyalari, gradientlar, ustunlar, line-clamp, matn bezaklari, gradient matn, outline-offset, backdrop-filter, mix-blend-mode, skew, rotate va 3D proyeksiya.</p>
+<h2>Rang funksiyalari</h2>
+<div class="qator"><div class="r r1">hsl()</div><div class="r r2">oklch()</div><div class="r r3">hwb()</div><div class="r r4">color-mix()</div><div class="r r5">lab()</div><div class="r r6">light-dark()</div></div>
+<h2>Gradientlar</h2>
+<div class="qator"><div class="g1" style="flex:1">radial</div><div class="g2" style="flex:1">conic</div></div>
+<p></p>
+<div class="g3"></div>
+<h2>Matn bezaklari</h2>
+<p><span class="u1">wavy</span> · <span class="u2">double</span> · <span class="u3">overline dotted</span> · <span class="u4">line-through</span> · <span class="u5">dashed</span></p>
+<p class="gm">Gradient matn — Zamin OS</p>
+<p class="boy">clamp(14px, 4vw, 26px) — moslanuvçan ölçam</p>
+<p class="bosh">Birinçi harf (::first-letter) katta va kök rangda yoziladi, qolgan matn oddiy.</p>
+<h2>Ustunlar va qirqiş</h2>
+<div class="ust"><p>Birinçi xatboşi ustunlarda.</p><p>Ikkinçi xatboşi.</p><p>Uçinçi xatboşi.</p><p>Törtinçi xatboşi.</p><p>Beşinçi xatboşi.</p><p>Oltinçi xatboşi.</p></div>
+<p></p>
+<div class="qisqa">-webkit-line-clamp: 2 — bu uzun matn faqat ikki qatorda körsatiladi, qolgani qirqiladi. Zamin OS brauzeri endi bu xossani qöllaydi va kartalardagi qisqa tavsiflar töğri çiqadi. Bu qism körinmasligi kerak, çunki u uçinçi qatorga tuşadi va undan keyin ham davom etadi.</div>
+<p></p>
+<div class="uz">overflow-wrap:anywhere — Juda_uzun_bölinmaydigan_söz_Zamin_OS_brauzeri_uni_qator_çetida_bölib_yuboradi_va_sahifa_kengayib_ketmaydi</div>
+<h2>Outline va effektlar</h2>
+<div class="ol">outline: 2px solid + outline-offset: 6px</div>
+<div class="ol2">outline: 3px dashed</div>
+<p></p>
+<div class="fon"><div class="shisha">backdrop-filter: blur(6px) — orqa fon xiralaşadi</div></div>
+<p></p>
+<div class="fon aralash"><div class="m1">multiply</div><div class="m2">screen</div><div class="m3">difference</div></div>
+<h2>Transform</h2>
+<div class="qiya">transform: skewX(-14deg)</div>
+<div class="bur">transform: rotate(-8deg) — matn ham buriladi</div>
+<div class="yassi">transform: rotateX(55deg)</div>
+<h2>Selektorlar</h2>
+<ul><li>Birinçi</li><li>Ikkinçi</li><li>Oxirgisi — :nth-last-of-type(1) qizil</li></ul>
+<p><input placeholder="::placeholder — to'q sariq"></p>
+<p class="ötmas"><a href="zamin://bosh">pointer-events: none — bu havola bosilmaydi</a></p>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>
 "##,
         "zamin://html2" => r##"<title>HTML bardoşi va kamdan-kam teglar</title>
@@ -11264,7 +11351,7 @@ fn web_hover(win: &mut Window, cx: usize, cy: usize) -> bool {
         let (items, _, total) = web_layout(web, pw.saturating_sub(body()));
         let sc = web.scroll.min(total.saturating_sub(ph));
         let (x, y) = (cx - px0, cy - py0 + sc);
-        items.iter().rev().find(|i| i.el != NO_EL && x >= i.x && x < i.x + i.w && y >= i.y && y < i.y + i.h).map(|i| i.el).unwrap_or(NO_EL)
+        items.iter().rev().find(|i| i.el != NO_EL && i.fx & crate::html::FX_NOPTR == 0 && x >= i.x && x < i.x + i.w && y >= i.y && y < i.y + i.h).map(|i| i.el).unwrap_or(NO_EL)
     } else {
         NO_EL
     };
@@ -11586,10 +11673,15 @@ struct Deco {
     // background-image: (rasm raqami web.images da, parametrlar; size 3 — eni ekran px da)
     bgimg: Option<(u16, crate::css::BgImg)>,
     bsty: u8, // border-style: 0 — solid, 1 — dashed, 2 — dotted
+    ol: Option<(i32, usize, Color, u8)>, // outline: (offset, eni, rang, uslub) — ekran px
+    bdf: u8,   // backdrop-filter: blur radiusi (ekran px)
+    blend: u8, // mix-blend-mode (css::BL_*)
+    kx: f32,   // transform: skew (gradus)
+    ky: f32,
 }
 
 fn dfill(x: usize, y: usize, w: usize, h: usize, c: Color) -> Deco {
-    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0, bside: 15, bgimg: None, bsty: 0 }
+    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0, bside: 15, bgimg: None, bsty: 0, ol: None, bdf: 0, blend: 0, kx: 0.0, ky: 0.0 }
 }
 
 /// Animatsiya kadrlari orasidagi qiymat: `get` berilgan kadrlar (yöq bölsa — `base` 0% / 100% da).
@@ -11807,11 +11899,29 @@ fn apply_fx(web: &Web, items: &mut [WItem], deco: &mut [Deco], page_bg: Color) {
             let ny = cy + (y as f32 - cy) * t.sy + ty + sdy;
             (nx.max(0.0) as usize, ny.max(0.0) as usize, (w as f32 * t.sx).max(0.0) as usize, (h as f32 * t.sy).max(0.0) as usize)
         };
+        let (tkx, tky) = (crate::css::tan_deg(t.kx), crate::css::tan_deg(t.ky));
+        let (rs, rc) = if t.rot.abs() > 0.01 { let a = t.rot * 0.017453292; (crate::image::vector::sin(a), crate::image::vector::cos(a)) } else { (0.0, 1.0) };
+        let (mcx, mcy) = (cx + tx, cy + ty + sdy);
         for it in items.iter_mut().filter(|it| in_it(it)) {
             (it.x, it.y, it.w, it.h) = map(it.x, it.y, it.w, it.h);
-            if t.sy != 1.0 {
+            // bir xil masştab — şrift ölçami; turliça (scaleY, rotateX) — eniga ölçam, böyiga siqiş
+            if t.sx == t.sy && t.sy != 1.0 {
                 it.px = ((it.px as f32 * t.sy) as usize).max(1);
+            } else if t.sx != t.sy {
+                it.px = ((it.px as f32 * t.sx) as usize).max(1);
+                let v = (if it.vs == 0 { 1.0 } else { it.vs as f32 / 100.0 }) * t.sy / t.sx.max(0.01);
+                it.vs = (v * 100.0).clamp(1.0, 255.0) as u8;
             }
+            // skew: element markazidan uzoqlik böyiça siljiş; rotate: söz markazi element markazi atrofida
+            let (icx, icy) = (it.x as f32 + it.w as f32 / 2.0, it.y as f32 + it.h as f32 / 2.0);
+            let (mut nx, mut ny) = (icx + (icy - mcy) * tkx, icy + (icx - mcx) * tky);
+            if rs != 0.0 {
+                let (dx, dy) = (nx - mcx, ny - mcy);
+                (nx, ny) = (mcx + dx * rc - dy * rs, mcy + dx * rs + dy * rc);
+                it.rot = (it.rot as f32 + t.rot) as i16;
+            }
+            it.x = (nx - it.w as f32 / 2.0).max(0.0) as usize;
+            it.y = (ny - it.h as f32 / 2.0).max(0.0) as usize;
             if sdy > 0.0 {
                 it.z = it.z.max(1);
             }
@@ -11819,6 +11929,7 @@ fn apply_fx(web: &Web, items: &mut [WItem], deco: &mut [Deco], page_bg: Color) {
         for d in deco.iter_mut().filter(|d| in_d(d)) {
             (d.x, d.y, d.w, d.h) = map(d.x, d.y, d.w, d.h);
             d.rot += t.rot;
+            (d.kx, d.ky) = (d.kx + t.kx, d.ky + t.ky);
             if t.sx != 1.0 {
                 d.radius = d.radius.map(|r| if r > 0.0 { r * t.sx } else { r });
             }
@@ -11988,7 +12099,7 @@ pub fn self_test_css4() -> Result<usize, String> {
     let q = d.blocks.iter().find(|b| b.spans.iter().any(|s| s.text == "Q")).ok_or("Q")?;
     ok(q.bside == 8 && q.bw == 4.0 && q.bc == Some(0xff0000), "border-left — faqat çap tomon")?;
     let o = d.blocks.iter().find(|b| b.spans.iter().any(|s| s.text == "O")).ok_or("O")?;
-    ok(o.shadow.is_some_and(|s| s.spread == 2.0 && s.color == 0x0000ff), "outline → soya")?;
+    ok(o.bx.ol == Some((2.0, 0x0000ff, 0.0, 0)), "outline → halqa")?;
     // font-family / small-caps / text-indent
     let d = crate::html::parse("<p style=\"font-family: 'Courier New', monospace\">M</p><p style=\"font-variant:small-caps\">kiçik</p>");
     ok(d.blocks.iter().flat_map(|b| b.spans.iter()).any(|s| s.text == "M" && s.code), "font-family: monospace")?;
@@ -12214,6 +12325,41 @@ pub fn self_test_css6() -> Result<usize, String> {
     // flex: 0 0 120px; display: flow-root
     let d = crate::html::parse("<div style=\"display:flex\"><div style=\"flex:0 0 120px\">FB</div></div><div style=\"display:flow-root\">FR</div>");
     ok(d.blocks.iter().any(|b| b.fw == Some((120.0, false))), "flex: 0 0 120px")?;
+    // flex-wrap + flex: 1 — bir qatorda bölişadi; flex konteyner foni va padding i çiziladi
+    let (i1, _) = pr("<div style=\"display:flex;flex-wrap:wrap;gap:10px\"><div style=\"flex:1;background:#ff0000\">fa</div><div style=\"flex:1;background:#0000ff\">fb</div></div>");
+    let (fa, fb) = (i1.iter().find(|i| i.5 == "fa").ok_or("fa")?, i1.iter().find(|i| i.5 == "fb").ok_or("fb")?);
+    ok(fa.2 == fb.2 && fb.1 > fa.1 + 200, "flex-wrap + flex: 1")?;
+    let (i2, d2) = pr("<div style=\"display:flex;gap:10px;background:#00ff00;padding:18px\"><div>m1</div><div>m2</div></div>");
+    let m1 = i2.iter().find(|i| i.5 == "m1").ok_or("m1")?;
+    let bx = d2.iter().find(|d| d.4 == Some(0x00ff00)).ok_or("flex konteyner foni")?;
+    ok(m1.1 >= bx.0 + 10 && m1.2 >= bx.1 + 10 && bx.1 + bx.3 > m1.2 + m1.4, &alloc::format!("flex konteyner: fon va padding {:?} {:?}", (m1.1, m1.2, m1.4), bx))?;
+    // --- Vizual effektlar ---
+    let sp = |src: &str, t: &str| crate::html::parse(src).blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text.contains(t)).cloned();
+    let s1 = sp("<p style=\"text-decoration:underline wavy #ff0000\">Tolqin</p>", "Tolqin").ok_or("Tolqin")?;
+    ok(s1.fx & crate::html::FX_UNDER != 0 && css::td_style(s1.deco) == 4 && s1.deco & 0xff_ffff == 0xff0000 && s1.deco & css::TD_COL != 0, "text-decoration: underline wavy rang")?;
+    let s1 = sp("<p style=\"text-decoration-line:overline;text-decoration-style:double\">Ust</p>", "Ust").ok_or("Ust")?;
+    ok(s1.deco & css::TD_OVER != 0 && css::td_style(s1.deco) == 1, "overline + double")?;
+    let s1 = sp("<p style=\"pointer-events:none\">Ötkaz</p>", "Ötkaz").ok_or("Ötkaz")?;
+    ok(s1.fx & crate::html::FX_NOPTR != 0, "pointer-events: none")?;
+    let d = crate::html::parse("<div style=\"outline:2px dashed #ff0000;outline-offset:4px\">O</div><div style=\"backdrop-filter:blur(8px);mix-blend-mode:multiply\">B</div>");
+    ok(d.blocks.iter().any(|b| b.bx.ol == Some((2.0, 0xff0000, 4.0, 1))), "outline + outline-offset")?;
+    ok(d.blocks.iter().any(|b| b.bx.bdf == 8.0 && b.bx.blend == css::BL_MULTIPLY), "backdrop-filter, mix-blend-mode")?;
+    ok(gfx::blend_chan(css::BL_MULTIPLY, 255, 128) == 128 && gfx::blend_chan(css::BL_SCREEN, 0, 128) == 128 && gfx::blend_chan(css::BL_DIFFERENCE, 200, 50) == 150, "aralaştiriş rejimlari")?;
+    let t = css::parse_transform("skewX(20deg) rotateY(60deg)", 16.0).ok_or("skew")?;
+    ok(t.kx == 20.0 && (t.sx - 0.5).abs() < 0.02 && !t.is_id(), "skewX + rotateY (proyeksiya)")?;
+    // background-clip: text — fon çizilmaydi, söz ranglari gradient böyiça
+    let mut w = web_new();
+    w.doc = crate::html::parse("<h1 style=\"background:linear-gradient(90deg,#ff0000,#0000ff);-webkit-background-clip:text;color:transparent\">Gradient matn bu yerda</h1>");
+    let (items, deco, _) = web_layout(&w, 640);
+    let words: Vec<&WItem> = items.iter().filter(|i| i.text.trim().len() > 1).collect();
+    let first = words.first().ok_or("gradient so'z")?;
+    let last = words.last().ok_or("gradient so'z")?;
+    ok(first.deco & TD_GRAD != 0 && (first.col >> 16) > (first.col & 0xff) && (last.deco & 0xff) > (last.deco >> 16 & 0xff), "background-clip: text gradient")?;
+    ok(!deco.iter().any(|d| d.grad.is_some()), "background-clip: text — quti foni yöq")?;
+    // rotate: matn ham buriladi
+    w.doc = crate::html::parse("<div style=\"transform:rotate(90deg);width:200px\">Burilgan matn</div>");
+    let (items, _, _) = web_layout(&w, 640);
+    ok(items.iter().any(|i| i.text.starts_with("Burilgan") && i.rot == 90), "rotate: matn burilişi")?;
     Ok(n)
 }
 
@@ -12301,6 +12447,11 @@ fn out_of_flow(run: &[&crate::html::Block]) -> Vec<crate::html::Block> {
 
 /// Blokning joriy darajada oçiladigan konteynerlari: inline-block qatoridagi blok uçun —
 /// faqat inline-block elementdan taşqaridagi (ajdod) qutilar; qolganlari ustun içida oçiladi.
+/// Blok oçadigan qutilar: flex / grid guruhi boşi — konteyner zanjiri, aks holda — öz zanjiri.
+fn blk_chain(b: &crate::html::Block, skip: u32) -> Vec<crate::html::Cbox> {
+    if b.flex != 0 && b.flex != skip && (b.fmode == 1 || b.fmode == 3) { b.fchain.clone() } else { lay_chain(b) }
+}
+
 fn lay_chain(b: &crate::html::Block) -> Vec<crate::html::Cbox> {
     let mut c = b.chain();
     if b.ibg != 0 && b.okind == 0 {
@@ -12486,7 +12637,17 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
         // float bilan torayişgan soha
         let (page_pad, full) = if lf.0 + rf.0 + u * 4 < full0 { (page_pad0 + lf.0, full0 - lf.0 - rf.0) } else { (page_pad0, full0) };
         // Konteynerlar zanjiri va ochiq stek bilan umumiy qism
-        let chain = lay_chain(b);
+        // flex / grid guruhi: konteyner va uni öragan qutilar — guruh atrofida
+        let fg_end = if b.flex != 0 && b.flex != skip && (b.fmode == 1 || b.fmode == 3) {
+            let mut j = bi;
+            while j < vis.len() && vis[j].flex == b.flex {
+                j += 1;
+            }
+            Some(j)
+        } else {
+            None
+        };
+        let chain = if fg_end.is_some() { b.fchain.clone() } else { lay_chain(b) };
         let keep = open_box.iter().zip(chain.iter()).take_while(|(o, c)| o.0 == c.ser).count();
         // overflow: hidden — guruh almaşdi: oldingisini qirqamiz, yangisini boşlaymiz
         if cgrp.map(|g| g.0) != Some(b.clip) {
@@ -12595,12 +12756,85 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
         if b.aser != 0 && !anc.iter().any(|a| a.0 == b.aser) && (b.flex == 0 || b.flex == skip || b.aser <= b.flex) {
             anc.push((b.aser, page_pad, y, full));
         }
-        // --- Flex / grid / jadval: ketma-ket bloklarni ustunlarga ajratamiz ---
-        if b.flex != 0 && b.flex != skip && (b.fmode == 1 || b.fmode == 3) {
-            let mut j = bi;
-            while j < vis.len() && vis[j].flex == b.flex {
-                j += 1;
+        let b0 = bi;
+        bi = match fg_end {
+            Some(j) => j,
+            None => {
+                rs_pend.clear();
+                bi + 1
             }
+        };
+        let bi = b0;
+        let base_px = pxs(b.size);
+        // --- Konteyner (quti) geometriyasi ---
+        // Oldingi blokdan qolgan (yopilmagan) ortiqça qutilar yopiladi
+        while open_box.len() > keep {
+            let (_, di, ins, _, _, mb) = open_box.pop().unwrap();
+            y += ins;
+            deco[di].h = y - deco[di].y;
+            y += mb;
+        }
+        // Yangi (ichma-ich) qutilar: har biri ota qutining kontent sohasida
+        let opened = chain.len() > keep;
+        // column-count: faqat ko'p ustunli konteynergaça bölgan qutilar oçiladi (içkilari — ustunlarda)
+        let col_mode = b.cser != 0 && b.ccols > 1 && b.cser != skip && b.okind == 0 && b.ibg == 0;
+        for c in chain[keep..].iter().filter(|c| !col_mode || c.ser <= b.cser) {
+            let (px, pw) = open_box.last().map(|o| (o.3, o.4)).unwrap_or((page_pad, full));
+            // flex ustunining özi bölgan quti: eni ustun kengligida allaqaçon hisoblangan
+            let own = if c.ser == b.fcol && b.fmode == 1 && b.fw.is_some() { None } else { c.maxw };
+            let cw = match own {
+                Some((v, true)) => pcw(pw, v, c.wpx).min(pw),
+                Some((v, false)) => lpx(v).min(pw),
+                None => pw,
+            }
+            // inline-block qutisi: eni — ustun eni (tor nişonlar kengaytirilmaydi)
+            .max(if c.ser == b.ibc { 1 } else { u * 4 });
+            // min-width: kamida şunça (ota eni çegarasida)
+            let cw = if c.bx.minw > 0.0 { cw.max(lpx(c.bx.minw)).min(pw.max(cw)) } else { cw };
+            let cx = px + if c.center { pw.saturating_sub(cw) / 2 } else { 0 };
+            let bwp = if c.bw > 0.0 { lpx(c.bw).max(1) } else { 0 };
+            // aniq "padding: 0" (-0.0) — eng kiçik çekiniş qöşilmaydi
+            let has_vis = c.bg.is_some() || bwp > 0 || c.bx.bgimg.is_some();
+            let padp = if c.pad.is_sign_negative() { 0 } else { lpx(c.pad).max(if has_vis { u / 2 } else { 0 }) };
+            // padding: V H — vertikal çekiniş alohida
+            let padvp = match c.bx.padv {
+                Some(v) if v.is_sign_negative() => 0,
+                Some(v) => lpx(v).max(if has_vis { u / 4 } else { 0 }),
+                None => padp,
+            };
+            let inset = padp + bwp;
+            let insv = padvp + bwp;
+            // margin-left / margin-right: quti siljiydi va torayadi
+            let (ml, mr) = (lpx(c.bx.ml.max(0.0)).min(cw / 2), lpx(c.bx.mr.max(0.0)).min(cw / 2));
+            let (cx, cw) = (cx + ml, cw.saturating_sub(ml + mr).max(u * 2));
+            y += lpx(c.mt);
+            let shadow = c.shadow.map(|s| (spx(s.dx) as i32, spx(s.dy) as i32, lpx(s.blur), spx(s.spread) as i32, s.color, s.alpha));
+            // background-image: yuklangan rasm topilsa; ölçam ekran px ga aylantiriladi (size 3)
+            let bgimg = c.bx.bgimg.and_then(|g| {
+                let i = web.images.iter().position(|(s, _)| crate::css::name_hash(s) == g.url)?;
+                let im = &web.images[i].1;
+                let mut g = g;
+                match g.size {
+                    0 => (g.size, g.w) = (3, lpx(im.w as f32) as f32),
+                    3 => g.w = lpx(g.w) as f32,
+                    4 => (g.size, g.w) = (3, cw as f32 * g.w / 100.0),
+                    _ => {}
+                }
+                Some((i as u16, g))
+            });
+            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: if c.bx.bga > 0 && c.grad.is_none() { (c.op as u32 * c.bx.bga as u32 / 255).max(1) as u8 } else { c.op }, z: 0, ser: c.ser, rot: 0.0, bside: c.bside, bgimg, bsty: c.bx.bsty, ol: c.bx.ol.filter(|o| o.0 > 0.0).map(|o| (spx(o.2) as i32, lpx(o.0).max(1), o.1, o.3)), bdf: lpx(c.bx.bdf).min(60) as u8, blend: c.bx.blend, kx: 0.0, ky: 0.0 });
+            if c.dx != 0.0 || c.dy != 0.0 {
+                box_shifts.push((deco.len() - 1, spx(c.dx), spx(c.dy)));
+            }
+            y += insv;
+            open_box.push((c.ser, deco.len() - 1, insv, cx + inset, cw.saturating_sub(inset * 2), lpx(c.mb)));
+        }
+        let (bx, bwid) = open_box.last().map(|o| (o.3, o.4)).unwrap_or((page_pad, full));
+        // --- Flex / grid / jadval: ketma-ket bloklarni ustunlarga ajratamiz ---
+        if fg_end.is_some() {
+            let j = fg_end.unwrap_or(bi + 1);
+            // konteyner qutisi (fon, padding, çegara) allaqaçon oçilgan — guruh uning kontent sohasida
+            let (page_pad, full) = (bx, bwid);
             let run = &vis[bi..j];
             let mut cols: Vec<(u32, Vec<&crate::html::Block>)> = Vec::new();
             for x in run {
@@ -12635,7 +12869,8 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                         None => {
                             let (mut ti, mut td, mut ta): (Vec<WItem>, Vec<Deco>, _) = (Vec::new(), Vec::new(), anc.clone());
                             lay(web, &c.1, 0, full, 0, b.flex, &mut ti, &mut td, &mut ta);
-                            let r = td.iter().filter(|d| d.h > 0 || d.fill.is_some()).map(|d| d.x + d.w).fold(items_right(&ti), usize::max);
+                            // flex: 1 (asos 0) — faqat mazmun eni; boşqalari quti foni bilan
+                            let r = if c.1[0].fgrow > 0.0 { items_right(&ti) } else { td.iter().filter(|d| d.h > 0 || d.fill.is_some()).map(|d| d.x + d.w).fold(items_right(&ti), usize::max) };
                             r.clamp(u * 2, full)
                         }
                     })
@@ -12806,78 +13041,22 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 rs_pend.extend(rs_new);
                 y = bottom + row_gap;
             }
-            open_box.clear();
-            bi = j;
+            // keyingi blok bilan umumiy bölmagan qutilar (konteyner) yopiladi
+            let nk = vis.get(j).map_or(0, |n| {
+                let nc = blk_chain(n, skip);
+                open_box.iter().zip(nc.iter()).take_while(|(o, c)| o.0 == c.ser).count()
+            });
+            while open_box.len() > nk {
+                let (_, di, ins, _, _, mb) = open_box.pop().unwrap();
+                y += ins;
+                deco[di].h = y - deco[di].y;
+                y += mb;
+            }
+            for o in open_box.iter() {
+                deco[o.1].h = y - deco[o.1].y;
+            }
             continue;
         }
-        rs_pend.clear();
-        bi += 1;
-        let bi = bi - 1;
-        let base_px = pxs(b.size);
-        // --- Konteyner (quti) geometriyasi ---
-        // Oldingi blokdan qolgan (yopilmagan) ortiqça qutilar yopiladi
-        while open_box.len() > keep {
-            let (_, di, ins, _, _, mb) = open_box.pop().unwrap();
-            y += ins;
-            deco[di].h = y - deco[di].y;
-            y += mb;
-        }
-        // Yangi (ichma-ich) qutilar: har biri ota qutining kontent sohasida
-        let opened = chain.len() > keep;
-        // column-count: faqat ko'p ustunli konteynergaça bölgan qutilar oçiladi (içkilari — ustunlarda)
-        let col_mode = b.cser != 0 && b.ccols > 1 && b.cser != skip && b.okind == 0 && b.ibg == 0;
-        for c in chain[keep..].iter().filter(|c| !col_mode || c.ser <= b.cser) {
-            let (px, pw) = open_box.last().map(|o| (o.3, o.4)).unwrap_or((page_pad, full));
-            // flex ustunining özi bölgan quti: eni ustun kengligida allaqaçon hisoblangan
-            let own = if c.ser == b.fcol && b.fmode == 1 && b.fw.is_some() { None } else { c.maxw };
-            let cw = match own {
-                Some((v, true)) => pcw(pw, v, c.wpx).min(pw),
-                Some((v, false)) => lpx(v).min(pw),
-                None => pw,
-            }
-            // inline-block qutisi: eni — ustun eni (tor nişonlar kengaytirilmaydi)
-            .max(if c.ser == b.ibc { 1 } else { u * 4 });
-            // min-width: kamida şunça (ota eni çegarasida)
-            let cw = if c.bx.minw > 0.0 { cw.max(lpx(c.bx.minw)).min(pw.max(cw)) } else { cw };
-            let cx = px + if c.center { pw.saturating_sub(cw) / 2 } else { 0 };
-            let bwp = if c.bw > 0.0 { lpx(c.bw).max(1) } else { 0 };
-            // aniq "padding: 0" (-0.0) — eng kiçik çekiniş qöşilmaydi
-            let has_vis = c.bg.is_some() || bwp > 0 || c.bx.bgimg.is_some();
-            let padp = if c.pad.is_sign_negative() { 0 } else { lpx(c.pad).max(if has_vis { u / 2 } else { 0 }) };
-            // padding: V H — vertikal çekiniş alohida
-            let padvp = match c.bx.padv {
-                Some(v) if v.is_sign_negative() => 0,
-                Some(v) => lpx(v).max(if has_vis { u / 4 } else { 0 }),
-                None => padp,
-            };
-            let inset = padp + bwp;
-            let insv = padvp + bwp;
-            // margin-left / margin-right: quti siljiydi va torayadi
-            let (ml, mr) = (lpx(c.bx.ml.max(0.0)).min(cw / 2), lpx(c.bx.mr.max(0.0)).min(cw / 2));
-            let (cx, cw) = (cx + ml, cw.saturating_sub(ml + mr).max(u * 2));
-            y += lpx(c.mt);
-            let shadow = c.shadow.map(|s| (spx(s.dx) as i32, spx(s.dy) as i32, lpx(s.blur), spx(s.spread) as i32, s.color, s.alpha));
-            // background-image: yuklangan rasm topilsa; ölçam ekran px ga aylantiriladi (size 3)
-            let bgimg = c.bx.bgimg.and_then(|g| {
-                let i = web.images.iter().position(|(s, _)| crate::css::name_hash(s) == g.url)?;
-                let im = &web.images[i].1;
-                let mut g = g;
-                match g.size {
-                    0 => (g.size, g.w) = (3, lpx(im.w as f32) as f32),
-                    3 => g.w = lpx(g.w) as f32,
-                    4 => (g.size, g.w) = (3, cw as f32 * g.w / 100.0),
-                    _ => {}
-                }
-                Some((i as u16, g))
-            });
-            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op, z: 0, ser: c.ser, rot: 0.0, bside: c.bside, bgimg, bsty: c.bx.bsty });
-            if c.dx != 0.0 || c.dy != 0.0 {
-                box_shifts.push((deco.len() - 1, spx(c.dx), spx(c.dy)));
-            }
-            y += insv;
-            open_box.push((c.ser, deco.len() - 1, insv, cx + inset, cw.saturating_sub(inset * 2), lpx(c.mb)));
-        }
-        let (bx, bwid) = open_box.last().map(|o| (o.3, o.4)).unwrap_or((page_pad, full));
         // --- display: inline-block: ketma-ket qutilar qatorda yonma-yon, sig'masa keyingi qatorga ---
         if b.ibg != 0 && b.okind == 0 {
             let mut j = bi + 1;
@@ -13085,7 +13264,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
         let y_block = y;
         // keyingi blok bilan umumiy konteynerlar soni — qolganlari şu blokdan keyin yopiladi
         let next_keep = vis.get(bi + 1).map_or(0, |n| {
-            let nc = lay_chain(n);
+            let nc = blk_chain(n, skip);
             open_box.iter().zip(nc.iter()).take_while(|(o, c)| o.0 == c.ser).count()
         });
         let last_in_box = b.bgk != 0 && next_keep < open_box.len();
@@ -13135,7 +13314,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 };
                 items.push(WItem {
                     x, y, w, h, text: String::new(), col: text_col, px: small(), mono: false, link: b.spans.first().and_then(|s| s.link.clone()),
-                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
                 y += h + if last_in_box { 0 } else { gap_bot };
                 close_box(&mut y, deco, &mut open_box);
                 continue;
@@ -13195,7 +13374,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 x: ix, y: iy, w: iw, h: ih,
                 text: if found.is_some() { String::new() } else { alloc::format!("[rasm] {}", alt) },
                 col: mix(text_col, page_bg, 110),
-                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff, filt: b.ifilt.filter(|f| f.is_color() || f.blur > 0.0) });
+                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff, filt: b.ifilt.filter(|f| f.is_color() || f.blur > 0.0), deco: 0, rot: 0, vs: 0 });
             y += h + if last_in_box { 0 } else { gap_bot };
             close_box(&mut y, deco, &mut open_box);
             continue;
@@ -13209,7 +13388,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let open = doc.details.get(b.det as usize).copied().unwrap_or(false);
             let t = String::from(if open { "▼" } else { "▶" });
             let tw = gfx::text_width(&t, base_px);
-            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
         }
         let x0 = if b.summary && !rtl { x0 + base_px + u / 3 } else { x0 };
         let xr = if b.summary && rtl { xr.saturating_sub(base_px + u / 3) } else { xr };
@@ -13226,11 +13405,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     _ => "▪",
                 });
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 60)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 60)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
             } else {
                 let t = if b.mark.is_empty() { alloc::format!("{}.", n) } else { b.mark.clone() };
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 70)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 70)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
             }
         }
         if b.kind == HK::Pre {
@@ -13247,7 +13426,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     2 => (xr - x0).saturating_sub(w),
                     _ => 0,
                 };
-                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
                 yy += lhm;
             }
             y += h + if last_in_box { 0 } else { gap_bot };
@@ -13342,7 +13521,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     starts.push(line_start);
                 }
                 line_h = line_h.max(hh + u / 2);
-                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None, deco: 0, rot: 0, vs: 0 });
                 x += ww + u / 3;
                 continue;
             }
@@ -13428,7 +13607,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 // Tayanç çiziq (baseline) böyiça tekislaş: kiçik matn pastga suriladi
                 let off = base_px.saturating_sub(spx) * 4 / 5;
                 let yo = lead + if s.fx & crate::html::FX_SUP != 0 { y.saturating_sub(spx / 6) } else if s.fx & crate::html::FX_SUB != 0 { y + base_px * 2 / 5 } else { y + off };
-                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp, tsh: s.tsh.map(|(dx, dy, c)| (spx_ls(dx, k), spx_ls(dy, k), c)), ioff: (0, 0), filt: None });
+                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp, tsh: s.tsh.map(|(dx, dy, c)| (spx_ls(dx, k), spx_ls(dy, k), c)), ioff: (0, 0), filt: None, deco: s.deco, rot: 0, vs: 0 });
                 x += ww;
             }
         }
@@ -13438,6 +13617,28 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             for k in (0..starts.len()).rev() {
                 let e = starts.get(k + 1).copied().unwrap_or(items.len());
                 ellipsize(items, starts[k], e, xr);
+            }
+        }
+        // background-clip: text — blok matni gradient bilan: har söz öz örnidagi rang oraliğini oladi
+        if let Some(g) = b.tgrad.filter(|g| g.n >= 2) {
+            let s0 = starts[0];
+            let (gx0, gx1) = items[s0..].iter().filter(|it| !it.text.trim().is_empty()).fold((usize::MAX, 0), |a, it| (a.0.min(it.x), a.1.max(it.x + it.w)));
+            let (gy0, gy1) = items[s0..].iter().fold((usize::MAX, 0), |a, it| (a.0.min(it.y), a.1.max(it.y + it.h)));
+            if gx0 < gx1 {
+                let ang = g.angle & 0x3ff;
+                let horiz = g.angle & 0xf000 == 0 && ((45..=135).contains(&ang) || (225..=315).contains(&ang));
+                let rev = horiz && ang > 180;
+                let gw = (gx1 - gx0).max(1);
+                let gh = gy1.saturating_sub(gy0).max(1);
+                for it in items[s0..].iter_mut().filter(|it| !it.text.is_empty()) {
+                    let at = |v: usize| -> Color {
+                        let t = if horiz { (v.saturating_sub(gx0) * 1000 / gw).min(1000) } else { ((it.y + it.h / 2).saturating_sub(gy0) * 1000 / gh).min(1000) };
+                        gfx::grad_color(&g.stops[..g.n as usize], if rev { 1000 - t } else { t } as u32)
+                    };
+                    let (c0, c1) = (at(it.x), at(it.x + it.w));
+                    it.col = c0;
+                    it.deco = (it.deco & !0xff_ffff) | TD_GRAD | (c1 & 0xff_ffff);
+                }
             }
         }
         y += line_h;
@@ -13595,8 +13796,15 @@ fn draw_browser(win: &Window) {
                     gfx::box_shadow(dx as i32, ey, d.w, d.h, r, sx, sy, blur, spread, c, a as u32 * al / 255);
                 }
                 // transform: rotate — quti burilgan köpburçak bölib (to'ldiriş va çegara çiziqlari)
+                // backdrop-filter: blur — quti ostidagi körinadigan soha xiralaşadi
+                if d.bdf > 0 && dh > 0 && d.w > 0 && d.w * dh < 8 << 20 {
+                    let mut px = gfx::read_rect(dx, dy, d.w, dh);
+                    box_blur(&mut px, d.w, dh, d.bdf as usize);
+                    gfx::write_rect(dx, dy, d.w, dh, &px);
+                }
                 let rot = d.rot % 360.0;
-                if rot.abs() > 0.01 {
+                let skew = d.kx != 0.0 || d.ky != 0.0;
+                if rot.abs() > 0.01 || skew {
                     use crate::image::vector::{cos, sin};
                     let a = rot * 0.017453292;
                     let (ca, sa) = (cos(a), sin(a));
@@ -13611,7 +13819,9 @@ fn draw_browser(win: &Window) {
                         for k in 0..steps {
                             let t = (a0 + 90.0 * k as f32 / (steps.max(2) - 1) as f32) * 0.017453292;
                             let (px, py) = (ox + rr * cos(t), oy + rr * sin(t));
-                            pts.push((ccx + px * ca - py * sa, ccy + px * sa + py * ca));
+                            let (qx, qy) = (px * ca - py * sa, px * sa + py * ca);
+                            let (qx, qy) = if skew { (qx + qy * crate::css::tan_deg(d.kx), qy + qx * crate::css::tan_deg(d.ky)) } else { (qx, qy) };
+                            pts.push((ccx + qx, ccy + qy));
                         }
                     }
                     let c = d.grad.filter(|g| g.n >= 2).map(|g| g.stops[0].0).or(d.fill);
@@ -13648,6 +13858,13 @@ fn draw_browser(win: &Window) {
                 let d_bw = if part { 0 } else { d.bw };
                 let d = &Deco { bw: d_bw, ..*d };
                 match fill {
+                    // mix-blend-mode: fon orqadagi piksellar bilan aralaşadi
+                    gfx::BoxFill::Solid(c) if d.blend != 0 => {
+                        gfx::blend_mode_rect(dx, dy, d.w, dh, c, d.blend, al);
+                        if d.bw > 0 {
+                            gfx::round_box(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::None, d.bw, fade(d.bc));
+                        }
+                    }
                     // (aylantirilganda ham pastki burçaklar yumaloq qoladi — töliq geometriya, skip bilan)
                     gfx::BoxFill::Solid(c) if al < 255 && d.bw == 0 => gfx::round_box_a(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::Solid(c), 0, c, al),
                     gfx::BoxFill::Solid(c) if al < 255 => gfx::round_box(dx, dy, d.w, d.h, skip, r, gfx::BoxFill::Solid(fade(c)), d.bw, fade(d.bc)),
@@ -13675,6 +13892,18 @@ fn draw_browser(win: &Window) {
                         let by = py0 as isize + d.y as isize - sc as isize;
                         let rep = g.rep && g.size != 1;
                         gfx::bg_image((px0 + d.x) as isize, by, d.w, d.h, tw.max(1), th.max(1), ox, oy, rep, iw, ih, &im.px);
+                    }
+                }
+                // outline: quti atrofida offset masofada halqa (joylaşuvga ta'sirsiz)
+                if let Some((off, ow, oc, ost)) = d.ol {
+                    let e = off + ow as i32;
+                    let (ox, oy) = (dx as isize - e as isize, py0 as isize + d.y as isize - sc as isize - e as isize);
+                    let (ow2, oh2) = ((d.w as i32 + 2 * e).max(1) as usize, (d.h as i32 + 2 * e).max(1) as usize);
+                    if ost != 0 || ox < 0 || oy < 0 {
+                        gfx::dash_border(ox, oy, ow2, oh2, ow, fade(oc), if ost == 0 { 3 } else { ost }, 15);
+                    } else {
+                        let ro = crate::css::radius_px(d.radius.map(|v| if v > 0.0 { v + e as f32 } else { v }), ow2, oh2);
+                        gfx::round_box(ox as usize, oy as usize, ow2, oh2, 0, ro, gfx::BoxFill::None, ow, fade(oc));
                     }
                 }
                 if dash {
@@ -13893,7 +14122,22 @@ fn draw_browser(win: &Window) {
                 }
                 draw_c(dx, 0, 0, col);
             };
-            if it.fx & FX_ITALIC != 0 {
+            // Burilgan (transform: rotate) yoki gradientli (background-clip: text) matn — niqob orqali
+            if (it.rot != 0 || it.vs != 0 || it.deco & TD_GRAD != 0) && !it.mono && it.ls == 0 {
+                let (mw, mh, _, m) = gfx::text_mask(&it.text, px);
+                let c1 = if it.deco & TD_GRAD != 0 { it.deco & 0xff_ffff } else { col };
+                let (rx, ry) = (tx as f32 + it.w as f32 / 2.0, y as f32 + px as f32 / 2.0);
+                if let Some((sx, sy, shc)) = it.tsh {
+                    gfx::draw_mask(tx as isize + sx as isize, y as isize + sy as isize, mw, mh, &m, shc, shc, it.rot as f32, rx + sx as f32, ry + sy as f32, it.w, it.vs as f32 / 100.0);
+                }
+                gfx::draw_mask(tx as isize, y as isize, mw, mh, &m, col, c1, it.rot as f32, rx, ry, it.w, it.vs as f32 / 100.0);
+                if it.bold {
+                    gfx::draw_mask(tx as isize + 1, y as isize, mw, mh, &m, col, c1, it.rot as f32, rx + 1.0, ry, it.w, it.vs as f32 / 100.0);
+                }
+                if it.rot != 0 || it.vs != 0 {
+                    continue;
+                }
+            } else if it.fx & FX_ITALIC != 0 {
                 // Kursiv: matn gorizontal tasmalarga bölinib, yuqorisi öngga suriladi (qiyalik)
                 let bands = 4usize;
                 let bh = (px + 4).div_ceil(bands);
@@ -13922,8 +14166,39 @@ fn draw_browser(win: &Window) {
                 }
             }
             let lc = mix(it.col, page_bg, 90);
+            // text-decoration: rang, uslub (double / dotted / dashed / wavy), overline
+            let dc = if it.deco & crate::css::TD_COL != 0 && it.deco & TD_GRAD == 0 { it.deco & 0xff_ffff } else { lc };
+            let dst = if it.deco & TD_GRAD != 0 { 0 } else { crate::css::td_style(it.deco) };
+            let th = (px / 16).max(1);
+            let dline = |ly: usize, c: Color| match dst {
+                1 => {
+                    fill_rect(x, ly, tw, th, c);
+                    fill_rect(x, ly + th + 1, tw, th, c);
+                }
+                2 | 3 => {
+                    let (on, off) = if dst == 2 { (th, th) } else { (th * 4, th * 2) };
+                    let mut dx = 0;
+                    while dx < tw {
+                        fill_rect(x + dx, ly, on.min(tw - dx), th, c);
+                        dx += on + off;
+                    }
+                }
+                4 => {
+                    let amp = th + 1;
+                    let per = (amp * 4).max(4);
+                    for dx in 0..tw {
+                        let ph = dx % per;
+                        let o = if ph < per / 2 { ph * 2 * amp / per } else { (per - ph) * 2 * amp / per };
+                        fill_rect(x + dx, ly + o, 1, th, c);
+                    }
+                }
+                _ => fill_rect(x, ly, tw, th, c),
+            };
             if it.underline || it.fx & FX_UNDER != 0 || (it.link.is_some() && !it.button) {
-                fill_rect(x, y + px + 1, tw, 1, lc);
+                dline(y + px + 1, if it.deco & crate::css::TD_COL != 0 { dc } else { lc });
+            }
+            if it.deco & crate::css::TD_OVER != 0 {
+                dline(y.saturating_sub(th), dc);
             }
             if it.fx & FX_DOTTED != 0 {
                 let mut dx = 0;
@@ -13933,7 +14208,7 @@ fn draw_browser(win: &Window) {
                 }
             }
             if it.fx & FX_STRIKE != 0 {
-                fill_rect(x, y + px * 11 / 20, tw, 1, col);
+                dline(y + px * 11 / 20, if it.deco & crate::css::TD_COL != 0 { dc } else { col });
             }
         }
     }
@@ -14078,7 +14353,7 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
         let sc = web.scroll.min(total.saturating_sub(ph));
         let (lx, ly) = (cx - px0, cy - py0 + sc);
         // Nuqta ostidagilar ichidan bosiladiganini (havola / JS) afzal köramiz
-        let under: Vec<&WItem> = items.iter().filter(|it| lx >= it.x && lx < it.x + it.w && ly + it.h / 5 >= it.y && ly < it.y + it.h * 7 / 5).collect();
+        let under: Vec<&WItem> = items.iter().filter(|it| it.fx & crate::html::FX_NOPTR == 0 && lx >= it.x && lx < it.x + it.w && ly + it.h / 5 >= it.y && ly < it.y + it.h * 7 / 5).collect();
         let hit = under
             .iter()
             .find(|it| it.input != NO_EL || it.link.is_some() || it.el != NO_EL)

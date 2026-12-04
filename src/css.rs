@@ -100,6 +100,18 @@ pub struct Sty {
     pub gspan: u8,           // grid-column: span N (0 — 1; 255 — butun qator)
     pub wb: bool,            // word-break: break-all / overflow-wrap: anywhere (meros)
     pub lsin: bool,          // list-style-position: inside (meros)
+    // text-decoration bezagi (meros): bit0..23 rang, bit24 — rang bor, bit25..27 uslub
+    // (0 — solid, 1 — double, 2 — dotted, 3 — dashed, 4 — wavy), bit28 — overline
+    pub tdeco: u32,
+    pub tgrad: Option<Grad>, // background-clip: text — matn gradient bilan böyaladi (meros)
+    pub nptr: bool,          // pointer-events: none (meros)
+}
+
+pub const TD_COL: u32 = 1 << 24;
+pub const TD_OVER: u32 = 1 << 28;
+/// text-decoration uslubi (0 — solid, 1 — double, 2 — dotted, 3 — dashed, 4 — wavy).
+pub fn td_style(d: u32) -> u8 {
+    ((d >> 25) & 7) as u8
 }
 
 /// Quti qöşimçalari (meros bölib ötmaydi).
@@ -117,10 +129,24 @@ pub struct BoxX {
     pub ccount: u8,        // column-count (0/1 — yöq)
     pub cgap: f32,         // column-gap (CSS px, ustunlar uçun)
     pub rspan: u8,         // grid-row: span N
+    pub ol: Option<(f32, u32, f32, u8)>, // outline: (eni, rang, outline-offset, uslub 0 — solid, 1 — dashed, 2 — dotted)
+    pub bdf: f32,          // backdrop-filter: blur() radiusi (CSS px)
+    pub blend: u8,         // mix-blend-mode: BL_*
+    pub clipt: bool,       // background-clip: text
+    pub bga: u8,           // fon rangi alfasi (0 — şaffof emas): rgba() / #rrggbbaa
 }
 
+/// mix-blend-mode qiymatlari.
+pub const BL_MULTIPLY: u8 = 1;
+pub const BL_SCREEN: u8 = 2;
+pub const BL_OVERLAY: u8 = 3;
+pub const BL_DARKEN: u8 = 4;
+pub const BL_LIGHTEN: u8 = 5;
+pub const BL_DIFFERENCE: u8 = 6;
+pub const BL_EXCLUSION: u8 = 7;
+
 impl BoxX {
-    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false, minw: 0.0, maxh: None, lclamp: 0, ccount: 0, cgap: 0.0, rspan: 0 };
+    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false, minw: 0.0, maxh: None, lclamp: 0, ccount: 0, cgap: 0.0, rspan: 0, ol: None, bdf: 0.0, blend: 0, clipt: false, bga: 0 };
 }
 
 /// background-image: url(...) — manzil xeşi, ölçam (0 — auto, 1 — cover, 2 — contain, 3 — eni px),
@@ -342,17 +368,19 @@ pub struct Tf {
     pub sx: f32,
     pub sy: f32,
     pub rot: f32,
+    pub kx: f32, // skewX (gradus)
+    pub ky: f32, // skewY (gradus)
 }
 
 impl Tf {
-    pub const ID: Tf = Tf { tx: 0.0, ty: 0.0, txp: false, typ: false, sx: 1.0, sy: 1.0, rot: 0.0 };
+    pub const ID: Tf = Tf { tx: 0.0, ty: 0.0, txp: false, typ: false, sx: 1.0, sy: 1.0, rot: 0.0, kx: 0.0, ky: 0.0 };
     /// Ikki transform orasidagi qiymat (t = 0..1).
     pub fn lerp(a: &Tf, b: &Tf, t: f32) -> Tf {
         let l = |x: f32, y: f32| x + (y - x) * t;
-        Tf { tx: l(a.tx, b.tx), ty: l(a.ty, b.ty), txp: if t < 0.5 { a.txp } else { b.txp }, typ: if t < 0.5 { a.typ } else { b.typ }, sx: l(a.sx, b.sx), sy: l(a.sy, b.sy), rot: l(a.rot, b.rot) }
+        Tf { tx: l(a.tx, b.tx), ty: l(a.ty, b.ty), txp: if t < 0.5 { a.txp } else { b.txp }, typ: if t < 0.5 { a.typ } else { b.typ }, sx: l(a.sx, b.sx), sy: l(a.sy, b.sy), rot: l(a.rot, b.rot), kx: l(a.kx, b.kx), ky: l(a.ky, b.ky) }
     }
     pub fn is_id(&self) -> bool {
-        self.tx == 0.0 && self.ty == 0.0 && self.sx == 1.0 && self.sy == 1.0 && self.rot == 0.0
+        self.tx == 0.0 && self.ty == 0.0 && self.sx == 1.0 && self.sy == 1.0 && self.rot == 0.0 && self.kx == 0.0 && self.ky == 0.0
     }
 }
 
@@ -526,7 +554,30 @@ pub fn parse_transform(v: &str, fs: f32) -> Option<Tf> {
                 let (y, yp) = len(a0)?;
                 (t.ty, t.typ) = (t.ty + y, yp);
             }
-            "translatez" | "perspective" | "rotatex" | "rotatey" | "skew" | "skewx" | "skewy" | "matrix3d" => {}
+            "translatez" | "perspective" | "matrix3d" => {}
+            // 3D burilişlar — ekranga proyeksiya: körinadigan eni / böyi cos(burçak) ga kiçrayadi
+            "rotatex" => t.sy *= abs_f(deg_sin_cos(ang(a0)?).1).max(0.02),
+            "rotatey" => t.sx *= abs_f(deg_sin_cos(ang(a0)?).1).max(0.02),
+            "rotate3d" => {
+                let v: Vec<f32> = args.iter().take(3).filter_map(|x| parse_f(x)).collect();
+                let a = ang(args.get(3).copied().unwrap_or("0"))?;
+                if v.len() == 3 {
+                    let c = abs_f(deg_sin_cos(a).1).max(0.02);
+                    if abs_f(v[2]) >= abs_f(v[0]).max(abs_f(v[1])) {
+                        t.rot += a;
+                    } else if abs_f(v[0]) >= abs_f(v[1]) {
+                        t.sy *= c;
+                    } else {
+                        t.sx *= c;
+                    }
+                }
+            }
+            "skew" => {
+                t.kx += ang(a0)?;
+                t.ky += a1.and_then(ang).unwrap_or(0.0);
+            }
+            "skewx" => t.kx += ang(a0)?,
+            "skewy" => t.ky += ang(a0)?,
             "scale" | "scale3d" => {
                 let x = parse_f(a0)?;
                 let y = a1.and_then(parse_f).unwrap_or(x);
@@ -550,6 +601,16 @@ pub fn parse_transform(v: &str, fs: f32) -> Option<Tf> {
         rest = &rest[c + 1..];
     }
     if any { Some(t) } else { None }
+}
+
+fn abs_f(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+/// skew burçagi tangensi (±80° bilan çeklangan).
+pub fn tan_deg(a: f32) -> f32 {
+    let (s, c) = deg_sin_cos(a.clamp(-80.0, 80.0));
+    if abs_f(c) < 1e-4 { 0.0 } else { s / c }
 }
 
 fn sqrt_f(x: f32) -> f32 {
@@ -727,7 +788,7 @@ impl Sty {
             z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
             tsh: None, tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
             bside: 15, mono: false, tind: 0.0, filt: None, ord: 0, aself: 0, gmin: 0.0,
-            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0, wb: false, lsin: false,
+            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0, wb: false, lsin: false, tdeco: 0, tgrad: None, nptr: false,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -745,7 +806,7 @@ impl Sty {
     }
     /// Konteynermi (fon, çegara yoki kenglik çeklovi bor)?
     pub fn is_box(&self) -> bool {
-        self.bg.is_some() || self.bw > 0.0 || self.maxw.is_some() || self.pad > 0.0 || self.grad.is_some() || self.shadow.is_some() || self.bx.bgimg.is_some() || self.bx.padv.is_some_and(|v| v > 0.0) || self.bx.ml > 0.0 || self.bx.mr > 0.0 || self.bx.hot
+        self.bg.is_some() || self.bw > 0.0 || self.maxw.is_some() || self.pad > 0.0 || self.grad.is_some() || self.shadow.is_some() || self.bx.bgimg.is_some() || self.bx.padv.is_some_and(|v| v > 0.0) || self.bx.ml > 0.0 || self.bx.mr > 0.0 || self.bx.hot || self.bx.ol.is_some_and(|o| o.0 > 0.0) || self.bx.bdf > 0.0 || self.bx.blend != 0
     }
 }
 
@@ -2561,8 +2622,16 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 if prop == "background" {
                     s.grad = None;
                 }
+            } else if let Some((c, a)) = parse_color_a(val).filter(|x| x.1 > 0 && x.1 < 255) {
+                // yarim şaffof fon: rang va alfa alohida (quti orqasi körinadi)
+                s.bg = Some(c);
+                s.bx.bga = a;
+                if prop == "background" {
+                    s.grad = None;
+                }
             } else if let Some(c) = parse_color(val).or_else(|| val.split_whitespace().find_map(parse_color)) {
                 s.bg = Some(c);
+                s.bx.bga = 0;
                 if prop == "background" {
                     s.grad = None;
                 }
@@ -2887,26 +2956,77 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
             }
         }
         "outline" => {
-            // outline joylaşuvga ta'sir qilmaydi — kengayuvçi soya sifatida çiziladi
+            // outline joylaşuvga ta'sir qilmaydi — quti atrofida (outline-offset masofada) halqa
+            let off = s.bx.ol.map(|o| o.2).unwrap_or(0.0);
             if low == "none" || low == "0" {
+                s.bx.ol = if off != 0.0 { Some((0.0, 0x101010, off, 0)) } else { None };
                 return;
             }
-            let (mut w, mut c) = (3.0f32, 0x101010u32);
+            let (mut w, mut c, mut st) = (3.0f32, s.color.unwrap_or(0x101010), 0u8);
             for t in low.split_whitespace() {
                 if let Some(x) = parse_color(t) {
                     c = x;
                 } else if let Some(x) = length(t, s.size) {
                     w = x.clamp(0.0, 12.0);
-                } else if t == "thin" {
-                    w = 1.0;
-                } else if t == "thick" {
-                    w = 5.0;
+                } else {
+                    match t {
+                        "thin" => w = 1.0,
+                        "medium" => w = 3.0,
+                        "thick" => w = 5.0,
+                        "dashed" => st = 1,
+                        "dotted" => st = 2,
+                        "none" | "hidden" => w = 0.0,
+                        _ => {}
+                    }
                 }
             }
-            if w > 0.0 && s.shadow.is_none() {
-                s.shadow = Some(Shadow { dx: 0.0, dy: 0.0, blur: 0.0, spread: w, color: c, alpha: 255 });
+            s.bx.ol = Some((w, c, off, st));
+        }
+        "outline-width" | "outline-color" | "outline-style" | "outline-offset" => {
+            let mut o = s.bx.ol.unwrap_or((0.0, s.color.unwrap_or(0x101010), 0.0, 0));
+            let t = low.trim();
+            match prop {
+                "outline-width" => o.0 = match t { "thin" => 1.0, "medium" => 3.0, "thick" => 5.0, _ => length(t, s.size).unwrap_or(o.0).clamp(0.0, 12.0) },
+                "outline-color" => o.1 = parse_color(t).unwrap_or(o.1),
+                "outline-offset" => o.2 = length(t, s.size).unwrap_or(0.0).clamp(-40.0, 40.0),
+                _ => match t {
+                    "none" | "hidden" => o.0 = 0.0,
+                    _ => {
+                        o.3 = match t { "dashed" => 1, "dotted" => 2, _ => 0 };
+                        if o.0 == 0.0 {
+                            o.0 = 3.0;
+                        }
+                    }
+                },
+            }
+            s.bx.ol = Some(o);
+        }
+        "backdrop-filter" | "-webkit-backdrop-filter" => {
+            s.bx.bdf = low.find("blur(").and_then(|i| {
+                let r = &low[i + 5..];
+                length(r[..r.find(')').unwrap_or(r.len())].trim(), s.size)
+            }).unwrap_or(0.0).clamp(0.0, 40.0);
+        }
+        "mix-blend-mode" | "background-blend-mode" => {
+            s.bx.blend = match low.trim() {
+                "multiply" => BL_MULTIPLY,
+                "screen" => BL_SCREEN,
+                "overlay" | "hard-light" | "soft-light" => BL_OVERLAY,
+                "darken" | "color-burn" => BL_DARKEN,
+                "lighten" | "color-dodge" | "plus-lighter" => BL_LIGHTEN,
+                "difference" => BL_DIFFERENCE,
+                "exclusion" => BL_EXCLUSION,
+                _ => 0,
+            };
+        }
+        "background-clip" | "-webkit-background-clip" => s.bx.clipt = low.split(',').any(|t| t.trim() == "text"),
+        "-webkit-text-fill-color" => {
+            if let Some(c) = parse_color(&low).filter(|_| !low.contains("transparent")) {
+                s.color = Some(c);
             }
         }
+        "pointer-events" => s.nptr = low.trim() == "none",
+        "cursor" | "text-decoration-thickness" | "text-underline-offset" | "text-underline-position" | "text-decoration-skip-ink" | "-webkit-text-stroke" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" | "perspective" => {}
         "filter" => {
             let (f, sh) = parse_filter(&low, s.size);
             s.filt = f;
@@ -3143,9 +3263,33 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 s.opacity = v.clamp(0.0, 1.0);
             }
         }
-        "text-decoration" | "text-decoration-line" => {
-            s.underline = Some(low.contains("underline"));
-            s.strike = low.contains("line-through");
+        "text-decoration" | "text-decoration-line" | "text-decoration-style" | "text-decoration-color" => {
+            let mut d = s.tdeco;
+            let mut line = false;
+            for t in low.split_whitespace() {
+                match t {
+                    "solid" => d &= !(7 << 25),
+                    "double" => d = (d & !(7 << 25)) | 1 << 25,
+                    "dotted" => d = (d & !(7 << 25)) | 2 << 25,
+                    "dashed" => d = (d & !(7 << 25)) | 3 << 25,
+                    "wavy" => d = (d & !(7 << 25)) | 4 << 25,
+                    "underline" | "overline" | "line-through" | "none" | "blink" => line = true,
+                    _ => {
+                        if let Some(c) = parse_color(t) {
+                            d = (d & !0x1ff_ffff) | (c & 0xff_ffff) | TD_COL;
+                        }
+                    }
+                }
+            }
+            if line || prop == "text-decoration-line" {
+                s.underline = Some(low.contains("underline"));
+                s.strike = low.contains("line-through");
+                d = if low.contains("overline") { d | TD_OVER } else { d & !TD_OVER };
+            }
+            if prop == "text-decoration" && !low.split_whitespace().any(|t| parse_color(t).is_some()) {
+                d &= !(0x1ff_ffff);
+            }
+            s.tdeco = d;
         }
         "text-shadow" => {
             s.tsh = parse_shadow(&low).map(|sh| (sh.dx, sh.dy, sh.color));
@@ -3735,6 +3879,13 @@ fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[
     // box-sizing: content-box (standart) — width kontent eni: quti eni = width + padding + çegara.
     // Maket `maxw` ni taşqi (border-box) en sifatida işlatadi.
     content_box(&mut s);
+    // background-clip: text — fon gradienti matn rangiga aylanadi, quti foni çizilmaydi
+    if s.bx.clipt {
+        if let Some(g) = s.grad.take() {
+            s.tgrad = Some(g);
+            s.bg = None;
+        }
+    }
     // -webkit-line-clamp: N qator balandligi
     if s.bx.lclamp > 0 {
         let lh = if s.lh > 0.0 { s.lh } else if s.lh < 0.0 { -s.lh / s.size.max(1.0) } else { 1.3 };

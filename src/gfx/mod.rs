@@ -260,6 +260,11 @@ fn sqrtf(v: f32) -> f32 {
     y
 }
 
+/// Gradient rangi t (0..=1000) nuqtada (background-clip: text uçun).
+pub fn grad_color(stops: &[(Color, u16)], t: u32) -> Color {
+    if stops.is_empty() { 0 } else { stop_color(stops, t) }
+}
+
 /// Rang töxtaşlari böyiça t (0..=1000) nuqtadagi rang.
 fn stop_color(stops: &[(Color, u16)], t: u32) -> Color {
     let first = stops[0];
@@ -1566,7 +1571,8 @@ pub fn bg_image(bx: isize, by: isize, bw: usize, bh: usize, tw: usize, th: usize
 /// border-style: dashed (1) / dotted (2) — quti çegarasi uzuq çiziqlar bilan (yuqori çap burçak manfiy bölişi mumkin).
 pub fn dash_border(bx: isize, by: isize, w: usize, h: usize, bw: usize, c: Color, style: u8, sides: u8) {
     let bw = bw.max(1) as isize;
-    let (on, off) = if style == 2 { (bw, bw) } else { (bw * 3, bw * 2) };
+    // 3 — yaxlit (ekrandan çiqib ketgan halqa uçun)
+    let (on, off) = if style == 2 { (bw, bw) } else if style == 3 { (1 << 24, 0) } else { (bw * 3, bw * 2) };
     let g = FB.lock();
     let Some(f) = g.as_ref() else { return };
     let dot = |x: isize, y: isize, sw: isize, sh: isize| {
@@ -1636,4 +1642,110 @@ fn turn_frac(x: i64, y: i64) -> u32 {
         (false, true) => 1000 - a,
     };
     (r.clamp(0, 999)) as u32
+}
+
+/// Ekran sohasini öqiş (backdrop-filter uçun); ekrandan taşqari qismi 0.
+pub fn read_rect(x: usize, y: usize, w: usize, h: usize) -> alloc::vec::Vec<u32> {
+    let g = FB.lock();
+    let mut v = alloc::vec![0u32; w * h];
+    if let Some(f) = g.as_ref() {
+        for dy in 0..h {
+            for dx in 0..w {
+                v[dy * w + dx] = get(f, x + dx, y + dy);
+            }
+        }
+    }
+    v
+}
+
+/// Ekran sohasiga yoziş (qirqiş sohasi hisobga olinadi).
+pub fn write_rect(x: usize, y: usize, w: usize, h: usize, px: &[u32]) {
+    let g = FB.lock();
+    let Some(f) = g.as_ref() else { return };
+    for dy in 0..h {
+        for dx in 0..w {
+            if let Some(&c) = px.get(dy * w + dx) {
+                put(f, x + dx, y + dy, c & 0xff_ffff);
+            }
+        }
+    }
+}
+
+/// Bir kanal uçun mix-blend-mode (b — orqa fon, s — ustki rang).
+pub fn blend_chan(mode: u8, b: u32, s: u32) -> u32 {
+    match mode {
+        1 => b * s / 255,
+        2 => 255 - (255 - b) * (255 - s) / 255,
+        3 => {
+            if b < 128 { 2 * b * s / 255 } else { 255 - 2 * (255 - b) * (255 - s) / 255 }
+        }
+        4 => b.min(s),
+        5 => b.max(s),
+        6 => b.abs_diff(s),
+        7 => b + s - 2 * b * s / 255,
+        _ => s,
+    }
+}
+
+/// Töğriburçakni orqa fon bilan aralaştiriş rejimida böyaş (mix-blend-mode).
+pub fn blend_mode_rect(x: usize, y: usize, w: usize, h: usize, c: Color, mode: u8, alpha: u32) {
+    let g = FB.lock();
+    let Some(f) = g.as_ref() else { return };
+    for dy in 0..h {
+        for dx in 0..w {
+            let b = get(f, x + dx, y + dy);
+            let ch = |s: u32| blend_chan(mode, (b >> s) & 255, (c >> s) & 255) << s;
+            blend(f, x + dx, y + dy, ch(16) | ch(8) | ch(0), alpha);
+        }
+    }
+}
+
+/// Matn niqobini (text_mask) çiziş: gorizontal gradient (c0 → c1) va (rx, ry) markaz atrofida
+/// `rot` gradusga burib. Niqob pikseli (mx, my) burilmaganda (x + mx, y + my) da turadi.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_mask(x: isize, y: isize, w: usize, h: usize, mask: &[u8], c0: Color, c1: Color, rot: f32, rx: f32, ry: f32, cw: usize, vs: f32) {
+    let g = FB.lock();
+    let Some(f) = g.as_ref() else { return };
+    if w == 0 || h == 0 || mask.len() < w * h {
+        return;
+    }
+    let cw = cw.clamp(1, w);
+    let col = |mx: usize| if c0 == c1 { c0 } else { mix_rgb(c0, c1, (mx.min(cw) * 255 / cw) as u32) };
+    let put_px = |sx: isize, sy: isize, mx: usize, my: usize| {
+        let a = mask[my * w + mx] as u32;
+        if a > 0 && sx >= 0 && sy >= 0 {
+            blend(f, sx as usize, sy as usize, col(mx), a);
+        }
+    };
+    let vs = if vs > 0.01 { vs } else { 1.0 };
+    if rot.abs() < 0.01 && (vs - 1.0).abs() < 0.01 {
+        for my in 0..h {
+            for mx in 0..w {
+                put_px(x + mx as isize, y + my as isize, mx, my);
+            }
+        }
+        return;
+    }
+    let a = rot * 0.017453292;
+    let (s, c) = (crate::image::vector::sin(a), crate::image::vector::cos(a));
+    // burilgan niqob çegaralari
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (px, py) in [(0.0, 0.0), (w as f32, 0.0), (0.0, h as f32), (w as f32, h as f32)] {
+        let (dx, dy) = (x as f32 + px - rx, (y as f32 + py - ry) * vs);
+        let (qx, qy) = (rx + dx * c - dy * s, ry + dx * s + dy * c);
+        (x0, y0, x1, y1) = (x0.min(qx), y0.min(qy), x1.max(qx), y1.max(qy));
+    }
+    for sy in (y0 as isize)..=(y1 as isize + 1) {
+        for sx in (x0 as isize)..=(x1 as isize + 1) {
+            let (dx, dy) = (sx as f32 + 0.5 - rx, sy as f32 + 0.5 - ry);
+            let (ux, uy) = (rx + dx * c + dy * s - x as f32, ry + (-dx * s + dy * c) / vs - y as f32);
+            if ux < 0.0 || uy < 0.0 {
+                continue;
+            }
+            let (mx, my) = (ux as usize, uy as usize);
+            if mx < w && my < h {
+                put_px(sx, sy, mx, my);
+            }
+        }
+    }
 }
