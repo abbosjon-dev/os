@@ -83,7 +83,9 @@ def cmd(line, timeout=30):
     wait(PROMPT, timeout, since=start + len(line))
     out = text()[start:]
     lines = [l.rstrip("\r") for l in out.replace("\r\n", "\n").split("\n")]
-    return lines[1:-1]  # 1-qator — kiritilgan buyruq aksi, oxirgisi — yangi taklif
+    # buyruq aksi odatda 1-qator, lekin undan oldin fon jurnal qatori kelishi mumkin — aksni izlaymiz
+    k = next((i for i, l in enumerate(lines[:-1]) if l.endswith(line)), 0)
+    return lines[k + 1:-1]  # oxirgisi — yangi taklif
 
 
 wait(r"Choose your language", 120)
