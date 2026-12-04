@@ -3810,7 +3810,7 @@ pub fn self_test_decor() -> Result<usize, &'static str> {
     }
     n += 2;
     // yaroqsizlar — None
-    for bad in ["linear-gradient(", "linear-gradient(red, blue", "linear-gradient(red)", "linear-gradient(to middle, red, blue)", "linear-gradient(90deg, xyz, blue)", "linear-gradient()", "radial-gradient(red, blue)", "linear-gradient(((,,))"] {
+    for bad in ["linear-gradient(", "linear-gradient(red, blue", "linear-gradient(red)", "linear-gradient(to middle, red, blue)", "linear-gradient(90deg, xyz, blue)", "linear-gradient()", "radial-gradient(red)", "linear-gradient(((,,))"] {
         if g(bad).is_some() {
             return Err("linear-gradient: yaroqsiz qiymat qabul qilindi");
         }

@@ -686,7 +686,7 @@ pub fn list_style(v: &str) -> Option<u8> {
 }
 
 /// Gradient rang töxtaşlari soni çegarasi.
-pub const GRAD_MAX: usize = 6;
+pub const GRAD_MAX: usize = 12;
 
 /// linear-gradient: burçak (CSS gradus: 0 — yuqoriga, 90 — öngga, 180 — pastga) va
 /// rang töxtaşlari (rang, joy 0..=1000 — promille). `n` — haqiqiy töxtaşlar soni (2..=GRAD_MAX).
@@ -1842,6 +1842,8 @@ pub fn parse_color_a(v: &str) -> Option<(u32, u8)> {
         } else if h.len() == 4 {
             a = (h[3..4].chars().next().and_then(|c| c.to_digit(16)).unwrap_or(15) * 17) as u8;
         }
+    } else if !low.starts_with("rgb") && low.contains('(') {
+        a = color_fn(&low).map(|x| x.1).unwrap_or(255);
     } else if let Some(r) = low.strip_prefix("rgba(").or_else(|| low.strip_prefix("rgb(")) {
         let parts: Vec<&str> = r.trim_end_matches(')').split([',', ' ', '/']).filter(|x| !x.is_empty()).collect();
         if let Some(x) = parts.get(3) {
@@ -1852,12 +1854,26 @@ pub fn parse_color_a(v: &str) -> Option<(u32, u8)> {
     Some((c, a))
 }
 
-/// `linear-gradient(to bottom|to right|<N>deg|<N>turn, rang [joy%], ...)` — kamida 2 rang.
+/// Gradient bayroqlari (`Grad::angle` yuqori bitlarida): turi, px birliklari, takrorlaş.
+pub const G_RADIAL: u16 = 0x1000;
+pub const G_CONIC: u16 = 0x2000;
+pub const G_PX: u16 = 0x4000;
+pub const G_REP: u16 = 0x8000;
+pub const G_CIRCLE: u16 = 0x0800;
+
+/// `linear-gradient(to bottom|to right|<N>deg|<N>turn, rang [joy%], ...)`, `radial-gradient([circle|ellipse]
+/// [at joy], ...)`, `conic-gradient([from Ndeg] [at joy], ...)` va ularning `repeating-` turlari.
 /// Yaroqsiz (yopilmagan qavs, rang yöq, nomaʼlum yönaliş) — None (panic qilmaydi).
+/// `angle`: çiziqli — 0..359; radial — G_RADIAL | G_CIRCLE? | joy (x + 3y); konik — G_CONIC | boşlanğiç burçak.
 pub fn parse_gradient(v: &str) -> Option<Grad> {
     let low = v.trim().to_ascii_lowercase();
-    let i = low.find("linear-gradient(")?;
-    let body = &low[i + "linear-gradient(".len()..];
+    let (i, name) = ["repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient(", "linear-gradient(", "radial-gradient(", "conic-gradient("]
+        .iter()
+        .filter_map(|n| low.find(n).map(|i| (i, *n)))
+        .min_by_key(|x| x.0)?;
+    let rep = name.starts_with("repeating-");
+    let kind = if name.contains("radial") { 1 } else if name.contains("conic") { 2 } else { 0 };
+    let body = &low[i + name.len()..];
     // mos yopuvçi qavs
     let mut depth = 1i32;
     let mut end = None;
@@ -1881,7 +1897,30 @@ pub fn parse_gradient(v: &str) -> Option<Grad> {
     }
     let mut angle = 180u16;
     let first = args[0];
-    if let Some(dir) = first.strip_prefix("to ") {
+    let is_color = |t: &str| parse_color_a(split_top(t, ' ').first().copied().unwrap_or("")).is_some();
+    if kind == 1 {
+        angle = G_RADIAL | 4;
+        if !is_color(first) {
+            if first.contains("circle") {
+                angle |= G_CIRCLE;
+            }
+            if let Some((_, at)) = first.split_once("at ") {
+                angle = (angle & !0xf) | bg_pos(at) as u16;
+            }
+            args.remove(0);
+        }
+    } else if kind == 2 {
+        angle = G_CONIC;
+        if !is_color(first) {
+            if let Some(f) = first.strip_prefix("from ") {
+                let a = f.split_whitespace().next().unwrap_or("0");
+                let n = parse_f(a).unwrap_or(0.0);
+                let deg = if a.ends_with("turn") { n * 360.0 } else if a.ends_with("rad") { n * 57.29578 } else { n };
+                angle |= ((deg % 360.0 + 360.0) % 360.0) as u16;
+            }
+            args.remove(0);
+        }
+    } else if let Some(dir) = first.strip_prefix("to ") {
         let (mut x, mut y) = (0i32, 0i32);
         for w in dir.split_whitespace() {
             match w {
@@ -1904,32 +1943,74 @@ pub fn parse_gradient(v: &str) -> Option<Grad> {
             _ => return None,
         };
         args.remove(0);
-    } else if first.ends_with("deg") || first.ends_with("turn") || first.ends_with("rad") {
+    } else if first.ends_with("deg") || first.ends_with("turn") || first.ends_with("rad") || first.ends_with("grad") {
         let n = parse_f(first)?;
-        let deg = if first.ends_with("turn") { n * 360.0 } else if first.ends_with("rad") { n * 57.29578 } else { n };
+        let deg = if first.ends_with("turn") { n * 360.0 } else if first.ends_with("grad") { n * 0.9 } else if first.ends_with("rad") { n * 57.29578 } else { n };
         let d = deg % 360.0;
         angle = (if d < 0.0 { d + 360.0 } else { d } + 0.5) as u16 % 360;
         args.remove(0);
     }
-    if args.len() < 2 {
+    if args.len() < 2 && !(args.len() == 1 && split_top(args[0], ' ').len() >= 3) {
         return None;
     }
-    let mut stops: Vec<(u32, Option<u16>)> = Vec::new();
-    for a in args.iter().take(GRAD_MAX) {
+    // joylar: % (×10), deg (konik, 1/360 ×1000) yoki px (×10, G_PX)
+    let px = args.iter().any(|a| split_top(a, ' ').iter().skip(1).any(|t| t.ends_with("px") || t.ends_with("em")));
+    if px {
+        angle |= G_PX;
+    }
+    let pos_of = |t: &str| -> Option<u16> {
+        if let Some(p) = t.strip_suffix('%') {
+            parse_f(p).map(|f| (f.clamp(0.0, 100.0) * 10.0) as u16)
+        } else if let Some(d) = t.strip_suffix("deg") {
+            parse_f(d).map(|f| (f.clamp(0.0, 360.0) * 1000.0 / 360.0) as u16)
+        } else if let Some(d) = t.strip_suffix("turn") {
+            parse_f(d).map(|f| (f.clamp(0.0, 1.0) * 1000.0) as u16)
+        } else if px {
+            length(t, 16.0).map(|f| (f.clamp(0.0, 6000.0) * 10.0) as u16)
+        } else {
+            None
+        }
+    };
+    let mut stops: Vec<(u32, u8, Option<u16>)> = Vec::new();
+    for a in args.iter() {
         let toks = split_top(a, ' ');
-        let (c, _) = parse_color_a(toks.first()?)?;
-        let pos = toks.get(1).and_then(|p| p.strip_suffix('%')).and_then(parse_f).map(|f| (f.clamp(0.0, 100.0) * 10.0) as u16);
-        stops.push((c, pos));
+        let Some((c, al)) = toks.first().and_then(|t| parse_color_a(t)) else {
+            continue; // rang işora nuqtasi (masalan "30%") — e'tiborsiz
+        };
+        stops.push((c, al, toks.get(1).and_then(|t| pos_of(t))));
+        // ikki joyli to'xtaş: "red 0 50%" — keskin çiziq
+        if let Some(p2) = toks.get(2).and_then(|t| pos_of(t)) {
+            stops.push((c, al, Some(p2)));
+        }
+        if stops.len() >= GRAD_MAX {
+            break;
+        }
+    }
+    if stops.len() < 2 {
+        return None;
+    }
+    // transparent to'xtaşlar: qöşni rang (alfa qöllanmaydi — qora emas)
+    for k in 0..stops.len() {
+        if stops[k].1 == 0 {
+            let nb = stops.iter().skip(k + 1).find(|s| s.1 != 0).or_else(|| stops[..k].iter().rev().find(|s| s.1 != 0)).map(|s| s.0);
+            if let Some(c) = nb {
+                stops[k].0 = c;
+            }
+        }
     }
     // joyi berilmaganlar teng taqsimlanadi; kamaymaydigan qilib tuzatiladi
     let n = stops.len();
+    let max = if px { 60000 } else { 1000 };
     let mut out = [(0u32, 0u16); GRAD_MAX];
     let mut prev = 0u16;
-    for (k, (c, p)) in stops.iter().enumerate() {
-        let auto = (k * 1000 / (n - 1)) as u16;
-        let p = p.unwrap_or(auto).max(prev);
+    for (k, (c, _, p)) in stops.iter().enumerate() {
+        let auto = if px { prev } else { (k * max / (n - 1)) as u16 };
+        let p = p.unwrap_or(if k == n - 1 && !px { 1000 } else { auto }).max(prev);
         out[k] = (*c, p);
         prev = p;
+    }
+    if rep {
+        angle |= G_REP;
     }
     Some(Grad { angle, n: n as u8, stops: out })
 }
@@ -2004,7 +2085,232 @@ pub fn parse_color(v: &str) -> Option<u32> {
         }
         return None;
     }
+    if v.contains('(') {
+        return color_fn(&v).map(|(c, _)| c);
+    }
+    // tizim ranglari (CSS Color 4)
+    let sys = match v.as_str() {
+        "canvas" | "field" | "buttonface" | "window" => Some(0xffffff),
+        "canvastext" | "fieldtext" | "buttontext" | "windowtext" => Some(0x000000),
+        "linktext" => Some(0x0000ee),
+        "visitedtext" => Some(0x551a8b),
+        "activetext" => Some(0xff0000),
+        "highlight" | "selecteditem" => Some(0x3390ff),
+        "highlighttext" | "selecteditemtext" => Some(0xffffff),
+        "graytext" => Some(0x6d6d6d),
+        "mark" => Some(0xffff00),
+        "marktext" => Some(0x000000),
+        "accentcolor" => Some(0x0a58ca),
+        "accentcolortext" => Some(0xffffff),
+        "buttonborder" => Some(0x767676),
+        _ => None,
+    };
+    if sys.is_some() {
+        return sys;
+    }
     NAMED.iter().find(|(n, _)| *n == v).map(|(_, c)| *c)
+}
+
+// --- Kiçik matematik (no_std, f32): ln, exp, pow, kub ildiz ---
+fn ln_f(x: f32) -> f32 {
+    if x <= 0.0 {
+        return -100.0;
+    }
+    let b = x.to_bits();
+    let e = ((b >> 23) & 0xff) as i32 - 127;
+    let m = f32::from_bits((b & 0x007f_ffff) | 0x3f80_0000); // [1, 2)
+    let t = (m - 1.0) / (m + 1.0);
+    let t2 = t * t;
+    let s = t * (2.0 + t2 * (2.0 / 3.0 + t2 * (2.0 / 5.0 + t2 * (2.0 / 7.0 + t2 * (2.0 / 9.0)))));
+    s + e as f32 * core::f32::consts::LN_2
+}
+fn exp_f(x: f32) -> f32 {
+    let x = x.clamp(-80.0, 80.0);
+    let k = (x / core::f32::consts::LN_2) as i32 - if x < 0.0 { 1 } else { 0 };
+    let r = x - k as f32 * core::f32::consts::LN_2;
+    let mut sum = 1.0f32;
+    let mut term = 1.0f32;
+    for i in 1..10 {
+        term *= r / i as f32;
+        sum += term;
+    }
+    let e = (k + 127).clamp(1, 254) as u32;
+    sum * f32::from_bits(e << 23)
+}
+pub fn pow_f(x: f32, y: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    exp_f(y * ln_f(x))
+}
+fn deg_sin_cos(d: f32) -> (f32, f32) {
+    use crate::image::vector::{cos, sin};
+    let a = d * 0.017453292;
+    (sin(a), cos(a))
+}
+/// Çiziqli sRGB (0..1) → 8 bit gamma.
+fn lin_to_8(c: f32) -> u32 {
+    let c = c.clamp(0.0, 1.0);
+    let g = if c <= 0.0031308 { 12.92 * c } else { 1.055 * pow_f(c, 1.0 / 2.4) - 0.055 };
+    (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32
+}
+fn rgb8(r: f32, g: f32, b: f32) -> u32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    q(r) << 16 | q(g) << 8 | q(b)
+}
+fn hsl_rgb(h: f32, s: f32, l: f32) -> u32 {
+    let h = ((h % 360.0) + 360.0) % 360.0 / 360.0;
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let f = |t: f32| {
+        let t = if t < 0.0 { t + 1.0 } else if t > 1.0 { t - 1.0 } else { t };
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    rgb8(f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0))
+}
+/// OKLab → sRGB.
+fn oklab_rgb(l: f32, a: f32, b: f32) -> u32 {
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+    let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+    let bb = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
+    lin_to_8(r) << 16 | lin_to_8(g) << 8 | lin_to_8(bb)
+}
+/// CIE Lab (D50) → sRGB.
+fn lab_rgb(l: f32, a: f32, b: f32) -> u32 {
+    let fy = (l + 16.0) / 116.0;
+    let fx = fy + a / 500.0;
+    let fz = fy - b / 200.0;
+    let inv = |t: f32| if t * t * t > 0.008856 { t * t * t } else { (116.0 * t - 16.0) / 903.3 };
+    let (x, y, z) = (0.96422 * inv(fx), inv(fy), 0.82521 * inv(fz));
+    // D50 → çiziqli sRGB (Bradford bilan)
+    let r = 3.1341359 * x - 1.6173864 * y - 0.4906619 * z;
+    let g = -0.9787684 * x + 1.9161415 * y + 0.0334540 * z;
+    let bb = 0.0719453 * x - 0.2289914 * y + 1.4052427 * z;
+    lin_to_8(r) << 16 | lin_to_8(g) << 8 | lin_to_8(bb)
+}
+fn unmix(c: u32) -> (f32, f32, f32) {
+    (((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32)
+}
+
+/// Rang funksiyalari: hsl(a), hwb, lab, lch, oklab, oklch, color(srgb …), color-mix(), light-dark().
+/// Qaytaradi: (rang, alfa 0..255).
+pub fn color_fn(v: &str) -> Option<(u32, u8)> {
+    let v = v.trim();
+    let open = v.find('(')?;
+    let name = v[..open].trim();
+    let close = v.rfind(')')?;
+    let body = &v[open + 1..close];
+    if name == "color-mix" {
+        // color-mix(in srgb, A [p%], B [q%])
+        let parts = split_top(body, ',');
+        if parts.len() < 3 {
+            return None;
+        }
+        let side = |t: &str| -> Option<(u32, u8, Option<f32>)> {
+            let toks = split_top(t, ' ');
+            let (c, a) = parse_color_a(toks.first()?)?;
+            let p = toks.get(1).and_then(|x| x.strip_suffix('%')).and_then(parse_f).map(|f| f / 100.0);
+            Some((c, a, p))
+        };
+        let (c1, a1, p1) = side(parts[1])?;
+        let (c2, a2, p2) = side(parts[2])?;
+        let w1 = match (p1, p2) {
+            (Some(x), _) => x,
+            (None, Some(y)) => 1.0 - y,
+            _ => 0.5,
+        }
+        .clamp(0.0, 1.0);
+        let ((r1, g1, b1), (r2, g2, b2)) = (unmix(c1), unmix(c2));
+        let m = |x: f32, y: f32| ((x * w1 + y * (1.0 - w1)) + 0.5) as u32;
+        let a = (a1 as f32 * w1 + a2 as f32 * (1.0 - w1) + 0.5) as u8;
+        return Some((m(r1, r2).min(255) << 16 | m(g1, g2).min(255) << 8 | m(b1, b2).min(255), a));
+    }
+    if name == "light-dark" {
+        let parts = split_top(body, ',');
+        return parse_color_a(parts.first()?);
+    }
+    // qiymatlar: vergul / bo'şliq, "/ alfa"
+    let (main, alpha) = match body.split_once('/') {
+        Some((m, a)) => (m, Some(a.trim())),
+        None => (body, None),
+    };
+    let mut toks: Vec<&str> = main.split([',', ' ']).map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
+    let mut alpha = alpha;
+    let mut space = "";
+    if name == "color" {
+        space = toks.first().copied()?;
+        toks.remove(0);
+    }
+    if alpha.is_none() && toks.len() == 4 {
+        alpha = Some(toks[3]);
+    }
+    if toks.len() < 3 {
+        return None;
+    }
+    let num = |t: &str, pct_scale: f32| -> f32 {
+        if t == "none" {
+            0.0
+        } else if let Some(p) = t.strip_suffix('%') {
+            parse_f(p).unwrap_or(0.0) / 100.0 * pct_scale
+        } else if let Some(d) = t.strip_suffix("deg") {
+            parse_f(d).unwrap_or(0.0)
+        } else if let Some(d) = t.strip_suffix("turn") {
+            parse_f(d).unwrap_or(0.0) * 360.0
+        } else if let Some(d) = t.strip_suffix("rad") {
+            parse_f(d).unwrap_or(0.0) * 57.29578
+        } else {
+            parse_f(t).unwrap_or(0.0)
+        }
+    };
+    let a = alpha.map(|t| if let Some(p) = t.strip_suffix('%') { parse_f(p).unwrap_or(100.0) / 100.0 } else { parse_f(t).unwrap_or(1.0) }).unwrap_or(1.0);
+    let a8 = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let c = match name {
+        "hsl" | "hsla" => hsl_rgb(num(toks[0], 360.0), num(toks[1], 1.0).clamp(0.0, 1.0), num(toks[2], 1.0).clamp(0.0, 1.0)),
+        "hwb" => {
+            let (mut w, mut bl) = (num(toks[1], 1.0).clamp(0.0, 1.0), num(toks[2], 1.0).clamp(0.0, 1.0));
+            if w + bl > 1.0 {
+                let s = w + bl;
+                w /= s;
+                bl /= s;
+            }
+            let (r, g, b) = unmix(hsl_rgb(num(toks[0], 360.0), 1.0, 0.5));
+            let f = |x: f32| x / 255.0 * (1.0 - w - bl) + w;
+            rgb8(f(r), f(g), f(b))
+        }
+        "lab" => lab_rgb(num(toks[0], 100.0), num(toks[1], 125.0), num(toks[2], 125.0)),
+        "lch" => {
+            let (sn, cs) = deg_sin_cos(num(toks[2], 360.0));
+            let c = num(toks[1], 150.0);
+            lab_rgb(num(toks[0], 100.0), c * cs, c * sn)
+        }
+        "oklab" => oklab_rgb(num(toks[0], 1.0), num(toks[1], 0.4), num(toks[2], 0.4)),
+        "oklch" => {
+            let (sn, cs) = deg_sin_cos(num(toks[2], 360.0));
+            let c = num(toks[1], 0.4);
+            oklab_rgb(num(toks[0], 1.0), c * cs, c * sn)
+        }
+        "color" => {
+            let (r, g, b) = (num(toks[0], 1.0), num(toks[1], 1.0), num(toks[2], 1.0));
+            match space {
+                "srgb-linear" => lin_to_8(r) << 16 | lin_to_8(g) << 8 | lin_to_8(b),
+                _ => rgb8(r, g, b), // srgb, display-p3 (taxminan)
+            }
+        }
+        _ => return None,
+    };
+    Some((c, a8))
 }
 
 fn parse_f(s: &str) -> Option<f32> {
@@ -2156,7 +2462,36 @@ pub fn self_test_radius() -> Result<usize, &'static str> {
 
 /// Bitta e'lonni uslubga qöllaydi. `parent` — ota shrift ölçami.
 pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
-    let low = val.to_ascii_lowercase();
+    let mut low = val.to_ascii_lowercase();
+    // currentColor — elementning joriy rangi
+    if low.contains("currentcolor") {
+        let c = alloc::format!("#{:06x}", s.color.unwrap_or(0));
+        low = low.replace("currentcolor", &c);
+    }
+    // min() / max() / clamp() — px qiymatga hisoblanadi
+    if low.contains("min(") || low.contains("max(") || low.contains("clamp(") {
+        let cwb = if s.cw > 0.0 { s.cw } else { viewport().0 };
+        let fs = if prop == "font-size" { parent } else { s.size };
+        low = eval_minmax(&low, fs, if prop == "font-size" { parent } else { cwb });
+    }
+    // Umumiy kalit sözlar: meros olinmaydigan xossalar uçun boşlang'iç qiymat
+    if matches!(low.trim(), "inherit" | "initial" | "unset" | "revert" | "revert-layer") {
+        match prop {
+            "background" | "background-color" | "background-image" => {
+                s.bg = None;
+                s.grad = None;
+                s.bx.bgimg = None;
+            }
+            "border" | "border-width" => s.bw = 0.0,
+            "box-shadow" => s.shadow = None,
+            "color" if low.trim() == "initial" => s.color = None,
+            _ => {}
+        }
+        return;
+    }
+    let low = low;
+    // almaştiriş bölgan bölsa — qiymat matni ham yangilanadi (ayrim xossalar `val` ni öqiydi)
+    let val: &str = if low.len() != val.len() || !low.eq_ignore_ascii_case(val) { &low } else { val };
     if low.contains("calc(") {
         apply_calc(s, prop, &low, parent);
         return;
@@ -3853,4 +4188,125 @@ pub fn has_pseudo_kind(rules: &[Rule], want: u8) -> bool {
         })
     }
     rules.iter().any(|r| r.sel.iter().any(|ch| ch.iter().any(|c| walk(c, want))))
+}
+
+/// Uzunlik ifodasi (calc/min/max/clamp içi): sonlar birliklari bilan, + − * / → CSS px.
+pub fn eval_len_expr(e: &str, fs: f32, pct: f32) -> Option<f32> {
+    let e = e.trim();
+    let e = e.strip_prefix("calc(").and_then(|x| x.strip_suffix(')')).unwrap_or(e);
+    // + / − (bo'şliq bilan ajratilgan, qavsdan taşqarida)
+    let b = e.as_bytes();
+    let mut depth = 0i32;
+    let mut k = b.len();
+    while k > 0 {
+        k -= 1;
+        match b[k] {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            b'+' | b'-' if depth == 0 && k > 0 && b[k - 1] == b' ' && b.get(k + 1) == Some(&b' ') => {
+                let l = eval_len_expr(&e[..k], fs, pct)?;
+                let r = eval_len_expr(&e[k + 1..], fs, pct)?;
+                return Some(if b[k] == b'+' { l + r } else { l - r });
+            }
+            _ => {}
+        }
+    }
+    depth = 0;
+    let mut k = b.len();
+    while k > 0 {
+        k -= 1;
+        match b[k] {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            b'*' | b'/' if depth == 0 => {
+                let l = eval_len_expr(&e[..k], fs, pct)?;
+                let r = eval_len_expr(&e[k + 1..], fs, pct)?;
+                return Some(if b[k] == b'*' { l * r } else if r != 0.0 { l / r } else { l });
+            }
+            _ => {}
+        }
+    }
+    if e.starts_with("min(") || e.starts_with("max(") || e.starts_with("clamp(") {
+        let r = eval_minmax(e, fs, pct);
+        return parse_f(r.trim_end_matches("px"));
+    }
+    if let Some(inner) = e.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
+        return eval_len_expr(inner, fs, pct);
+    }
+    let n = parse_f(e)?;
+    let (vw, vh) = viewport();
+    Some(if e.ends_with("rem") {
+        n * 16.0
+    } else if e.ends_with("em") {
+        n * fs
+    } else if e.ends_with("ch") || e.ends_with("ex") {
+        n * fs * 0.5
+    } else if e.ends_with("pt") {
+        n * 4.0 / 3.0
+    } else if e.ends_with("vw") || e.ends_with("dvw") || e.ends_with("svw") || e.ends_with("lvw") {
+        n * vw / 100.0
+    } else if e.ends_with("vh") || e.ends_with("dvh") || e.ends_with("svh") || e.ends_with("lvh") {
+        n * vh / 100.0
+    } else if e.ends_with("vmin") {
+        n * vw.min(vh) / 100.0
+    } else if e.ends_with("vmax") {
+        n * vw.max(vh) / 100.0
+    } else if e.ends_with('%') {
+        n * pct / 100.0
+    } else {
+        n
+    })
+}
+
+/// Satrdagi min()/max()/clamp() larni "Npx" ga almaştiradi (hisoblab bölmasa — özgarişsiz).
+pub fn eval_minmax(v: &str, fs: f32, pct: f32) -> String {
+    let mut out = String::new();
+    let mut rest = v;
+    loop {
+        let pos = ["clamp(", "min(", "max("].iter().filter_map(|f| rest.find(f).map(|i| (i, *f))).min_by_key(|x| x.0);
+        let Some((i, f)) = pos else { break };
+        // "minmax(" — grid funksiyasi, tegmaymiz
+        if f != "clamp(" && i >= 3 && rest[..i].ends_with("min") {
+            out.push_str(&rest[..i + f.len()]);
+            rest = &rest[i + f.len()..];
+            continue;
+        }
+        let open = i + f.len();
+        let mut depth = 1i32;
+        let mut end = None;
+        for (k, c) in rest[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(open + k);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else { break };
+        let args: Vec<Option<f32>> = split_top(&rest[open..end], ',').iter().map(|a| eval_len_expr(a, fs, pct)).collect();
+        let val = if args.iter().any(|a| a.is_none()) || args.is_empty() {
+            None
+        } else {
+            let a: Vec<f32> = args.into_iter().flatten().collect();
+            match f {
+                "min(" => a.iter().copied().reduce(f32::min),
+                "max(" => a.iter().copied().reduce(f32::max),
+                _ if a.len() == 3 => Some(a[1].max(a[0]).min(a[2])),
+                _ => None,
+            }
+        };
+        out.push_str(&rest[..i]);
+        match val {
+            Some(x) => out.push_str(&alloc::format!("{}px", x)),
+            None => out.push_str(&rest[i..=end]),
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }

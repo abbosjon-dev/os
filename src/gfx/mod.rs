@@ -677,19 +677,55 @@ fn round_box_on(f: &Fb, x: usize, y: usize, w: usize, h: usize, skip: usize, r: 
     // içki (çegaradan içkaridagi) quti: radiuslar (r − t), markazlar taşqi yoy bilan bir xil
     let (iw, ih) = (w.saturating_sub(2 * t), h.saturating_sub(2 * t));
     let ir = r.map(|p| p.map(|v| v.saturating_sub(t)));
-    // gradient: 256 rangli jadval va yönaliş
-    let mut lut = [0u32; 256];
+    // gradient: 1024 rangli jadval va yönaliş (radial / konik — piksel böyiça indeks)
+    let mut lut = [0u32; 1024];
     let (mut dxv, mut dyv, mut len) = (0.0f32, 0.0f32, 1.0f32);
+    let mut gkind = 0u16;
+    // radial: markaz (piksel) va 16.16 teskari radiuslar
+    let (mut gcx, mut gcy, mut irx, mut iry) = (0i64, 0i64, 0i64, 0i64);
+    let mut conic0 = 0u32;
     if let BoxFill::Grad(angle, stops) = fill {
         if stops.is_empty() {
             return;
         }
-        for (i, c) in lut.iter_mut().enumerate() {
-            *c = stop_color(stops, i as u32 * 1000 / 255);
+        gkind = angle & 0x3000;
+        let ang = angle & 0x1ff;
+        if gkind == 0 {
+            let (sn, cs) = sin_cos_deg(ang);
+            (dxv, dyv) = (sn, -cs);
+            len = (absf(w as f32 * dxv) + absf(h as f32 * dyv)).max(1.0);
+        } else if gkind == 0x1000 {
+            let pos = (angle & 0xf).min(8) as usize;
+            gcx = (w * (pos % 3) / 2) as i64;
+            gcy = (h * (pos / 3) / 2) as i64;
+            // farthest-corner: eng uzoq burçakkaça
+            let fx = gcx.max(w as i64 - gcx).max(1);
+            let fy = gcy.max(h as i64 - gcy).max(1);
+            let (rx, ry) = if angle & 0x0800 != 0 {
+                let r = isqrt64((fx * fx + fy * fy) as u64) as i64;
+                (r.max(1), r.max(1))
+            } else {
+                ((fx * 1414 / 1000).max(1), (fy * 1414 / 1000).max(1))
+            };
+            // 2^24 / r (aniqlik uçun 8 bit qöşimça)
+            irx = (1i64 << 24) / rx.max(1);
+            iry = (1i64 << 24) / ry.max(1);
+            len = rx.max(ry) as f32;
+        } else {
+            conic0 = ang as u32 * 1000 / 360;
+            len = 1000.0;
         }
-        let (sn, cs) = sin_cos_deg(angle);
-        (dxv, dyv) = (sn, -cs);
-        len = (absf(w as f32 * dxv) + absf(h as f32 * dyv)).max(1.0);
+        let px = angle & 0x4000 != 0;
+        let rep = angle & 0x8000 != 0;
+        let (p0, p1) = (stops[0].1 as u32, stops[stops.len() - 1].1 as u32);
+        for (i, c) in lut.iter_mut().enumerate() {
+            // gradient çizigʻidagi joy: per-mille yoki px×10
+            let mut t = if px { (i as f32 * len * 10.0 / 1023.0) as u32 } else { i as u32 * 1000 / 1023 };
+            if rep && p1 > p0 {
+                t = if t < p0 { t } else { p0 + (t - p0) % (p1 - p0) };
+            }
+            *c = stop_color(stops, t);
+        }
     }
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     // ekrandan taşqaridagi qatorlarni aylanmaymiz
@@ -699,9 +735,9 @@ fn round_box_on(f: &Fb, x: usize, y: usize, w: usize, h: usize, skip: usize, r: 
         let py = dy as f32 + 0.5 - cy;
         // gradient: qator boşidagi jadval indeksi va qadam (16.16 fiksirlangan nuqta — softfloat
         // nişonida har piksel uçun float amallaridan qoçamiz)
-        let (gk0, gstep) = if matches!(fill, BoxFill::Grad(..)) {
+        let (gk0, gstep) = if matches!(fill, BoxFill::Grad(..)) && gkind == 0 {
             let k0 = ((0.5 - cx) * dxv + py * dyv) / len + 0.5;
-            ((k0 * 255.0 * 65536.0) as i64, (dxv / len * 255.0 * 65536.0) as i64)
+            ((k0 * 1023.0 * 65536.0) as i64, (dxv / len * 1023.0 * 65536.0) as i64)
         } else {
             (0, 0)
         };
@@ -722,7 +758,21 @@ fn round_box_on(f: &Fb, x: usize, y: usize, w: usize, h: usize, skip: usize, r: 
                 BoxFill::None => (bc, a - i),
                 BoxFill::Solid(c) => (mix_rgb(bc, c, i * 255 / a), a),
                 BoxFill::Grad(..) => {
-                    let k = ((gk0 + gstep * dx as i64 + 32768) >> 16).clamp(0, 255) as usize;
+                    let k = match gkind {
+                        0 => ((gk0 + gstep * dx as i64 + 32768) >> 16).clamp(0, 1023) as usize,
+                        0x1000 => {
+                            // radial: sqrt((x/rx)² + (y/ry)²), 2^24 masştabda
+                            let ex = (dx as i64 - gcx) * irx;
+                            let ey = (dy as i64 - gcy) * iry;
+                            let d = isqrt64(((ex >> 8) * (ex >> 8) + (ey >> 8) * (ey >> 8)) as u64) as i64; // 2^16 masştab
+                            ((d * 1023) >> 16).clamp(0, 1023) as usize
+                        }
+                        _ => {
+                            // konik: markaz atrofidagi burçak (yuqoridan, soat yönalişida)
+                            let t = turn_frac(dx as i64 * 2 + 1 - w as i64, dy as i64 * 2 + 1 - h as i64);
+                            (((t + 1000 - conic0) % 1000) * 1023 / 1000) as usize
+                        }
+                    };
                     (mix_rgb(bc, lut[k], i * 255 / a), a)
                 }
             };
@@ -1549,4 +1599,41 @@ pub fn dash_border(bx: isize, by: isize, w: usize, h: usize, bw: usize, c: Color
         }
         t += on + off;
     }
+}
+
+/// Butun sonli kvadrat ildiz.
+fn isqrt64(n: u64) -> u64 {
+    if n < 2 {
+        return n;
+    }
+    let mut x = n;
+    let mut y = x.div_ceil(2);
+    let mut k = 0;
+    while y < x && k < 64 {
+        x = y;
+        y = (x + n / x) / 2;
+        k += 1;
+    }
+    x
+}
+
+/// (x, y) vektor burçagi aylana ulushida (0..1000): 0 — yuqori, soat millari bö'yiça.
+fn turn_frac(x: i64, y: i64) -> u32 {
+    if x == 0 && y == 0 {
+        return 0;
+    }
+    // atan(t) ≈ π/4·t + 0.273·t·(1−t), t ∈ [0,1] → aylana ulushi: t/8 + 0.04345·t·(1−t)
+    let (ax, ay) = (x.abs(), y.abs());
+    let (mn, mx) = if ax < ay { (ax, ay) } else { (ay, ax) };
+    let t = (mn << 16) / mx.max(1); // 16.16
+    let oct = (t * 125 >> 16) + ((t * ((1 << 16) - t) >> 16) * 4345 / 100_000 * 1000 >> 16); // 0..125 (1/8 aylana)
+    // yuqoridan (−y) soat yönalişida
+    let a = if ax < ay { oct } else { 250 - oct }; // birinçi chorak: yuqori → öng
+    let r = match (x >= 0, y < 0) {
+        (true, true) => a,
+        (true, false) => 500 - a,
+        (false, false) => 500 + a,
+        (false, true) => 1000 - a,
+    };
+    (r.clamp(0, 999)) as u32
 }

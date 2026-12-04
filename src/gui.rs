@@ -12148,6 +12148,32 @@ pub fn self_test_css6() -> Result<usize, String> {
     ok(d.inputs.first().is_some_and(|i| i.phc == Some(0xff00ff)), "::placeholder rangi")?;
     let d = crate::html::parse("<style>::selection{color:red} p{color:#123456} input:placeholder-shown{color:#010203}</style><p>S</p>");
     ok(d.blocks.iter().flat_map(|b| b.spans.iter()).any(|s| s.text == "S" && s.color == Some(0x123456)), "::selection xatosiz")?;
+    // --- Qiymatlar: rang funksiyalari ---
+    ok(css::parse_color("hsl(120, 100%, 50%)") == Some(0x00ff00), "hsl()")?;
+    ok(css::parse_color_a("hsl(240deg 100% 50% / .5)") == Some((0x0000ff, 128)), "hsl() / alfa")?;
+    ok(css::parse_color("hwb(0 0% 0%)") == Some(0xff0000) && css::parse_color("hwb(0 50% 50%)") == Some(0x808080), "hwb()")?;
+    let red = |c: Option<u32>| c.is_some_and(|c| c >> 16 & 255 > 235 && c >> 8 & 255 < 40 && c & 255 < 40);
+    ok(red(css::parse_color("oklch(0.628 0.2577 29.23)")), "oklch()")?;
+    ok(red(css::parse_color("oklab(0.628 0.2249 0.1258)")), "oklab()")?;
+    ok(red(css::parse_color("lab(54.29 80.8 69.89)")) && red(css::parse_color("lch(54.29 106.8 40.85)")), "lab() / lch()")?;
+    ok(css::parse_color("color-mix(in srgb, red 50%, blue)") == Some(0x800080), "color-mix()")?;
+    ok(css::parse_color("color(srgb 1 0 0)") == Some(0xff0000) && css::parse_color("Canvas") == Some(0xffffff), "color() / tizim ranglari")?;
+    let d = crate::html::parse("<div style=\"color:#ff0000;border:2px solid currentColor\">C</div>");
+    ok(d.blocks.iter().any(|b| b.bc == Some(0xff0000) && b.bw == 2.0), "currentColor")?;
+    // min() / max() / clamp()
+    let d = crate::html::parse("<p style=\"font-size:clamp(12px, 5px, 30px)\">F1</p><p style=\"font-size:min(40px, 2em)\">F2</p><p style=\"font-size:max(10px, 1.5rem)\">F3</p>");
+    let fsz = |t: &str| d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text == t).map(|s| s.size);
+    ok(fsz("F1") == Some(12.0) && fsz("F2") == Some(32.0) && fsz("F3") == Some(24.0), "clamp() / min() / max()")?;
+    ok(css::eval_len_expr("2rem + 10px", 16.0, 100.0) == Some(42.0) && css::eval_len_expr("50% - 4px * 2", 16.0, 200.0) == Some(92.0), "ifoda: + − *")?;
+    // gradientlar
+    let g = css::parse_gradient("radial-gradient(circle at top left, #ff0000, #0000ff)").ok_or("radial")?;
+    ok(g.angle & css::G_RADIAL != 0 && g.angle & css::G_CIRCLE != 0 && g.angle & 0xf == 0 && g.n == 2, "radial-gradient(circle at top left)")?;
+    let g = css::parse_gradient("conic-gradient(from 90deg, red, yellow, green)").ok_or("conic")?;
+    ok(g.angle & css::G_CONIC != 0 && g.angle & 0x1ff == 90 && g.n == 3, "conic-gradient(from 90deg)")?;
+    let g = css::parse_gradient("repeating-linear-gradient(45deg, #000 0 10px, #fff 10px 20px)").ok_or("repeating")?;
+    ok(g.angle & css::G_REP != 0 && g.angle & css::G_PX != 0 && g.angle & 0x1ff == 45 && g.n == 4 && g.stops[1].1 == 100, "repeating-linear-gradient (px, ikki joy)")?;
+    let g = css::parse_gradient("linear-gradient(to right, transparent, #ff0000)").ok_or("transparent")?;
+    ok(g.stops[0].0 == 0xff0000, "transparent to'xtaş qora emas")?;
     Ok(n)
 }
 
