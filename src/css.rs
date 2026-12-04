@@ -794,8 +794,171 @@ pub fn list_style(v: &str) -> Option<u8> {
         "lower-roman" => LS_LOWER_ROMAN,
         "upper-roman" => LS_UPPER_ROMAN,
         "none" => LS_NONE,
-        _ => return None,
+        _ => return counter_style_id(v),
     })
+}
+
+/// @counter-style: tizim (0 — cyclic, 1 — numeric, 2 — alphabetic, 3 — symbolic, 4 — fixed),
+/// belgilar, prefiks va suffiks.
+#[derive(Clone)]
+pub struct CounterStyle {
+    pub name: u64,
+    pub system: u8,
+    pub symbols: Vec<String>,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+/// Maxsus ro'yxat uslublari: list-style-type qiymati LS_CUSTOM + indeks.
+pub const LS_CUSTOM: u8 = 32;
+static COUNTER_STYLES: crate::sync::SpinLock<Vec<CounterStyle>> = crate::sync::SpinLock::new(Vec::new());
+
+fn counter_style_id(name: &str) -> Option<u8> {
+    let h = name_hash(name.trim());
+    COUNTER_STYLES.lock().iter().position(|c| c.name == h).map(|i| LS_CUSTOM + i as u8)
+}
+
+/// @counter-style nom { system; symbols; prefix; suffix } ni röyxatga oliş.
+fn register_counter_style(name: &str, decls: &[(String, String)]) {
+    let get = |k: &str| decls.iter().rev().find(|d| d.0 == k).map(|d| d.1.trim()).unwrap_or("");
+    let unq = |t: &str| String::from(t.trim().trim_matches(|c| c == '"' || c == '\''));
+    // belgilar: "a" "b" yoki a b (qöştirnoqli qismlar bo'şliq bilan ham bölinmaydi)
+    let mut symbols = Vec::new();
+    let sy = get("symbols");
+    let mut cur = String::new();
+    let mut q: Option<char> = None;
+    for ch in sy.chars() {
+        match q {
+            Some(c) if ch == c => {
+                symbols.push(core::mem::take(&mut cur));
+                q = None;
+            }
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => q = Some(ch),
+            None if ch.is_whitespace() => {
+                if !cur.is_empty() {
+                    symbols.push(core::mem::take(&mut cur));
+                }
+            }
+            None => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        symbols.push(cur);
+    }
+    let system = match get("system").split_whitespace().next().unwrap_or("symbolic") {
+        "cyclic" => 0,
+        "numeric" => 1,
+        "alphabetic" => 2,
+        "fixed" => 4,
+        _ => 3,
+    };
+    if symbols.is_empty() || symbols.len() > 64 {
+        return;
+    }
+    let st = CounterStyle { name: name_hash(name.trim()), system, symbols, prefix: unq(get("prefix")), suffix: if decls.iter().any(|d| d.0 == "suffix") { unq(get("suffix")) } else { String::from(". ") } };
+    let mut v = COUNTER_STYLES.lock();
+    if let Some(e) = v.iter_mut().find(|c| c.name == st.name) {
+        *e = st;
+    } else if v.len() < 200 {
+        v.push(st);
+    }
+}
+
+/// Maxsus uslub böyiça n-raqam belgisi (prefiks + belgi + suffiks).
+pub fn counter_style_text(lst: u8, n: i32) -> Option<String> {
+    let v = COUNTER_STYLES.lock();
+    let c = v.get(lst.checked_sub(LS_CUSTOM)? as usize)?;
+    let k = c.symbols.len() as i32;
+    let body = match c.system {
+        0 => c.symbols[((n - 1).rem_euclid(k)) as usize].clone(),
+        4 => c.symbols.get((n - 1).max(0) as usize).cloned().unwrap_or_else(|| alloc::format!("{}", n)),
+        1 if k >= 2 => {
+            let (mut m, mut out) = (n.max(0), Vec::new());
+            loop {
+                out.push(c.symbols[(m % k) as usize].clone());
+                m /= k;
+                if m == 0 {
+                    break;
+                }
+            }
+            out.reverse();
+            out.concat()
+        }
+        2 if k >= 2 => {
+            let (mut m, mut out) = (n.max(1), Vec::new());
+            while m > 0 {
+                m -= 1;
+                out.push(c.symbols[(m % k) as usize].clone());
+                m /= k;
+            }
+            out.reverse();
+            out.concat()
+        }
+        _ => {
+            // symbolic: belgi har aylanişda takrorlanadi (*, **, ***)
+            let s = &c.symbols[((n - 1).rem_euclid(k)) as usize];
+            s.repeat(((n - 1).max(0) / k + 1) as usize)
+        }
+    };
+    Some(alloc::format!("{}{}{}", c.prefix, body, c.suffix))
+}
+
+/// @scope içidagi qoidalar: har tanlagiç ildiz ostiga ("img" → "(.karta) img", ":scope" → ildizning özi).
+fn scope_rewrite(inner: &str, root: &str) -> String {
+    let mut out = String::new();
+    let mut rest = inner;
+    while let Some(ob) = rest.find('{') {
+        let pre = &rest[..ob];
+        let mut depth = 0;
+        let mut end = rest.len();
+        for (k, ch) in rest[ob..].char_indices() {
+            if ch == '{' {
+                depth += 1;
+            } else if ch == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    end = ob + k + 1;
+                    break;
+                }
+            }
+        }
+        let sels: Vec<String> = pre
+            .split(',')
+            .map(|p| {
+                let p = p.trim();
+                if p.contains(":scope") { p.replace(":scope", root) } else { alloc::format!("{} {}", root, p) }
+            })
+            .collect();
+        out.push_str(&sels.join(", "));
+        out.push_str(&rest[ob..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// @import manzillari (uslublar jadvali boşidagi): "@import url(a.css);", "@import 'b.css' screen;".
+pub fn imports(css: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    let mut rest = css;
+    while let Some(i) = rest.find("@import") {
+        let tail = &rest[i + 7..];
+        let end = tail.find(';').unwrap_or(tail.len());
+        let t = tail[..end].trim();
+        let url = if t.to_ascii_lowercase().starts_with("url(") {
+            extract_url(t)
+        } else {
+            let q = t.chars().next().filter(|c| *c == '"' || *c == '\'');
+            q.and_then(|q| t[1..].find(q).map(|j| String::from(&t[1..1 + j])))
+        };
+        if let Some(u) = url.filter(|u| !u.is_empty()) {
+            if v.len() < 8 {
+                v.push(u);
+            }
+        }
+        rest = &tail[end.min(tail.len())..];
+    }
+    v
 }
 
 /// Gradient rang töxtaşlari soni çegarasi.
@@ -935,6 +1098,9 @@ pub struct Mq {
     pub max_w: f32,
     pub min_h: f32,
     pub max_h: f32,
+    pub min_ar: f32, // aspect-ratio (en / böy) çegaralari
+    pub max_ar: f32,
+    pub cq: bool,    // @container şarti: kenglik — konteyner (ota element) eni böyiça
 }
 
 // Kö'riş maydoni (viewport) ölçami, CSS pikselda (f32 bitlari) — GUI oyna eniga qarab yangilaydi.
@@ -997,7 +1163,38 @@ fn mq_feature(q: &mut Mq, f: &str) {
             "prefers-reduced-motion" => q.never |= v != "no-preference",
             "hover" | "any-hover" => q.never |= v != "hover",
             "pointer" | "any-pointer" => q.never |= v != "fine",
-            "color" | "min-color" => {}
+            "color" | "min-color" | "color-index" | "min-color-index" => {}
+            "max-color" | "monochrome" | "min-monochrome" => q.never |= parse_f(v).is_some_and(|n| n > 0.0) == (k == "max-color"),
+            "aspect-ratio" | "min-aspect-ratio" | "max-aspect-ratio" | "device-aspect-ratio" | "min-device-aspect-ratio" | "max-device-aspect-ratio" => {
+                let r = match v.split_once('/') {
+                    Some((a, b)) => parse_f(a.trim()).zip(parse_f(b.trim())).map(|(a, b)| a / b.max(0.0001)),
+                    None => parse_f(v),
+                };
+                let Some(r) = r else {
+                    q.never = true;
+                    return;
+                };
+                if k.contains("min-") {
+                    q.min_ar = q.min_ar.max(r);
+                } else if k.contains("max-") {
+                    q.max_ar = q.max_ar.min(r);
+                } else {
+                    (q.min_ar, q.max_ar) = (r - 0.01, r + 0.01);
+                }
+            }
+            "min-device-width" | "max-device-width" | "device-width" | "min-device-height" | "max-device-height" | "device-height" | "min-inline-size" | "max-inline-size" | "inline-size" | "min-block-size" | "max-block-size" | "block-size" => {
+                let k2 = k.replace("device-", "").replace("inline-size", "width").replace("block-size", "height");
+                mq_feature(q, &alloc::format!("{}: {}", k2, v));
+            }
+            "display-mode" => q.never |= v != "browser",
+            "scripting" => q.never |= v != "enabled",
+            "update" => q.never |= v != "fast",
+            "forced-colors" | "inverted-colors" => q.never |= v != "none",
+            "prefers-contrast" | "prefers-reduced-transparency" | "prefers-reduced-data" => q.never |= v != "no-preference",
+            "color-gamut" => q.never |= v != "srgb",
+            "dynamic-range" | "video-dynamic-range" => q.never |= v != "standard",
+            "overflow-block" | "overflow-inline" => q.never |= v != "scroll",
+            "grid" => q.never |= v != "0",
             "min-resolution" | "max-resolution" | "-webkit-min-device-pixel-ratio" | "min-device-pixel-ratio" => {
                 let r = v.trim_end_matches("dppx").trim_end_matches('x');
                 let lim = if v.ends_with("dpi") { parse_f(v.trim_end_matches("dpi")).map(|d| d / 96.0) } else { parse_f(r) };
@@ -1034,7 +1231,7 @@ fn mq_feature(q: &mut Mq, f: &str) {
     }
     if toks.len() < 3 || toks.len() % 2 == 0 {
         // Yalang'oç xususiyat: "(color)", "(hover)" — bor; boşqasi nomaʼlum
-        q.never |= !matches!(f, "color" | "hover" | "pointer" | "any-hover" | "any-pointer");
+        q.never |= !matches!(f, "color" | "hover" | "pointer" | "any-hover" | "any-pointer" | "orientation" | "aspect-ratio" | "width" | "height" | "scripting" | "update" | "display-mode" | "prefers-color-scheme" | "prefers-reduced-motion" | "color-gamut");
         return;
     }
     let mut i = 0;
@@ -1073,8 +1270,10 @@ fn mq_feature(q: &mut Mq, f: &str) {
 pub fn parse_media(s: &str) -> Vec<Mq> {
     let low = s.to_ascii_lowercase();
     let mut out = Vec::new();
+    // Media Queries 4: "(a) or (b)" — vergul bilan bir xil (alternativalar)
+    let low = low.replace(") or (", "), (");
     for part in low.split(',') {
-        let mut q = Mq { never: false, neg: false, min_w: 0.0, max_w: f32::INFINITY, min_h: 0.0, max_h: f32::INFINITY };
+        let mut q = Mq { never: false, neg: false, min_w: 0.0, max_w: f32::INFINITY, min_h: 0.0, max_h: f32::INFINITY, min_ar: 0.0, max_ar: f32::INFINITY, cq: false };
         let mut rest = part.trim();
         if rest.is_empty() {
             continue;
@@ -1108,17 +1307,114 @@ pub fn parse_media(s: &str) -> Vec<Mq> {
 }
 
 fn mq_ok(q: &Mq, w: f32, h: f32) -> bool {
-    let hit = !q.never && w >= q.min_w && w <= q.max_w && h >= q.min_h && h <= q.max_h;
+    let ar = w / h.max(1.0);
+    let hit = !q.never && w >= q.min_w && w <= q.max_w && h >= q.min_h && h <= q.max_h && ar >= q.min_ar && ar <= q.max_ar;
     hit != q.neg
 }
 
 /// Qoidaning @media şartlari joriy kö'riş maydonida bajariladimi?
 pub fn media_ok(media: &[Vec<Mq>]) -> bool {
+    media_ok_in(media, 0.0)
+}
+
+/// ... @container şartlari `cw` (konteyner eni, CSS px; 0 — kö'riş maydoni) böyiça.
+pub fn media_ok_in(media: &[Vec<Mq>], cw: f32) -> bool {
     if media.is_empty() {
         return true;
     }
     let (w, h) = viewport();
-    media.iter().all(|alt| alt.iter().any(|q| mq_ok(q, w, h)))
+    media.iter().all(|alt| alt.iter().any(|q| if q.cq { mq_ok(q, if cw > 0.0 { cw } else { w }, h) } else { mq_ok(q, w, h) }))
+}
+
+/// @container [nom] (min-width: 400px) — konteyner so'rovi (nom tuşiriladi).
+pub fn parse_container(head: &str) -> Vec<Mq> {
+    let t = head.trim();
+    let t = if !t.starts_with('(') && !t.starts_with("not ") && !t.starts_with("style(") {
+        t.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("")
+    } else {
+        t
+    };
+    // style(--x: y) va boşqa murakkab şartlar — rost deb olinadi
+    if t.trim().is_empty() || t.contains("style(") {
+        return Vec::new();
+    }
+    let mut v = parse_media(t);
+    for q in v.iter_mut() {
+        q.cq = true;
+    }
+    v
+}
+
+/// @supports şarti: (xossa: qiymat), not / and / or, selector(...). Xossa qöllanadimi —
+/// standart uslubga qöllanib, natija özgaradimi böyiça aniqlanadi.
+pub fn supports(cond: &str) -> bool {
+    let c = cond.trim();
+    if c.is_empty() {
+        return false;
+    }
+    // yuqori darajadagi "or" / "and" (qavslar içida emas)
+    let top_split = |c: &str, op: &str| -> Option<Vec<String>> {
+        let (mut depth, mut parts, mut cur) = (0i32, Vec::new(), String::new());
+        let b = c.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            let ch = b[i] as char;
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+            }
+            if depth == 0 && c[i..].starts_with(op) {
+                parts.push(core::mem::take(&mut cur));
+                i += op.len();
+                continue;
+            }
+            cur.push(ch);
+            i += 1;
+        }
+        parts.push(cur);
+        if parts.len() > 1 { Some(parts) } else { None }
+    };
+    if let Some(p) = top_split(c, " or ") {
+        return p.iter().any(|x| supports(x));
+    }
+    if let Some(p) = top_split(c, " and ") {
+        return p.iter().all(|x| supports(x));
+    }
+    if let Some(r) = c.strip_prefix("not ") {
+        return !supports(r);
+    }
+    if let Some(r) = c.strip_prefix("selector(") {
+        let inner = r.trim_end().strip_suffix(')').unwrap_or(r);
+        return !parse_selectors(inner).is_empty() && !inner.contains("::-");
+    }
+    if c.starts_with("font-tech(") || c.starts_with("font-format(") {
+        return c.contains("truetype") || c.contains("woff)") || c.contains("\"woff\"");
+    }
+    if let Some(inner) = c.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
+        let inner = inner.trim();
+        if inner.starts_with('(') || inner.starts_with("not ") || inner.starts_with("selector(") {
+            return supports(inner);
+        }
+        let Some((k, v)) = inner.split_once(':') else { return false };
+        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
+        if k.starts_with("--") {
+            return true;
+        }
+        let base = Sty { cw: 600.0, ..Sty::root() };
+        let mut t = base;
+        apply(&mut t, &k, v, 16.0);
+        // qiymat standartga teng bölsa ham (display: inline …) — boşqa standartdan farq bilan tekşiramiz
+        if t != base {
+            return true;
+        }
+        let mut alt = Sty { cw: 600.0, size: 13.0, bold: true, block: Some(true), color: Some(1), ..Sty::root() };
+        alt.flex = 2;
+        let a0 = alt;
+        apply(&mut alt, &k, v, 16.0);
+        return alt != a0;
+    }
+    false
 }
 
 /// Har bir şartli (@media) qoidaning joriy holati — ölçam özgarganda qayta tahlil kerakligini aniqlaş uçun.
@@ -1665,15 +1961,45 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                     }
                     let head = &rest_t[1..b];
                     let name: String = head.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
-                    if (name == "supports" || name == "layer" || name == "container" || name == "document") && depth < 4 {
-                        // @supports / @layer / @container: şart rost deb olinadi — içki qoidalar odatdagiday
-                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
+                    let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
+                    if name == "supports" && depth < 4 {
+                        // @supports: şart haqiqatan tekşiriladi (not / and / or, selector())
+                        if supports(&head[name.len()..]) {
+                            parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
+                        }
+                    } else if (name == "layer" || name == "document" || name == "starting-style") && depth < 4 {
+                        // @layer: qatlamlar tartibi hisobga olinmaydi — içki qoidalar odatdagiday
                         parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
+                    } else if name == "container" && depth < 4 {
+                        // @container: kenglik şarti konteyner (ota element) eni böyiça
+                        let cond = parse_container(&head[name.len()..]);
+                        let first = rules.len();
+                        parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
+                        if !cond.is_empty() {
+                            for r in &mut rules[first..] {
+                                r.media.insert(0, cond.clone());
+                            }
+                        }
+                    } else if name == "scope" && depth < 4 {
+                        // @scope (.karta) [to (...)] { img {...} } — içki tanlagiçlar ildiz ostida
+                        let h = head[name.len()..].trim();
+                        let root = h.strip_prefix('(').and_then(|x| x.split_once(')')).map(|x| x.0.trim()).unwrap_or("");
+                        let inner = &rest_t[b + 1..inner_end];
+                        let body = if root.is_empty() { String::from(inner) } else { scope_rewrite(inner, root) };
+                        parse_block(&body, rules, depth + 1);
+                    } else if name == "property" {
+                        // @property --x { initial-value: … } — boşlang'iç qiymat :root da (eng past ustunlik)
+                        let pname = head[name.len()..].trim();
+                        let decls = parse_decls(&rest_t[b + 1..inner_end]);
+                        if let Some(iv) = decls.iter().find(|d| d.0 == "initial-value").filter(|_| pname.starts_with("--")) {
+                            rules.push(Rule { sel: parse_selectors(":root"), decls: alloc::vec![(String::from(pname), iv.1.clone())], media: Vec::new(), ua: true });
+                        }
+                    } else if name == "counter-style" {
+                        register_counter_style(&head[name.len()..].trim().to_ascii_lowercase(), &parse_decls(&rest_t[b + 1..inner_end]));
                     } else if name.ends_with("keyframes") {
                         // @keyframes nom { from {…} 50% {…} to {…} } — tanlagiçsiz qoidalar:
                         // decls[0] = ("@kf", nom), decls[1] = ("@at", "0,0.5"), keyin xossalar
                         let kname = head[name.len()..].trim();
-                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
                         let mut body = &rest_t[b + 1..inner_end];
                         let mut n = 0;
                         while let Some(ob) = body.find('{') {
@@ -1689,13 +2015,11 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                         }
                     } else if name == "font-face" {
                         // @font-face { font-family; src; font-weight; font-style } — tanlagiçsiz qoida
-                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
                         let mut decls = alloc::vec![(String::from("@ff"), String::new())];
                         decls.extend(parse_decls(&rest_t[b + 1..inner_end]));
                         rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false });
                     } else if name == "media" && depth < 4 {
                         let cond = parse_media(&head[name.len()..]);
-                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
                         let first = rules.len();
                         parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
                         for r in &mut rules[first..] {
@@ -3910,7 +4234,7 @@ fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[
     // Kaskad: brauzer uslublari, keyin muallif qoidalari specificity böyiça (teng bölsa — manba tartibi)
     let mut hits: Vec<(bool, u32, usize)> = Vec::new();
     for (ri, r) in rules.iter().enumerate() {
-        if !media_ok(&r.media) {
+        if !media_ok_in(&r.media, parent.cw) {
             continue;
         }
         let sel = r.sel.iter().filter(|ch| ch.last().map_or(0, |c| c.pe) == pe);

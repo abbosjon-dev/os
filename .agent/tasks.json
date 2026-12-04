@@ -662,9 +662,51 @@
       "title": "Bosqich yakuni: versiya 0.0.42",
       "detail": "verify.sh full, README.",
       "status": "done"
+    },
+    {
+      "id": "T87",
+      "batch": 17,
+      "title": "CSS selektorlar va qiymatlar: *-of-type, :empty, :target, :active, ::marker; rang funksiyalari, min/max/clamp, radial/conic",
+      "detail": "[ok] CSS yakuniy self-testi.",
+      "status": "done"
+    },
+    {
+      "id": "T88",
+      "batch": 17,
+      "title": "CSS maket: flex-basis, min/max, line-clamp, columns, word-break, grid-row span",
+      "detail": "zamin://css6.",
+      "status": "done"
+    },
+    {
+      "id": "T89",
+      "batch": 17,
+      "title": "CSS effektlar: text-decoration, outline-offset, backdrop-filter, mix-blend-mode, skew/3D, gradient matn",
+      "detail": "zamin://css6.",
+      "status": "done"
+    },
+    {
+      "id": "T90",
+      "batch": 17,
+      "title": "@font-face: o'z TTF/WOFF rasterizatori (gfx::ttf)",
+      "detail": "DejaVu Serif qism-töplami, zamin://shrift/.",
+      "status": "done"
+    },
+    {
+      "id": "T91",
+      "batch": 17,
+      "title": "At-qoidalar: @supports, @container şartlari, @media yangi xususiyatlar, @scope, @property, @counter-style, @import",
+      "detail": "71 sinov.",
+      "status": "done"
+    },
+    {
+      "id": "T92",
+      "batch": 17,
+      "title": "Bosqich yakuni: versiya 0.0.43 (CSS yakuniy)",
+      "detail": "verify.sh full, README.",
+      "status": "done"
     }
   ],
-  "batch": 12,
+  "batch": 17,
   "plan_notes": [
     "Ma'lum nuqson: zamin://matn sahifasida bloklar chetida kichik qora 'tishchalar' (yumaloq burchak chizish xatosi) — birinchi navbatda tuzat.",
     "Har to'plamda kamida bitta vazifa veb/brauzerdan tashqari bo'lsin (ilovalar, terminal, fayl menejeri, sozlamalar, yadro).",

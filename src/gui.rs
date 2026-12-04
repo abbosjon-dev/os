@@ -10070,7 +10070,7 @@ localStorage.setItem("tashrif", String(k));
 document.cookie = "til=uz; path=/";
 document.getElementById("xotira").textContent = "localStorage: bu sahifa " + k + "-marta oçildi · cookie: " + document.cookie;
 </script>"##,
-        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.42", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
+        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.43", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
         "zamin://forma" => r##"<title>Formalar va fetch()</title>
 <style>
 body { background: #0f1724; color: #dbe3ee; }
@@ -10781,6 +10781,22 @@ input::placeholder{color:#ff9f0a}
 @font-face{font-family:"Zamin Serif";src:url("zamin://shrift/dejavu-serif-bold.woff") format("woff");font-weight:700}
 .serif{font-family:"Zamin Serif", Georgia, serif;font-size:22px}
 .serif-katta{font:bold 30px/1.3 "Zamin Serif", serif;color:#0a58ca}
+.sup{padding:8px;border-radius:8px;background:#ffe5e5}
+@supports (display:grid) and (backdrop-filter:blur(2px)) { .sup{background:#eafbee;border:2px solid #34c759} }
+@supports (-zamin-yoq:1) { .sup{background:#ff0000} }
+.cq{display:flex;gap:10px}
+.cq div{background:#ffffff;border:1px solid #c7ccd6;border-radius:8px;padding:8px}
+@container (min-width: 400px) { .cq p{color:#0a58ca;font-weight:bold} }
+@container (max-width: 399px) { .cq p{color:#ff9f0a} }
+@property --urg { syntax:'<color>'; inherits:true; initial-value:#ff375f }
+.prop{color:var(--urg);font-weight:bold}
+@scope (.skop) { p{color:#5e5ce6} :scope{border-left:4px solid #5e5ce6;padding-left:8px} }
+@counter-style yulduz { system: cyclic; symbols: "★" "☆"; suffix: " "; }
+@counter-style bosqiç { system: fixed; symbols: "Bir" "Ikki" "Uç"; suffix: ": "; }
+ul.yulduz{list-style-type:yulduz}
+ol.bosq{list-style-type:bosqiç}
+.ar{color:#6e6e73}
+@media (min-aspect-ratio: 4/3) or (orientation: portrait) { .ar{color:#34c759;font-weight:bold} }
 </style>
 <h1>CSS: yakuniy bosqiç</h1>
 <p class="izoh">Rang funksiyalari, gradientlar, ustunlar, line-clamp, matn bezaklari, gradient matn, outline-offset, backdrop-filter, mix-blend-mode, skew, rotate va 3D proyeksiya.</p>
@@ -10816,6 +10832,16 @@ input::placeholder{color:#ff9f0a}
 <div class="qiya">transform: skewX(-14deg)</div>
 <div class="bur">transform: rotate(-8deg) — matn ham buriladi</div>
 <div class="yassi">transform: rotateX(55deg)</div>
+<h2>At-qoidalar</h2>
+<div class="sup">@supports (display:grid) and (backdrop-filter:blur(2px)) — yaşil bölsa, şart töğri tekşirildi</div>
+<p></p>
+<div class="cq"><div style="width:180px"><p>@container — tor (to'q sariq)</p></div><div style="flex:1"><p>@container — keng (kök, qalin)</p></div></div>
+<p class="prop">@property --urg: initial-value orqali rang</p>
+<div class="skop"><p>@scope (.skop) — faqat içkarida binafşa</p></div>
+<p>@scope dan taşqarida — oddiy rang</p>
+<ul class="yulduz"><li>@counter-style yulduz (cyclic)</li><li>ikkinçi belgi</li><li>yana birinçi</li></ul>
+<ol class="bosq"><li>fixed tizim</li><li>söz bilan raqamlaş</li><li>uçinçi</li></ol>
+<p class="ar">@media (min-aspect-ratio: 4/3) or (orientation: portrait) — yaşil</p>
 <h2>Selektorlar</h2>
 <ul><li>Birinçi</li><li>Ikkinçi</li><li>Oxirgisi — :nth-last-of-type(1) qizil</li></ul>
 <p><input placeholder="::placeholder — to'q sariq"></p>
@@ -11101,6 +11127,22 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
                 }
             }
         }
+        // @import: <style> va tashqi jadvallar boşidagi import lar — avval ular (manba tartibi)
+        let mut imported = String::new();
+        let mut seen_imp: Vec<String> = Vec::new();
+        for href in crate::css::imports(&text).into_iter().chain(crate::css::imports(&css)) {
+            if seen_imp.contains(&href) || seen_imp.len() >= 6 {
+                continue;
+            }
+            seen_imp.push(href.clone());
+            if let Ok((d, _, _)) = web_bytes(&crate::net::http::join(&final_url, &href), None) {
+                if d.len() < 512 * 1024 {
+                    imported.push_str(&String::from_utf8_lossy(&d));
+                    imported.push('\n');
+                }
+            }
+        }
+        let css = if imported.is_empty() { css } else { imported + &css };
         let doc = crate::html::parse_with(&text, &css);
         // Skriptlar (tartib saqlanadi)
         for s in doc.scripts.iter().take(12) {
@@ -12411,6 +12453,27 @@ pub fn self_test_css6() -> Result<usize, String> {
     let s1 = sp("<p style=\"font:italic bold 30px/1.3 'Zamin Sinov', serif\">Qisqa</p>", "Qisqa").ok_or("Qisqa")?;
     ok(s1.size == 30.0 && s1.bold && s1.fx & crate::html::FX_ITALIC != 0 && s1.fams[0] == css::name_hash("zamin sinov"), "font: qisqa yozuv (ölçam/qator, oila)")?;
     let fam = css::name_hash("sinov serif");
+    // --- At-qoidalar ---
+    ok(css::supports("(display: grid)") && css::supports("(backdrop-filter: blur(2px))") && !css::supports("(-zamin-yöq: 1)") && css::supports("not (-zamin-yöq: 1)"), "@supports: xossa tekşiruvi")?;
+    ok(css::supports("(display: flex) and (gap: 1rem)") && css::supports("(-x-y: 1) or (color: red)") && !css::supports("(display: grid) and (-x-y: 1)") && css::supports("selector(:has(a))"), "@supports: and / or / selector()")?;
+    ok(col("<style>@supports not (display:grid){p{color:#ff0000}} @supports (display:grid){p{color:#00ff00}}</style><p>Sup</p>", "Sup") == Some(0x00ff00), "@supports: qoidalar faqat şart rost bölsa")?;
+    let vp = css::viewport();
+    css::set_viewport(1000.0, 600.0);
+    let mq = |q: &str| css::media_ok(&[css::parse_media(q)]);
+    ok(mq("(min-aspect-ratio: 4/3)") && !mq("(max-aspect-ratio: 1/1)") && mq("(max-width: 500px) or (min-width: 900px)") && !mq("(max-width: 500px) or (max-height: 300px)"), "@media: aspect-ratio, or")?;
+    let extra = mq("(scripting: enabled)") && mq("(display-mode: browser)") && !mq("(forced-colors: active)") && mq("(min-device-width: 800px)") && !mq("print");
+    css::set_viewport(vp.0, vp.1);
+    ok(extra, "@media: qöşimça xususiyatlar")?;
+    let d = crate::html::parse("<style>@container (min-width: 500px){p{color:#ff0000}} @container karta (max-width: 300px){p{color:#0000ff}}</style><div style=\"width:200px\"><p>Tor</p></div><div style=\"width:800px\"><p>Keng</p></div>");
+    let cc = |t: &str| d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text.contains(t)).and_then(|s| s.color);
+    ok(cc("Tor") == Some(0x0000ff) && cc("Keng") == Some(0xff0000), "@container: konteyner eni böyiça")?;
+    ok(col("<style>@property --rang { syntax: '<color>'; inherits: true; initial-value: #00ff00 } p{color:var(--rang)}</style><p>Xos</p>", "Xos") == Some(0x00ff00), "@property: initial-value")?;
+    ok(col("<style>@scope (.karta) { p { color:#ff0000 } :scope { color:#0000ff } }</style><div class=karta><p>Içki</p></div><p>Taşqi</p>", "Içki") == Some(0xff0000)
+        && col("<style>@scope (.karta) { p { color:#ff0000 } }</style><div class=karta><p>Içki</p></div><p>Taşqi</p>", "Taşqi") != Some(0xff0000), "@scope: faqat ildiz ostida")?;
+    let d = crate::html::parse("<style>@counter-style yulduz { system: cyclic; symbols: \"★\" \"☆\"; suffix: \" \"; } @counter-style harf { system: alphabetic; symbols: a b c; suffix: \") \"; } ul.y{list-style-type:yulduz} ol.h{list-style:harf}</style><ul class=y><li>Bir</li><li>Ikki</li></ul><ol class=h><li>A</li><li>B</li><li>C</li><li>D</li></ol>");
+    let marks: Vec<&str> = d.blocks.iter().map(|b| b.mark.as_str()).filter(|m| !m.is_empty()).collect();
+    ok(marks.len() >= 6 && marks[0].starts_with('★') && marks[1].starts_with('☆') && marks[5].starts_with("aa)"), &alloc::format!("@counter-style: cyclic, alphabetic {:?}", marks))?;
+    ok(css::imports("@import url(\"a.css\"); @import 'b.css' screen; p{}") == alloc::vec![String::from("a.css"), String::from("b.css")], "@import manzillari")?;
     ok(gfx::ttf::register(fam, false, false, ttf_b) && gfx::ttf::register(fam, true, false, woff_b), "shriftni röyxatga oliş")?;
     let (id, _) = gfx::ttf::find(fam, false, false);
     let (idb, exact) = gfx::ttf::find(fam, true, false);

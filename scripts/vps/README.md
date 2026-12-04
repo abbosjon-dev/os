@@ -88,7 +88,7 @@ SCSI disk odatda `/dev/sda` deb köringan böladi (virtio da — `/dev/vda`).
 4. Skript va obrazni oling, keyin **özingiz** işga tuşiring:
 
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/abbosjon-dev/os/main/scripts/vps/yoz.sh
+   curl -fsSLO https://raw.githubusercontent.com/abbosjon-dev/zamin-os/main/scripts/vps/yoz.sh
    bash yoz.sh https://<obraz manzili>/zamin-vps.img.xz /dev/vda
    # yoki obrazni scp bilan yuklab:  bash yoz.sh zamin-vps.img.xz /dev/vda --sha256 <summa>
    ```

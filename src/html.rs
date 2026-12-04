@@ -2460,6 +2460,7 @@ fn list_style_mark(lst: u8, n: i32) -> Option<String> {
         css::LS_LOWER_ROMAN => num('i'),
         css::LS_UPPER_ROMAN => num('I'),
         css::LS_NONE => String::from(MARK_NONE),
+        l if l >= css::LS_CUSTOM => return css::counter_style_text(l, n),
         _ => return None,
     })
 }

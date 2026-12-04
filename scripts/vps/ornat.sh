@@ -2,7 +2,7 @@
 # Zamin OS — VPS ga o'rnatish (Debian 12 / Ubuntu 22.04 / 24.04, x86_64 yoki arm64).
 #
 # Ishlatish (toza o'rnatilgan VPS da, root sifatida):
-#   curl -fsSL https://raw.githubusercontent.com/abbosjon-dev/os/main/scripts/vps/ornat.sh -o ornat.sh
+#   curl -fsSL https://raw.githubusercontent.com/abbosjon-dev/zamin-os/main/scripts/vps/ornat.sh -o ornat.sh
 #   bash ornat.sh
 #
 # Natija: server yoqilishi bilan Zamin OS avtomatik ishga tushadi; ekran brauzerda
@@ -17,7 +17,7 @@
 #             --no-systemd    (sinov uchun) xizmat o'rniga hozir ishga tushirish
 set -euo pipefail
 
-REPO_RAW="https://raw.githubusercontent.com/abbosjon-dev/os/main"
+REPO_RAW="https://raw.githubusercontent.com/abbosjon-dev/zamin-os/main"
 DIR=/opt/zamin
 PORT=6080
 HA=0; NEW_DISK=0; KERNEL_SRC=""; NOSYSTEMD=0; REMOVE=0

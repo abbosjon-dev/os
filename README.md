@@ -222,8 +222,8 @@ Quyidagi jadval — hozirgi holat (har versiyada yangilanadi).
 | Soha | Qo'llanadi | Hali yo'q |
 |---|---|---|
 | **HTML** | Barcha HTML5 teglari (shu jumladan `dialog`, `ruby/rt/rp`, `bdo/bdi`, `output`, `hgroup`, `search`, `datalist`, `track/param`) va eskirganlari (`center`, `font`, `marquee`, `nobr`, `xmp/listing/plaintext`, `frameset/frame`, `acronym`, `strike`, `tt`, `dir`), maxsus elementlar (`<my-widget>`), ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar, `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1. **"Iflos" HTML**: HTML5 nazarda tutilgan yopilishlar (`<td>`, `<tr>`, `<li>`, `<dt>/<dd>`, `<p>`, sarlavhalar, `<a>`), noto'g'ri ichma-ichlik, matndagi `<`, atribut ichidagi `>`, katta harfli teglar, qo'shtirnoqsiz atributlar, nuqta-vergulsiz `&amp`, BOM | `<video>` ijrosi (faqat poster), `<template>` mazmuni, shadow DOM, `marquee` harakati |
-| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, **`:is()`, `:where()`**, **`:checked`, `:disabled/:enabled`, `:required/:optional`, `:read-only`**, `:hover`, **`:has()`**, **`:focus`, `:focus-visible`, `:focus-within`**, `::before/::after`, `@media`, `@import`, `@supports`, `@layer`, `@container` (ichidagi qoidalar qo'llanadi), `@keyframes` | `:active` (holat), `:last-of-type`, `:empty`, `::placeholder`, `@container` shartlari |
-| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/sticky), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, `transform`, `transition`, `animation` + `@keyframes`, `flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, **`filter`** (grayscale/sepia/invert/brightness/contrast/saturate/hue-rotate/opacity/drop-shadow, rasmlarga ham), **`border-left/right/top/bottom`**, **`outline`**, **`font-family`** (monospace), **`font-variant: small-caps`**, **`text-indent`**, **`order`**, **`align-self`**, **`justify-content: space-around/evenly`**, **`repeat(auto-fill, minmax())`**, **`clip-path: circle()/inset(round)`**, **`padding`/`margin` 2–4 qiymatli**, **`background-image: url()`** (size/position/repeat), **`border-style: dashed/dotted`**, **`counter()`**, **`grid-column: span`**, **`filter: blur()`** | `@font-face` (veb shriftlar — TTF/WOFF2 rasterizatori kerak), `backdrop-filter`, matn burilishi va `skew`, 3D, `column-count`, `grid-row` span |
+| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, **`:is()`, `:where()`**, **`:checked`, `:disabled/:enabled`, `:required/:optional`, `:read-only`**, `:hover`, **`:has()`**, **`:focus`, `:focus-visible`, `:focus-within`**, `::before/::after`, `@media`, `@import`, `@supports`, `@layer`, `@container` (shartlari bilan), `@scope`, `@property`, `@counter-style`, `@font-face`, `@keyframes`, **`:active`, `:target`, `:empty`, `*-of-type`, `::first-letter`, `::marker`, `::placeholder`** | `@layer` tartibi (qatlamlar oddiy tartibda qo'llanadi), `::first-line` |
+| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/sticky), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, `transform`, `transition`, `animation` + `@keyframes`, `flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, **`filter`** (grayscale/sepia/invert/brightness/contrast/saturate/hue-rotate/opacity/drop-shadow, rasmlarga ham), **`border-left/right/top/bottom`**, **`outline`**, **`font-family`** (monospace), **`font-variant: small-caps`**, **`text-indent`**, **`order`**, **`align-self`**, **`justify-content: space-around/evenly`**, **`repeat(auto-fill, minmax())`**, **`clip-path: circle()/inset(round)`**, **`padding`/`margin` 2–4 qiymatli**, **`background-image: url()`** (size/position/repeat), **`border-style: dashed/dotted`**, **`counter()`**, **`grid-column: span`**, **`filter: blur()`**, **`@font-face`** (TTF, WOFF), **`backdrop-filter`**, **`mix-blend-mode`**, **matn burilishi, `skew`, `rotateX/Y`**, **`columns`**, **`grid-row` span**, **`hwb/lab/lch/oklch/color-mix`**, **`min/max/clamp`**, **`radial/conic`** gradientlar, **`text-decoration`** uslublari, **`outline-offset`**, **`background-clip: text`**, **`line-clamp`**, `pointer-events` | WOFF2 va CFF (OTF) shriftlar, haqiqiy 3D perspektiva |
 | **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await` | generatorlar (`function*`, `yield`), `Symbol`/iteratorlar protokoli, yorliqli `break`, `Proxy`, `BigInt`, modullar (`import/export`) |
 | **JS kutubxonasi** | `Array` (map/filter/reduce/sort/find/…/`Array.from`), `String` (jumladan `match/matchAll/replace/split` RegExp bilan, `at`, `padStart`), **`RegExp`** (o'z dvigatelimiz), **`Map/Set`**, `Math`, `Date`, `JSON`, `Promise` (`then`, `async/await`), `URLSearchParams`, `encodeURIComponent` | `Intl`, `WeakRef`, typed arrays, `structuredClone` |
 | **DOM va Web API** | `getElementById/querySelector(All)`, `textContent/innerHTML/innerText` (jadval qismlari ham), `style.*`, `classList`, `createElement/appendChild`, `onclick/addEventListener`, `setTimeout/setInterval`, `fetch` (GET/POST), `localStorage`, `console`, `alert`, `<canvas>` 2D | `XMLHttpRequest`, `requestAnimationFrame`, klaviatura hodisalari (`keydown`), `removeChild`, `dataset`, WebSocket |
@@ -297,6 +297,39 @@ CSS bir bosqichda to'ldirildi:
 - **`filter: blur()`** rasmlarga (ikki o'tishli quti xiralashi).
 - CSS deklaratsiyalari endi `;` ni qavs va qo'shtirnoq ichida bo'lmaydi (`url("data:image/svg+xml;base64,…")`).
 - Yuklanishda `[ok] CSS quti` self-testi (25 holat).
+
+### Brauzer: CSS yakuniy — selektorlar, ranglar, maket, effektlar, shriftlar, at-qoidalar (`zamin://css6`)
+
+| `@font-face`, rang funksiyalari | Bezaklar, gradient matn, ustunlar | `outline`, `backdrop-filter`, blend |
+|---|---|---|
+| ![CSS yakuniy: shriftlar va ranglar](docs/web-css6.png) | ![CSS yakuniy: bezaklar](docs/web-css6-2.png) | ![CSS yakuniy: effektlar](docs/web-css6-3.png) |
+
+| `skew`, `rotate` (matn ham), `rotateX` | At-qoidalar: `@supports`, `@container`, `@property`, `@scope`, `@counter-style` |
+|---|---|
+| ![CSS yakuniy: transform](docs/web-css6-4.png) | ![CSS yakuniy: at-qoidalar](docs/web-css6-5.png) |
+
+CSS shu bosqichda yakunlandi — qolgan barcha bo'shliqlar to'ldirildi:
+- **Selektorlar**: `:last-of-type`, `:only-of-type`, `:nth-last-of-type`, `:empty`, `:target`
+  (URL `#fragment`), `:active`, `:placeholder-shown`; `::first-letter`, `::marker`, `::placeholder`.
+- **Qiymatlar**: `hsl/hwb/lab/lch/oklab/oklch`, `color(srgb …)`, `color-mix()`, `light-dark()`,
+  tizim ranglari, `currentColor`, `inherit/initial/unset/revert`; `min()`, `max()`, `clamp()`;
+  `radial-gradient`, `conic-gradient`, `repeating-*`, ikki joyli to'xtashlar.
+- **Maket**: `flex-basis`, `flex: none/auto`, `min/max-width/height`, `-webkit-line-clamp`,
+  `columns`/`column-count`/`column-gap`, `word-break`/`overflow-wrap`, `list-style-position: inside`,
+  `grid-row: span`; flex/grid konteynerning o'z foni va chegarasi.
+- **Effektlar**: `text-decoration` (rang, `double/dotted/dashed/wavy`, `overline`), haqiqiy `outline`
+  halqasi va `outline-offset`, `backdrop-filter: blur()`, `mix-blend-mode` (7 rejim), `skew`,
+  `rotateX/Y/rotate3d` (proyeksiya), burilgan matn, `background-clip: text` (gradient matn),
+  `pointer-events: none`, yarim shaffof `rgba` fon.
+- **Veb shriftlar**: o'z TrueType rasterizatorimiz (`gfx::ttf` — cmap 4/12, oddiy va tarkibiy
+  gliflar, silliq niqob) va WOFF 1.0 (zlib); `@font-face` (`data:`, http, ichki), `font` qisqa
+  yozuvi (`italic bold 30px/1.3 Oila`).
+- **At-qoidalar**: `@supports` (`not/and/or`, `selector()`, `font-format()`) haqiqatan tekshiriladi,
+  `@container` shartlari (ota kengligi bo'yicha), `@media` ning yangi xususiyatlari (`aspect-ratio`,
+  `device-*`, `display-mode`, `prefers-contrast`, `forced-colors`, `color-gamut`, `… or …`),
+  `@scope (.a) { … }`, `@property --x { initial-value }`, `@counter-style` (cyclic, numeric,
+  alphabetic, symbolic, fixed), `@import` tashqi jadvallari yuklanadi, `@layer`/`@starting-style` o'tkaziladi.
+- Yuklanishda `[ok] CSS yakuniy` self-testi (71 holat).
 
 ### Brauzer: HTML bardoshi va kamdan-kam teglar (`zamin://html2`)
 
@@ -2085,7 +2118,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.42**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.43**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2250,5 +2283,11 @@ bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.42 — **CSS 3-bosqich**: `padding/margin` 2–4 qiymatli, `background-image` (size/position/repeat),
   `dashed/dotted`, CSS hisoblagichlari (`counter()`), grid `span`, `:has()`, `:focus/:focus-within`,
   `filter: blur`; `zamin://css5` sahifasi, 25 holatli `[ok] CSS quti` self-testi.
+- 0.0.43 — **CSS yakuniy**: qolgan selektorlar (`*-of-type`, `:empty`, `:target`, `:active`,
+  `::first-letter/::marker/::placeholder`), zamonaviy rang funksiyalari, `min/max/clamp`, radial/conic
+  gradientlar, `flex-basis`, `line-clamp`, ustunlar, `text-decoration` uslublari, `outline-offset`,
+  `backdrop-filter`, `mix-blend-mode`, `skew`/3D, gradient matn, **`@font-face`** (o'z TTF/WOFF
+  rasterizatori), at-qoidalar (`@supports`, `@container`, `@scope`, `@property`, `@counter-style`,
+  `@import`); `zamin://css6` sahifasi, 71 holatli `[ok] CSS yakuniy` self-testi.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
