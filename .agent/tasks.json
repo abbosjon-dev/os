@@ -704,9 +704,100 @@
       "title": "Bosqich yakuni: versiya 0.0.43 (CSS yakuniy)",
       "detail": "verify.sh full, README.",
       "status": "done"
+    },
+    {
+      "id": "T93",
+      "batch": 18,
+      "title": "CSS qoldiqlari: ::first-line, @layer tartibi, line-clamp uç nuqta, perspective() / perspective (haqiqiy 3D), --urg va counter-style belgisi xatolari",
+      "detail": "zamin://web7 CSS bölimi.",
+      "status": "done"
+    },
+    {
+      "id": "T94",
+      "batch": 18,
+      "title": "JS tili 1: yorliqli break/continue, Symbol (Symbol.iterator, description, well-known), iterator protokoli (for..of, spread, destrukturlaş — foydalanuvçi iteratorlari)",
+      "detail": "self-test.",
+      "status": "todo"
+    },
+    {
+      "id": "T95",
+      "batch": 18,
+      "title": "JS tili 2: generatorlar (function*, yield, yield*, return/throw), async generatorlar, for await — AArch64 korutina steklari",
+      "detail": "self-test.",
+      "status": "todo"
+    },
+    {
+      "id": "T96",
+      "batch": 18,
+      "title": "JS tili 3: BigInt (ixtiyoriy aniqlik, 123n, arifmetika, taqqoslaş), Proxy/Reflect, Object.defineProperty get/set, WeakRef, structuredClone",
+      "detail": "self-test.",
+      "status": "todo"
+    },
+    {
+      "id": "T97",
+      "batch": 18,
+      "title": "JS kutubxonasi: ArrayBuffer, typed arrays, DataView, TextEncoder/Decoder, atob/btoa, Intl (NumberFormat, DateTimeFormat, Collator — uz/en/ru)",
+      "detail": "self-test.",
+      "status": "todo"
+    },
+    {
+      "id": "T98",
+      "batch": 18,
+      "title": "JS modullar: <script type=module>, import/export (nomli, default, *), dinamik import()",
+      "detail": "zamin://web7.",
+      "status": "todo"
+    },
+    {
+      "id": "T99",
+      "batch": 18,
+      "title": "DOM daraxti: removeChild, insertBefore, replaceChild, remove, cloneNode, parentNode/children/siblings, get/setAttribute, dataset, closest/matches, classList toliq",
+      "detail": "self-test.",
+      "status": "todo"
+    },
+    {
+      "id": "T100",
+      "batch": 18,
+      "title": "Hodisalar: keydown/keyup, input/change, mousemove/mousedown/mouseup, event obyekti (target, key, preventDefault, stopPropagation), bubbling, dispatchEvent/CustomEvent",
+      "detail": "zamin://web7.",
+      "status": "todo"
+    },
+    {
+      "id": "T101",
+      "batch": 18,
+      "title": "Web API: requestAnimationFrame, performance.now, XMLHttpRequest, WebSocket (TCP + HTTP upgrade + freymlar), MutationObserver/ResizeObserver/IntersectionObserver",
+      "detail": "self-test.",
+      "status": "todo"
+    },
+    {
+      "id": "T102",
+      "batch": 18,
+      "title": "HTML: <template> (content, cloneNode), custom elements (customElements.define, connectedCallback), shadow DOM (attachShadow, <slot>, uslub izolyatsiyasi), <marquee> harakati",
+      "detail": "zamin://web7.",
+      "status": "todo"
+    },
+    {
+      "id": "T103",
+      "batch": 18,
+      "title": "Shriftlar: CFF/OTF (Type2 charstring), Brotli dekompressori va WOFF2 (glyf/loca transformatsiyasi)",
+      "detail": "@font-face sinovi.",
+      "status": "todo"
+    },
+    {
+      "id": "T104",
+      "batch": 18,
+      "title": "<video>: VP8 dekoderi (WebM), ijro, boşqaruv (play/pause, progress), MJPEG; Vorbis audio yöli",
+      "detail": "zamin://web7 video.",
+      "status": "todo"
+    },
+    {
+      "id": "T105",
+      "batch": 18,
+      "title": "Bosqich yakuni: zamin://web7 sinov sahifasi, README moslik jadvali, versiya 0.0.44 (Veb toliq)",
+      "detail": "verify.sh full.",
+      "status": "todo"
     }
   ],
-  "batch": 17,
+  "batch": 18,
   "plan_notes": [
     "Ma'lum nuqson: zamin://matn sahifasida bloklar chetida kichik qora 'tishchalar' (yumaloq burchak chizish xatosi) — birinchi navbatda tuzat.",
     "Har to'plamda kamida bitta vazifa veb/brauzerdan tashqari bo'lsin (ilovalar, terminal, fayl menejeri, sozlamalar, yadro).",

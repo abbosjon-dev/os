@@ -53,6 +53,7 @@ mod timer;
 mod uart;
 mod video;
 mod wallpaper;
+mod webtest;
 mod xizmat;
 
 use alloc::boxed::Box;
@@ -790,6 +791,10 @@ fn self_tests() {
     match gui::self_test_css6() {
         Ok(n) => println!("  [ok] CSS yakuniy: of-type, :empty, :target, :active, ::first-letter, ::marker, ::placeholder, qiymatlar, maket, effektlar ({} sinov)", n),
         Err(e) => panic!("CSS yakuniy tekşiruvi yiqildi: {}", e),
+    }
+    match webtest::self_test_css() {
+        Ok(n) => println!("  [ok] CSS qoldiqlari: @layer tartibi, ::first-line, perspective ({} sinov)", n),
+        Err(e) => panic!("CSS qoldiqlari tekşiruvi yiqildi: {}", e),
     }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),

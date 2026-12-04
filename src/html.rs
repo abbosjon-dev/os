@@ -152,6 +152,7 @@ pub struct Block {
     pub cgap: f32,               // ... ustunlar orasi (CSS px)
     pub wb: bool,                // word-break: break-all — uzun söz qator çetida bölinadi
     pub tgrad: Option<css::Grad>, // background-clip: text — blok matni gradient bilan böyaladi
+    pub fline: Option<(Option<u32>, bool, u32)>, // ::first-line: (rang, qalin, text-decoration) — birinçi qatorga
     pub fchain: Vec<Cbox>,       // flex / grid bolasi: konteynerning özi va uni öragan qutilar (taşqaridan)
 }
 
@@ -1466,6 +1467,7 @@ struct P {
     dynb: bool,                   // :hover / :focus qoidalari fon/çegara beradi
     pe_more: u8,                  // bit0 ::first-letter, bit1 ::marker, bit2 ::placeholder, bit3 ::first-line
     fl_pend: Option<(usize, Sty)>, // ::first-letter kutilmoqda: (element stek çuqurligi, uslub)
+    fline_pend: Option<(usize, (Option<u32>, bool, u32))>, // ::first-line: (çuqurlik, uslub)
     next_marker: Option<(Sty, Option<String>)>, // ::marker (oçilgan li uçun)
     doc: Doc,
     rules: Vec<Rule>,
@@ -1729,7 +1731,7 @@ impl P {
             hser, hmin, hfix, lh: line_factor(&st),
             ws: st.ws, clip, ellip, op, bop, outer, z, fopt, fit: 0,
             bside: cs.bside, tind: st.tind, ford: fchild.0, fself: fchild.1, fgmin: fchild.2, ifilt: None,
-            bx: cs.bx, fspan: fchild.3, mcol: None, hmax, cser, ccols, cgap, wb: st.wb, tgrad: st.tgrad, fchain,
+            bx: cs.bx, fspan: fchild.3, mcol: None, hmax, cser, ccols, cgap, wb: st.wb, tgrad: st.tgrad, fline: None, fchain,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -1988,9 +1990,20 @@ impl P {
             }
             _ => None,
         };
+        let fline = match self.fline_pend {
+            Some((d, _)) if self.stack.len() < d => {
+                self.fline_pend = None;
+                None
+            }
+            Some((_, f)) => Some(f),
+            None => None,
+        };
         let b = self.cur.as_mut().unwrap();
         if st.tgrad.is_some() {
             b.tgrad = st.tgrad;
+        }
+        if fline.is_some() && b.fline.is_none() {
+            b.fline = fline;
         }
         if b.spans.is_empty() && !keep {
             s = String::from(s.trim_start());
@@ -2154,6 +2167,11 @@ impl P {
         if self.pe_more & 1 != 0 {
             if let Some((fs, _)) = self.style_for_pe(&st, &vars, name, &id, &classes, &attrs, None, css::PE_FIRST_LETTER).1 {
                 self.fl_pend = Some((self.stack.len() + 1, fs));
+            }
+        }
+        if self.pe_more & 8 != 0 {
+            if let Some((fs, _)) = self.style_for_pe(&st, &vars, name, &id, &classes, &attrs, None, css::PE_FIRST_LINE).1 {
+                self.fline_pend = Some((self.stack.len() + 1, (fs.color, fs.bold, fs.tdeco)));
             }
         }
         if self.pe_more & 2 != 0 {
@@ -2741,7 +2759,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
     let rules: Vec<Rule> = rules.to_vec();
     let dynb = rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.hover || c.focus != 0))) || css::has_pseudo_kind(&rules, 1);
     let pe_more = (css::has_pe(&rules, css::PE_FIRST_LETTER) as u8) | ((css::has_pe(&rules, css::PE_MARKER) as u8) << 1) | ((css::has_pe(&rules, css::PE_PLACEHOLDER) as u8) << 2) | ((css::has_pe(&rules, css::PE_FIRST_LINE) as u8) << 3);
-    let mut p = P { counters: BTreeMap::new(), dynb, pe_more, fl_pend: None, next_marker: None, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, next_after_t: u32::MAX, next_empty: false, pse: false };
+    let mut p = P { counters: BTreeMap::new(), dynb, pe_more, fl_pend: None, fline_pend: None, next_marker: None, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, next_after_t: u32::MAX, next_empty: false, pse: false };
     p.need = css::needs(&p.rules);
     p.pse = css::has_pseudo(&p.rules);
     // content: attr(…) — element atributlari saqlanişi kerak
@@ -3567,7 +3585,7 @@ pub fn plain(text: &str) -> Doc {
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
         ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0, fopt: 0, fit: 0,
-        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0, mcol: None, hmax: 0.0, cser: 0, ccols: 0, cgap: 0.0, wb: false, tgrad: None, fchain: Vec::new(),
+        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0, mcol: None, hmax: 0.0, cser: 0, ccols: 0, cgap: 0.0, wb: false, tgrad: None, fline: None, fchain: Vec::new(),
     });
     d
 }

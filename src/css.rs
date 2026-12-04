@@ -176,6 +176,7 @@ pub struct BoxX {
     pub ol: Option<(f32, u32, f32, u8)>, // outline: (eni, rang, outline-offset, uslub 0 — solid, 1 — dashed, 2 — dotted)
     pub bdf: f32,          // backdrop-filter: blur() radiusi (CSS px)
     pub blend: u8,         // mix-blend-mode: BL_*
+    pub pchild: f32,       // perspective xossasi: bolalarning 3D burilişlari uçun (px)
     pub clipt: bool,       // background-clip: text
     pub bga: u8,           // fon rangi alfasi (0 — şaffof emas): rgba() / #rrggbbaa
 }
@@ -190,7 +191,7 @@ pub const BL_DIFFERENCE: u8 = 6;
 pub const BL_EXCLUSION: u8 = 7;
 
 impl BoxX {
-    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false, minw: 0.0, maxh: None, lclamp: 0, ccount: 0, cgap: 0.0, rspan: 0, ol: None, bdf: 0.0, blend: 0, clipt: false, bga: 0 };
+    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false, minw: 0.0, maxh: None, lclamp: 0, ccount: 0, cgap: 0.0, rspan: 0, ol: None, bdf: 0.0, blend: 0, clipt: false, bga: 0, pchild: 0.0 };
 }
 
 /// background-image: url(...) — manzil xeşi, ölçam (0 — auto, 1 — cover, 2 — contain, 3 — eni px),
@@ -414,14 +415,17 @@ pub struct Tf {
     pub rot: f32,
     pub kx: f32, // skewX (gradus)
     pub ky: f32, // skewY (gradus)
+    pub pd: f32, // perspective masofasi (px; 0 — yöq): rotateX/Y trapetsiya bölib çiziladi
+    pub rx: f32, // rotateX (gradus) — perspektiva uçun
+    pub ry: f32, // rotateY (gradus)
 }
 
 impl Tf {
-    pub const ID: Tf = Tf { tx: 0.0, ty: 0.0, txp: false, typ: false, sx: 1.0, sy: 1.0, rot: 0.0, kx: 0.0, ky: 0.0 };
+    pub const ID: Tf = Tf { tx: 0.0, ty: 0.0, txp: false, typ: false, sx: 1.0, sy: 1.0, rot: 0.0, kx: 0.0, ky: 0.0, pd: 0.0, rx: 0.0, ry: 0.0 };
     /// Ikki transform orasidagi qiymat (t = 0..1).
     pub fn lerp(a: &Tf, b: &Tf, t: f32) -> Tf {
         let l = |x: f32, y: f32| x + (y - x) * t;
-        Tf { tx: l(a.tx, b.tx), ty: l(a.ty, b.ty), txp: if t < 0.5 { a.txp } else { b.txp }, typ: if t < 0.5 { a.typ } else { b.typ }, sx: l(a.sx, b.sx), sy: l(a.sy, b.sy), rot: l(a.rot, b.rot), kx: l(a.kx, b.kx), ky: l(a.ky, b.ky) }
+        Tf { tx: l(a.tx, b.tx), ty: l(a.ty, b.ty), txp: if t < 0.5 { a.txp } else { b.txp }, typ: if t < 0.5 { a.typ } else { b.typ }, sx: l(a.sx, b.sx), sy: l(a.sy, b.sy), rot: l(a.rot, b.rot), kx: l(a.kx, b.kx), ky: l(a.ky, b.ky), pd: if a.pd > 0.0 { a.pd } else { b.pd }, rx: l(a.rx, b.rx), ry: l(a.ry, b.ry) }
     }
     pub fn is_id(&self) -> bool {
         self.tx == 0.0 && self.ty == 0.0 && self.sx == 1.0 && self.sy == 1.0 && self.rot == 0.0 && self.kx == 0.0 && self.ky == 0.0
@@ -598,10 +602,20 @@ pub fn parse_transform(v: &str, fs: f32) -> Option<Tf> {
                 let (y, yp) = len(a0)?;
                 (t.ty, t.typ) = (t.ty + y, yp);
             }
-            "translatez" | "perspective" | "matrix3d" => {}
-            // 3D burilişlar — ekranga proyeksiya: körinadigan eni / böyi cos(burçak) ga kiçrayadi
-            "rotatex" => t.sy *= abs_f(deg_sin_cos(ang(a0)?).1).max(0.02),
-            "rotatey" => t.sx *= abs_f(deg_sin_cos(ang(a0)?).1).max(0.02),
+            "translatez" | "matrix3d" => {}
+            "perspective" => t.pd = len(a0).map(|l| l.0).unwrap_or(0.0).max(0.0),
+            // 3D burilişlar — ekranga proyeksiya: körinadigan eni / böyi cos(burçak) ga kiçrayadi;
+            // perspective bölsa — çizişda trapetsiya
+            "rotatex" => {
+                let a = ang(a0)?;
+                t.rx += a;
+                t.sy *= abs_f(deg_sin_cos(a).1).max(0.02);
+            }
+            "rotatey" => {
+                let a = ang(a0)?;
+                t.ry += a;
+                t.sx *= abs_f(deg_sin_cos(a).1).max(0.02);
+            }
             "rotate3d" => {
                 let v: Vec<f32> = args.iter().take(3).filter_map(|x| parse_f(x)).collect();
                 let a = ang(args.get(3).copied().unwrap_or("0"))?;
@@ -1013,7 +1027,7 @@ impl Sty {
     }
     /// Konteynermi (fon, çegara yoki kenglik çeklovi bor)?
     pub fn is_box(&self) -> bool {
-        self.bg.is_some() || self.bw > 0.0 || self.maxw.is_some() || self.pad > 0.0 || self.grad.is_some() || self.shadow.is_some() || self.bx.bgimg.is_some() || self.bx.padv.is_some_and(|v| v > 0.0) || self.bx.ml > 0.0 || self.bx.mr > 0.0 || self.bx.hot || self.bx.ol.is_some_and(|o| o.0 > 0.0) || self.bx.bdf > 0.0 || self.bx.blend != 0
+        self.bg.is_some() || self.bw > 0.0 || self.maxw.is_some() || self.pad > 0.0 || self.grad.is_some() || self.shadow.is_some() || self.bx.bgimg.is_some() || self.bx.padv.is_some_and(|v| v > 0.0) || self.bx.ml > 0.0 || self.bx.mr > 0.0 || self.bx.hot || self.bx.ol.is_some_and(|o| o.0 > 0.0) || self.bx.bdf > 0.0 || self.bx.blend != 0 || self.bx.lclamp > 0
     }
 }
 
@@ -1087,6 +1101,26 @@ pub struct Rule {
     pub decls: Vec<(String, String)>,
     pub media: Vec<Vec<Mq>>,     // @media şartlari: tașqi Vec — VA (ichma-ich), içki — YOKI (vergul)
     pub ua: bool,                // brauzerning öz uslubi (muallif qoidalaridan oldin, specificity'dan qatʼi nazar)
+    pub layer: u16,              // @layer tartib raqami (birinçi e'lon qilingan — eng kuçsiz); qatlamsiz — LAYER_NONE
+}
+
+/// Qatlamsiz qoidalar har qanday @layer qoidasidan kuçli.
+pub const LAYER_NONE: u16 = u16::MAX;
+
+/// @layer nomlari e'lon qilingan tartibda (kaskadda qatlam kuçi).
+static LAYERS: crate::sync::SpinLock<Vec<String>> = crate::sync::SpinLock::new(Vec::new());
+
+/// Qatlam nomining tartib raqami (yangi nom oxiriga qöşiladi).
+fn layer_id(name: &str) -> u16 {
+    let mut l = LAYERS.lock();
+    if let Some(i) = l.iter().position(|n| n == name) {
+        return i as u16;
+    }
+    if l.len() > 4000 {
+        l.clear();
+    }
+    l.push(String::from(name));
+    (l.len() - 1) as u16
 }
 
 /// Bitta media so'rovi: "screen and (max-width: 600px)".
@@ -1942,6 +1976,27 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
             let brace = rest_t.find('{');
             match (semi, brace) {
                 (Some(s), Some(b)) if s < b => {
+                    // @layer a, b; — qatlamlar tartibini e'lon qiladi
+                    if let Some(names) = rest_t[..s].strip_prefix("@layer") {
+                        for n in names.split(',') {
+                            let n = n.trim();
+                            if !n.is_empty() {
+                                layer_id(n);
+                            }
+                        }
+                    }
+                    rest = &rest_t[s + 1..];
+                    continue;
+                }
+                (Some(s), None) => {
+                    if let Some(names) = rest_t[..s].strip_prefix("@layer") {
+                        for n in names.split(',') {
+                            let n = n.trim();
+                            if !n.is_empty() {
+                                layer_id(n);
+                            }
+                        }
+                    }
                     rest = &rest_t[s + 1..];
                     continue;
                 }
@@ -1967,8 +2022,18 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                         if supports(&head[name.len()..]) {
                             parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
                         }
-                    } else if (name == "layer" || name == "document" || name == "starting-style") && depth < 4 {
-                        // @layer: qatlamlar tartibi hisobga olinmaydi — içki qoidalar odatdagiday
+                    } else if name == "layer" && depth < 4 {
+                        // @layer nom { … } — içki qoidalar shu qatlamga tegişli; nomsiz qatlam ham alohida
+                        let lname = head[name.len()..].trim();
+                        let id = if lname.is_empty() { layer_id(&alloc::format!("\u{1}anon{}", rules.len())) } else { layer_id(lname) };
+                        let first = rules.len();
+                        parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
+                        for r in &mut rules[first..] {
+                            if r.layer == LAYER_NONE {
+                                r.layer = id;
+                            }
+                        }
+                    } else if (name == "document" || name == "starting-style") && depth < 4 {
                         parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
                     } else if name == "container" && depth < 4 {
                         // @container: kenglik şarti konteyner (ota element) eni böyiça
@@ -1992,7 +2057,7 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                         let pname = head[name.len()..].trim();
                         let decls = parse_decls(&rest_t[b + 1..inner_end]);
                         if let Some(iv) = decls.iter().find(|d| d.0 == "initial-value").filter(|_| pname.starts_with("--")) {
-                            rules.push(Rule { sel: parse_selectors(":root"), decls: alloc::vec![(String::from(pname), iv.1.clone())], media: Vec::new(), ua: true });
+                            rules.push(Rule { sel: parse_selectors(":root"), decls: alloc::vec![(String::from(pname), iv.1.clone())], media: Vec::new(), ua: true, layer: LAYER_NONE });
                         }
                     } else if name == "counter-style" {
                         register_counter_style(&head[name.len()..].trim().to_ascii_lowercase(), &parse_decls(&rest_t[b + 1..inner_end]));
@@ -2008,7 +2073,7 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                             let mut decls = alloc::vec![(String::from("@kf"), String::from(kname)), (String::from("@at"), at.iter().map(|f| alloc::format!("{}", f)).collect::<Vec<_>>().join(","))];
                             decls.extend(parse_decls(&body[ob + 1..cb]));
                             if !at.is_empty() && n < 64 {
-                                rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false });
+                                rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false, layer: LAYER_NONE });
                                 n += 1;
                             }
                             body = &body[cb + 1..];
@@ -2017,7 +2082,7 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                         // @font-face { font-family; src; font-weight; font-style } — tanlagiçsiz qoida
                         let mut decls = alloc::vec![(String::from("@ff"), String::new())];
                         decls.extend(parse_decls(&rest_t[b + 1..inner_end]));
-                        rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false });
+                        rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false, layer: LAYER_NONE });
                     } else if name == "media" && depth < 4 {
                         let cond = parse_media(&head[name.len()..]);
                         let first = rules.len();
@@ -2029,10 +2094,6 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                     rest = &rest_t[end..];
                     continue;
                 }
-                (Some(s), None) => {
-                    rest = &rest_t[s + 1..];
-                    continue;
-                }
                 _ => break,
             }
         }
@@ -2041,7 +2102,7 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
         let sel = parse_selectors(&rest_t[..ob]);
         let decls = parse_decls(&rest_t[ob + 1..cb]);
         if !sel.is_empty() && !decls.is_empty() {
-            rules.push(Rule { sel, decls, media: Vec::new(), ua: false });
+            rules.push(Rule { sel, decls, media: Vec::new(), ua: false, layer: LAYER_NONE });
         }
         rest = &rest_t[cb + 1..];
     }
@@ -3418,7 +3479,8 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
             }
         }
         "pointer-events" => s.nptr = low.trim() == "none",
-        "cursor" | "text-decoration-thickness" | "text-underline-offset" | "text-underline-position" | "text-decoration-skip-ink" | "-webkit-text-stroke" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" | "perspective" => {}
+        "cursor" | "text-decoration-thickness" | "text-underline-offset" | "text-underline-position" | "text-decoration-skip-ink" | "-webkit-text-stroke" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => {}
+        "perspective" => s.bx.pchild = length(&low, s.size).unwrap_or(0.0).max(0.0),
         "filter" => {
             let (f, sh) = parse_filter(&low, s.size);
             s.filt = f;
@@ -4232,21 +4294,21 @@ fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[
     let inl = inline.map(parse_decls).unwrap_or_default();
     let mut decls: Vec<(&str, &str)> = Vec::new();
     // Kaskad: brauzer uslublari, keyin muallif qoidalari specificity böyiça (teng bölsa — manba tartibi)
-    let mut hits: Vec<(bool, u32, usize)> = Vec::new();
+    let mut hits: Vec<(bool, u16, u32, usize)> = Vec::new();
     for (ri, r) in rules.iter().enumerate() {
         if !media_ok_in(&r.media, parent.cw) {
             continue;
         }
         let sel = r.sel.iter().filter(|ch| ch.last().map_or(0, |c| c.pe) == pe);
         if let Some(sp) = sel.filter(|ch| matches(ch, el, ancestors)).map(|ch| specificity(ch)).max() {
-            hits.push((!r.ua, sp, ri));
+            hits.push((!r.ua, r.layer, sp, ri));
         }
     }
     if pe != 0 && hits.is_empty() {
         return (s, pvars.clone(), None);
     }
-    hits.sort_by_key(|h| (h.0, h.1));
-    for &(_, _, ri) in &hits {
+    hits.sort_by_key(|h| (h.0, h.1, h.2));
+    for &(_, _, _, ri) in &hits {
         decls.extend(rules[ri].decls.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     }
     decls.extend(inl.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -4272,6 +4334,12 @@ fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[
     // box-sizing: content-box (standart) — width kontent eni: quti eni = width + padding + çegara.
     // Maket `maxw` ni taşqi (border-box) en sifatida işlatadi.
     content_box(&mut s);
+    // perspective (ota xossasi) — bolaning rotateX/Y si trapetsiya bölib proyeksiyalanadi
+    if let Some(t) = s.tf.as_mut() {
+        if t.pd == 0.0 && (t.rx != 0.0 || t.ry != 0.0) {
+            t.pd = parent.bx.pchild;
+        }
+    }
     // background-clip: text — fon gradienti matn rangiga aylanadi, quti foni çizilmaydi
     if s.bx.clipt {
         if let Some(g) = s.grad.take() {

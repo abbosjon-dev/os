@@ -11747,10 +11747,13 @@ struct Deco {
     blend: u8, // mix-blend-mode (css::BL_*)
     kx: f32,   // transform: skew (gradus)
     ky: f32,
+    pd: f32, // perspective (ekran px; 0 — yöq)
+    rx: f32, // rotateX / rotateY (gradus) — trapetsiya proyeksiyasi uçun
+    ry: f32,
 }
 
 fn dfill(x: usize, y: usize, w: usize, h: usize, c: Color) -> Deco {
-    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0, bside: 15, bgimg: None, bsty: 0, ol: None, bdf: 0, blend: 0, kx: 0.0, ky: 0.0 }
+    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0, bside: 15, bgimg: None, bsty: 0, ol: None, bdf: 0, blend: 0, kx: 0.0, ky: 0.0, pd: 0.0, rx: 0.0, ry: 0.0 }
 }
 
 /// Animatsiya kadrlari orasidagi qiymat: `get` berilgan kadrlar (yöq bölsa — `base` 0% / 100% da).
@@ -11999,6 +12002,9 @@ fn apply_fx(web: &Web, items: &mut [WItem], deco: &mut [Deco], page_bg: Color) {
             (d.x, d.y, d.w, d.h) = map(d.x, d.y, d.w, d.h);
             d.rot += t.rot;
             (d.kx, d.ky) = (d.kx + t.kx, d.ky + t.ky);
+            if t.pd > 0.0 && (t.rx != 0.0 || t.ry != 0.0) {
+                (d.pd, d.rx, d.ry) = (t.pd * k, d.rx + t.rx, d.ry + t.ry);
+            }
             if t.sx != 1.0 {
                 d.radius = d.radius.map(|r| if r > 0.0 { r * t.sx } else { r });
             }
@@ -12502,6 +12508,14 @@ pub fn layout_probe(doc: Doc, width: usize) -> (Vec<(u16, usize, usize, String)>
 /// Sinov uçun (overflow): elementlar (element, x, y, eni, balandligi, matn) — qirqiş sohasi bilan kesişgan
 /// körinadigan to'rtburçak — va bezaklar (x, y, eni, balandligi, fon rangi, alfa).
 #[allow(clippy::type_complexity)]
+/// Sinovlar uçun: maket elementlari (matn, x, y, rang, qalin).
+pub fn layout_probe_text(doc: Doc, width: usize) -> Vec<(String, usize, usize, u32, bool)> {
+    let mut w = web_new();
+    w.doc = doc;
+    let (items, _, _) = web_layout(&w, width);
+    items.into_iter().map(|i| (i.text, i.x, i.y, i.col, i.bold)).collect()
+}
+
 pub fn layout_probe_rects(doc: Doc, width: usize) -> (Vec<(u16, usize, usize, usize, usize, String)>, Vec<(usize, usize, usize, usize, Option<u32>, u8)>) {
     let mut w = web_new();
     w.doc = doc;
@@ -12948,7 +12962,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 }
                 Some((i as u16, g))
             });
-            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: if c.bx.bga > 0 && c.grad.is_none() { (c.op as u32 * c.bx.bga as u32 / 255).max(1) as u8 } else { c.op }, z: 0, ser: c.ser, rot: 0.0, bside: c.bside, bgimg, bsty: c.bx.bsty, ol: c.bx.ol.filter(|o| o.0 > 0.0).map(|o| (spx(o.2) as i32, lpx(o.0).max(1), o.1, o.3)), bdf: lpx(c.bx.bdf).min(60) as u8, blend: c.bx.blend, kx: 0.0, ky: 0.0 });
+            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: if c.bx.bga > 0 && c.grad.is_none() { (c.op as u32 * c.bx.bga as u32 / 255).max(1) as u8 } else { c.op }, z: 0, ser: c.ser, rot: 0.0, bside: c.bside, bgimg, bsty: c.bx.bsty, ol: c.bx.ol.filter(|o| o.0 > 0.0).map(|o| (spx(o.2) as i32, lpx(o.0).max(1), o.1, o.3)), bdf: lpx(c.bx.bdf).min(60) as u8, blend: c.bx.blend, kx: 0.0, ky: 0.0, pd: 0.0, rx: 0.0, ry: 0.0 });
             if c.dx != 0.0 || c.dy != 0.0 {
                 box_shifts.push((deco.len() - 1, spx(c.dx), spx(c.dy)));
             }
@@ -13748,6 +13762,36 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 ellipsize(items, starts[k], e, xr);
             }
         }
+        // -webkit-line-clamp: oxirgi körinadigan qator '…' bilan tugaydi
+        let lc = b.bx.lclamp as usize;
+        if lc > 0 && starts.len() > lc {
+            let (a, e) = (starts[lc - 1], starts[lc].min(items.len()));
+            if let Some(j) = (a..e).rev().find(|&j| !items[j].text.trim().is_empty() && items[j].img.is_none()) {
+                let it = &items[j];
+                let tw = |t: &str| (if it.mono { gfx::text_width_mono(t, it.px) } else if it.font != 0 { gfx::ttf::text_width(it.font, t, it.px) } else { gfx::text_width(t, it.px) }) + it.bold as usize;
+                let ew = tw("…");
+                if it.x + it.w + ew <= xr {
+                    let it = &mut items[j];
+                    it.text = alloc::format!("{}…", it.text.trim_end());
+                    it.w += ew;
+                } else {
+                    ellipsize(items, a, j + 1, (it.x + it.w).saturating_sub(1));
+                }
+            }
+        }
+        // ::first-line — birinçi qator sözlari rang / qalinlik / bezakni oladi
+        if let Some((fc, fb, fd)) = b.fline {
+            let e = starts.get(1).copied().unwrap_or(items.len());
+            for it in items[starts[0]..e].iter_mut().filter(|it| !it.text.is_empty() && it.img.is_none()) {
+                if let Some(c) = fc {
+                    it.col = c;
+                }
+                it.bold |= fb;
+                if fd != 0 {
+                    it.deco = fd;
+                }
+            }
+        }
         // background-clip: text — blok matni gradient bilan: har söz öz örnidagi rang oraliğini oladi
         if let Some(g) = b.tgrad.filter(|g| g.n >= 2) {
             let s0 = starts[0];
@@ -13933,7 +13977,8 @@ fn draw_browser(win: &Window) {
                 }
                 let rot = d.rot % 360.0;
                 let skew = d.kx != 0.0 || d.ky != 0.0;
-                if rot.abs() > 0.01 || skew {
+                let persp = d.pd > 0.0 && (d.rx != 0.0 || d.ry != 0.0);
+                if rot.abs() > 0.01 || skew || persp {
                     use crate::image::vector::{cos, sin};
                     let a = rot * 0.017453292;
                     let (ca, sa) = (cos(a), sin(a));
@@ -13950,6 +13995,17 @@ fn draw_browser(win: &Window) {
                             let (px, py) = (ox + rr * cos(t), oy + rr * sin(t));
                             let (qx, qy) = (px * ca - py * sa, px * sa + py * ca);
                             let (qx, qy) = if skew { (qx + qy * crate::css::tan_deg(d.kx), qy + qx * crate::css::tan_deg(d.ky)) } else { (qx, qy) };
+                            // perspective: nuqta chuqurligi (z, tomoşabinga qarab +) böyiça masştab
+                            let (qx, qy) = if persp {
+                                let (ax, ay) = (d.rx * 0.017453292, d.ry * 0.017453292);
+                                let (cx_, cy_) = (cos(ax).abs().max(0.02), cos(ay).abs().max(0.02));
+                                let (ox, oy) = (qx / cy_, qy / cx_);
+                                let z = oy * sin(ax) - ox * sin(ay);
+                                let f = d.pd / (d.pd - z).max(d.pd * 0.1);
+                                (qx * f, qy * f)
+                            } else {
+                                (qx, qy)
+                            };
                             pts.push((ccx + qx, ccy + qy));
                         }
                     }
