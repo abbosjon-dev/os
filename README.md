@@ -2000,7 +2000,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.37**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.38**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2145,5 +2145,10 @@ bosqiç (etap) yakunlanganda kötariladi.
   (TCP/UDP/ICMP, `localhost`); `yukla http://host:port/yöl`; brauzer `http://127.0.0.1:8080/`
   ni `veb` xizmatidan oçadi. Sinov: `seriya_veb.py` 39 tekşiruv, `verify.sh mahalliy`
   (GUI, surat `docs/web-mahalliy.png`).
+- 0.0.38 — **Zamonaviy JavaScript**: destrukturlash, standart/`...rest` parametrlar, `switch`,
+  obyekt spread va hisoblangan kalitlar, `??=`/`||=`/`&&=`; `class` (`extends`, `super`, `static`,
+  `get/set`, `#xususiy`), leksik `this`; noldan **RegExp dvigateli** (`src/regex.rs`, 25 self-test)
+  va satr usullari bilan; `Map/Set`. Brauzer: jadval qismlariga `innerHTML`, `border-collapse`,
+  `border-spacing`; `zamin://js2` sinov sahifasi (14/14) va README moslik jadvali.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
