@@ -141,6 +141,7 @@ pub struct Block {
     pub ifilt: Option<css::Filt>, // rasm: öz filter i
     pub bx: css::BoxX,           // quti: vertikal padding, margin-left/right, fon rasmi, çegara uslubi
     pub fspan: u8,               // grid bolasi: grid-column span (255 — butun qator)
+    pub mcol: Option<u32>,       // ::marker rangi
 }
 
 /// Konteyner (quti) xossalari: fon, çegara, padding, kenglik, chekinişlar, soya, alfa, relative siljiş.
@@ -205,6 +206,7 @@ pub struct Input {
     pub bg: Option<u32>, // CSS: fon, ramka va matn rangi (input[type=password] { … })
     pub bc: Option<u32>,
     pub fg: Option<u32>,
+    pub phc: Option<u32>, // ::placeholder rangi
 }
 
 #[derive(Clone)]
@@ -228,6 +230,8 @@ pub struct ElInfo {
     pub nth: u32,          // aka-ukalar orasidagi tartib raqami (1 dan; 0 — nomaʼlum)
     pub after: u32,        // keyingi aka-ukalar soni
     pub ser: u32,          // element seriyasi (quti fonlari uçun; 0 — nomaʼlum)
+    pub after_t: u32,      // keyingi şu turdagi aka-ukalar soni (:last-of-type)
+    pub empty: bool,       // :empty
 }
 
 #[derive(Clone)]
@@ -758,7 +762,7 @@ impl Doc {
         for (ci, &k) in ch.iter().enumerate() {
             let info = &self.elems[k];
             let focus = if foc == NO_EL { 0 } else if foc as usize == k { 3 } else if self.within(foc, k as u16) { 2 } else { 0 };
-            let me = ElRef { tag: &info.tag, id: &info.id, classes: &info.classes, hover: self.hovered.contains(&(k as u16)), attrs: &info.attrs, nth: info.nth, after: info.after, prev: &prevs[ci], focus, desc: &descs[ci] };
+            let me = ElRef { tag: &info.tag, id: &info.id, classes: &info.classes, hover: self.hovered.contains(&(k as u16)), attrs: &info.attrs, nth: info.nth, after: info.after, prev: &prevs[ci], focus, desc: &descs[ci], after_t: info.after_t, empty: info.empty };
             let inline = if info.style.is_empty() { None } else { Some(info.style.as_str()) };
             let (st, v) = css::compute_v(&parent, &pvars, &self.rules, &me, &anc, inline);
             if k == el {
@@ -797,6 +801,33 @@ impl Doc {
         }
         for k in todo.into_iter().take(3000) {
             self.restyle(k);
+        }
+    }
+    /// :active (siçqonça bosildi / qöyib yuborildi) — hover ostidagi elementlar qayta uslublanadi.
+    pub fn refresh_active(&mut self) -> bool {
+        if self.hovered.is_empty() || !css::has_pseudo_kind(&self.rules, 0) {
+            return false;
+        }
+        for k in self.hovered.clone() {
+            self.restyle(k as usize);
+        }
+        true
+    }
+    /// :target — URL #fragment dagi element (va uning avlodlari) qayta uslublanadi.
+    pub fn set_target(&mut self, id: &str) {
+        css::set_target(id);
+        if !css::has_pseudo_kind(&self.rules, 1) {
+            return;
+        }
+        let ids: Vec<usize> = (0..self.elems.len()).filter(|&k| !id.is_empty() && self.elems[k].id == id).take(4).collect();
+        for k in ids {
+            let n = self.elems.len();
+            self.restyle(k);
+            let mut j = k + 1;
+            while j < n && self.within(j as u16, k as u16) {
+                self.restyle(j);
+                j += 1;
+            }
         }
     }
     /// Fokus (forma maydoni) özgardi: :focus / :focus-within qoidalari qayta qöllanadi.
@@ -1344,6 +1375,8 @@ struct Open {
     attrs: Vec<(String, String)>,
     nth: u32,       // ota içidagi tartib raqami (1 dan)
     after: u32,     // keyingi aka-ukalar soni (oldindan körib hisoblangan; u32::MAX — nomaʼlum)
+    after_t: u32,   // ... şu turdagilari
+    empty: bool,    // :empty
     kids: Vec<Sib>, // hozirgaça oçilgan bolalar (+, ~, :nth-of-type uçun)
 }
 
@@ -1420,6 +1453,9 @@ struct TGrid {
 struct P {
     counters: BTreeMap<u64, i32>, // CSS hisoblagiçlari (counter-reset / counter-increment)
     dynb: bool,                   // :hover / :focus qoidalari fon/çegara beradi
+    pe_more: u8,                  // bit0 ::first-letter, bit1 ::marker, bit2 ::placeholder, bit3 ::first-line
+    fl_pend: Option<(usize, Sty)>, // ::first-letter kutilmoqda: (element stek çuqurligi, uslub)
+    next_marker: Option<(Sty, Option<String>)>, // ::marker (oçilgan li uçun)
     doc: Doc,
     rules: Vec<Rule>,
     stack: Vec<Open>,
@@ -1441,6 +1477,8 @@ struct P {
     root_kids: Vec<Sib>,             // ildiz darajasidagi elementlar
     pse: bool,                       // uslublarda ::before / ::after bor
     next_after: u32,                 // oçilayotgan elementdan keyingi aka-ukalar soni (oldindan körilgan)
+    next_after_t: u32,               // ... şu turdagilari
+    next_empty: bool,                // oçilayotgan element böş (:empty)
 }
 
 impl P {
@@ -1468,6 +1506,11 @@ impl P {
     /// Steqdagi ajdodlar, ularning va elementning oldingi aka-ukalari bilan uslub hisoblaş.
     #[allow(clippy::too_many_arguments)]
     fn style_for(&self, parent: &Sty, vars: &css::Vars, name: &str, id: &str, classes: &[String], attrs: &[(String, String)], style: Option<&str>) -> (Sty, css::Vars) {
+        self.style_for_pe(parent, vars, name, id, classes, attrs, style, 0).0
+    }
+    /// `pe` — 0: elementning özi; aks holda psevdo-element (`parent` — elementning öz uslubi).
+    #[allow(clippy::too_many_arguments)]
+    fn style_for_pe(&self, parent: &Sty, vars: &css::Vars, name: &str, id: &str, classes: &[String], attrs: &[(String, String)], style: Option<&str>, pe: u8) -> ((Sty, css::Vars), Option<(Sty, Option<String>)>) {
         let n = self.stack.len();
         let prevs: Vec<Vec<ElRef>> = (0..=n)
             .map(|lv| {
@@ -1483,11 +1526,15 @@ impl P {
             .stack
             .iter()
             .enumerate()
-            .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k], focus: 0, desc: &[] })
+            .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k], focus: 0, desc: &[], after_t: o.after_t, empty: o.empty })
             .collect();
         let after = if self.need.2 { self.next_after } else { u32::MAX };
-        let me = ElRef { tag: name, id, classes, hover: false, attrs, nth: self.kids_of(n).len() as u32 + 1, after, prev: &prevs[n], focus: 0, desc: &[] };
-        css::compute_v(parent, vars, &self.rules, &me, &anc, style)
+        let after_t = if self.need.2 { self.next_after_t } else { u32::MAX };
+        let me = ElRef { tag: name, id, classes, hover: false, attrs, nth: self.kids_of(n).len() as u32 + 1, after, prev: &prevs[n], focus: 0, desc: &[], after_t, empty: self.need.2 && self.next_empty };
+        if pe != 0 {
+            return ((*parent, vars.clone()), css::compute_pe(parent, vars, &self.rules, &me, &anc, pe));
+        }
+        (css::compute_v(parent, vars, &self.rules, &me, &anc, style), None)
     }
     fn top_vars(&self) -> css::Vars {
         self.stack.last().map(|o| o.vars.clone()).unwrap_or_else(css::no_vars)
@@ -1665,7 +1712,7 @@ impl P {
             hser, hmin, hfix, lh: line_factor(&st),
             ws: st.ws, clip, ellip, op, bop, outer, z, fopt, fit: 0,
             bside: cs.bside, tind: st.tind, ford: fchild.0, fself: fchild.1, fgmin: fchild.2, ifilt: None,
-            bx: cs.bx, fspan: fchild.3,
+            bx: cs.bx, fspan: fchild.3, mcol: None,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -1748,7 +1795,7 @@ impl P {
             const KEEP: [&str; 5] = ["input", "textarea", "select", "button", "label"];
             let tag = if KEEP.contains(&e.tag.as_str()) { e.tag.clone() } else { String::from("#frame") };
             if keep {
-                self.doc.elems.push(ElInfo { id: String::new(), tag, onclick: None, classes: Vec::new(), parent: remap(e.parent), label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0 });
+                self.doc.elems.push(ElInfo { id: String::new(), tag, onclick: None, classes: Vec::new(), parent: remap(e.parent), label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0, after_t: u32::MAX, empty: false });
             }
         }
         let ioff = self.doc.inputs.len() as u16;
@@ -1909,6 +1956,17 @@ impl P {
             fx |= FX_INVIS;
         }
         let el = self.el();
+        let fl = match self.fl_pend {
+            Some((d, _)) if self.stack.len() < d => {
+                self.fl_pend = None;
+                None
+            }
+            Some((_, f)) if !s.trim().is_empty() => {
+                self.fl_pend = None;
+                Some(f)
+            }
+            _ => None,
+        };
         let b = self.cur.as_mut().unwrap();
         if b.spans.is_empty() && !keep {
             s = String::from(s.trim_start());
@@ -1918,6 +1976,23 @@ impl P {
             s = text_transform(&s, st.tt, prev);
         }
         let underline = st.underline.unwrap_or(false) && link.is_some();
+        // ::first-letter: boşidagi tinish belgilari + birinçi harf alohida uslubda
+        if let Some(f) = fl {
+            let lead = s.len() - s.trim_start().len();
+            let mut end = lead;
+            for (i, ch) in s[lead..].char_indices() {
+                end = lead + i + ch.len_utf8();
+                if ch.is_alphanumeric() {
+                    break;
+                }
+            }
+            let first: String = s[..end].into();
+            s = s[end..].into();
+            b.spans.push(Span { text: first, link: link.clone(), bold: f.bold, code: code || f.mono, br: false, color: f.color, size: f.size, el, button, underline, input, fx: if f.italic { fx | FX_ITALIC } else { fx }, ls: f.ls, tsh: f.tsh });
+            if s.is_empty() {
+                return;
+            }
+        }
         b.spans.push(Span { text: s, link, bold: st.bold, code: code || st.mono, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls, tsh: st.tsh });
     }
     /// Forma maydonini ro'yxatga oladi. `el` — tayyor element (yöq bölsa id/onclick dan yaratiladi).
@@ -1928,12 +2003,12 @@ impl P {
             let classes: Vec<String> = attr(tag, "class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default();
             let parent = self.el();
             let attrs = if self.need.0 { all_attrs(tag) } else { Vec::new() };
-            self.doc.elems.push(ElInfo { id, tag: String::from("input"), onclick, classes, parent, label_for: String::new(), style: attr(tag, "style").unwrap_or_default(), attrs, nth: 0, after: u32::MAX, ser: 0 });
+            self.doc.elems.push(ElInfo { id, tag: String::from("input"), onclick, classes, parent, label_for: String::new(), style: attr(tag, "style").unwrap_or_default(), attrs, nth: 0, after: u32::MAX, ser: 0, after_t: u32::MAX, empty: false });
             (self.doc.elems.len() - 1) as u16
         });
         let size = attr(tag, "size").and_then(|v| v.parse().ok()).unwrap_or(if kind == 0 || kind == 3 { 20 } else { 0 });
         // CSS dan maydon ranglari (input[type=password], .forma input …)
-        let (mut bg, mut bc, mut fg) = (None, None, None);
+        let (mut bg, mut bc, mut fg, mut phc) = (None, None, None, None);
         if matches!(kind, 0 | 3) {
             let tname = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("input").to_ascii_lowercase();
             let id = attr(tag, "id").unwrap_or_default();
@@ -1944,6 +2019,9 @@ impl P {
             bg = st.bg;
             bc = st.bc.filter(|_| st.bw > 0.0);
             fg = st.color.filter(|c| Some(*c) != parent.color);
+            if self.pe_more & 4 != 0 {
+                phc = self.style_for_pe(&st, &self.top_vars(), &tname, &id, &classes, &attrs, None, css::PE_PLACEHOLDER).1.and_then(|(x, _)| x.color);
+            }
         }
         self.doc.inputs.push(Input {
             kind,
@@ -1961,6 +2039,7 @@ impl P {
             bg,
             bc,
             fg,
+            phc,
         });
         (self.doc.inputs.len() - 1) as u16
     }
@@ -2047,6 +2126,15 @@ impl P {
             let style = attr(tag, "style");
             self.style_for(&parent, &self.top_vars(), name, &id, &classes, &attrs, style.as_deref())
         };
+        // ::first-letter / ::marker — elementning öz uslubidan
+        if self.pe_more & 1 != 0 {
+            if let Some((fs, _)) = self.style_for_pe(&st, &vars, name, &id, &classes, &attrs, None, css::PE_FIRST_LETTER).1 {
+                self.fl_pend = Some((self.stack.len() + 1, fs));
+            }
+        }
+        if self.pe_more & 2 != 0 {
+            self.next_marker = self.style_for_pe(&st, &vars, name, &id, &classes, &attrs, None, css::PE_MARKER).1;
+        }
         // Eski HTML atributlari
         if let Some(c) = attr(tag, "bgcolor").and_then(|c| css::parse_color(&c)) {
             st.bg = Some(c);
@@ -2115,7 +2203,7 @@ impl P {
         // Har bir element ro'yxatga olinadi (JS: querySelectorAll, classList, hodisalar qalqişi)
         let el = if self.doc.elems.len() < 60_000 {
             let label_for = if name == "label" { attr(tag, "for").unwrap_or_default() } else { String::new() };
-            self.doc.elems.push(ElInfo { id: id.clone(), tag: String::from(name), onclick, classes: classes.clone(), parent: self.el(), label_for, style: attr(tag, "style").unwrap_or_default(), attrs: attrs.clone(), nth: 0, after: u32::MAX, ser: self.serial + 1 });
+            self.doc.elems.push(ElInfo { id: id.clone(), tag: String::from(name), onclick, classes: classes.clone(), parent: self.el(), label_for, style: attr(tag, "style").unwrap_or_default(), attrs: attrs.clone(), nth: 0, after: u32::MAX, ser: self.serial + 1, after_t: u32::MAX, empty: self.next_empty });
             (self.doc.elems.len() - 1) as u16
         } else {
             self.el()
@@ -2158,7 +2246,7 @@ impl P {
         } else {
             self.kids_mut().push(Sib { tag: String::from(name), id: String::new(), classes: Vec::new(), attrs: Vec::new() });
         }
-        self.stack.push(Open { tag: String::from(name), id, classes, sty: st, el, link, serial, input: NO_EL, rspan, nb, vars, attrs, nth, after, kids: Vec::new() });
+        self.stack.push(Open { tag: String::from(name), id, classes, sty: st, el, link, serial, input: NO_EL, rspan, nb, vars, attrs, nth, after, after_t: if self.need.2 { self.next_after_t } else { u32::MAX }, empty: self.need.2 && self.next_empty, kids: Vec::new() });
     }
     /// `::before` / `::after` (`which`): joriy (steq tepasidagi) element uçun uslub va `content`
     /// hisoblanadi; bor bölsa — sintetik qator içi (yoki display: block / inline-block bölsa — blok)
@@ -2183,7 +2271,7 @@ impl P {
                 .stack
                 .iter()
                 .enumerate()
-                .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k], focus: 0, desc: &[] })
+                .map(|(k, o)| ElRef { tag: &o.tag, id: &o.id, classes: &o.classes, hover: false, attrs: &o.attrs, nth: o.nth, after: o.after, prev: &prevs[k], focus: 0, desc: &[], after_t: o.after_t, empty: o.empty })
                 .collect();
             let o = &self.stack[n];
             css::compute_pseudo(&o.sty, &o.vars, &self.rules, &refs[n], &refs[..n], which)
@@ -2199,7 +2287,7 @@ impl P {
         }
         self.serial += 1;
         let (el, vars, nb) = (self.el(), self.top_vars(), self.doc.blocks.len());
-        self.stack.push(Open { tag: tag.clone(), id: String::new(), classes: Vec::new(), sty: st, el, link: None, serial: self.serial, input: NO_EL, rspan: 1, nb, vars, attrs: Vec::new(), nth: 0, after: u32::MAX, kids: Vec::new() });
+        self.stack.push(Open { tag: tag.clone(), id: String::new(), classes: Vec::new(), sty: st, el, link: None, serial: self.serial, input: NO_EL, rspan: 1, nb, vars, attrs: Vec::new(), nth: 0, after: u32::MAX, after_t: u32::MAX, empty: false, kids: Vec::new() });
         self.bump_counters(&st);
         let text = if text.contains('\u{E000}') { fill_counters(&text, &self.counters) } else { text };
         if !text.is_empty() {
@@ -2626,8 +2714,9 @@ fn parse_doc(src: &str, extra_css: &str, depth: u8) -> Doc {
 fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc {
     let src = src.trim_start_matches('\u{feff}'); // UTF-8 BOM
     let rules: Vec<Rule> = rules.to_vec();
-    let dynb = rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.hover || c.focus != 0)));
-    let mut p = P { counters: BTreeMap::new(), dynb, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, pse: false };
+    let dynb = rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.hover || c.focus != 0))) || css::has_pseudo_kind(&rules, 1);
+    let pe_more = (css::has_pe(&rules, css::PE_FIRST_LETTER) as u8) | ((css::has_pe(&rules, css::PE_MARKER) as u8) << 1) | ((css::has_pe(&rules, css::PE_PLACEHOLDER) as u8) << 2) | ((css::has_pe(&rules, css::PE_FIRST_LINE) as u8) << 3);
+    let mut p = P { counters: BTreeMap::new(), dynb, pe_more, fl_pend: None, next_marker: None, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, next_after_t: u32::MAX, next_empty: false, pse: false };
     p.need = css::needs(&p.rules);
     p.pse = css::has_pseudo(&p.rules);
     // content: attr(…) — element atributlari saqlanişi kerak
@@ -2681,7 +2770,9 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 continue;
             }
             if p.need.2 && !closing {
-                p.next_after = count_after(src, i, &name, VOID.contains(&name.as_str()) || t.ends_with('/'));
+                let void = VOID.contains(&name.as_str()) || t.ends_with('/');
+                (p.next_after, p.next_after_t) = count_after(src, i, &name, void);
+                p.next_empty = !void && src[i..].strip_prefix("</").is_some_and(|r| r.len() >= name.len() && r.as_bytes()[..name.len()].eq_ignore_ascii_case(name.as_bytes()));
             }
             // <iframe srcdoc="…">: qiymat ajratiladi, qolgan atributlar odatdagiday öqiladi
             let (t_own, srcdoc) = if !closing && name == "iframe" { split_srcdoc(t) } else { (String::new(), None) };
@@ -2877,8 +2968,16 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         _ => (0, list_style_mark(lst, 1).unwrap_or_default()),
                     };
                     p.start(Kind::Li(depth, n));
+                    let mk = p.next_marker.take();
                     if let Some(b) = p.cur.as_mut() {
                         b.mark = mark;
+                        // ::marker — rang va (bölsa) content matni
+                        if let Some((ms, mc)) = mk {
+                            b.mcol = ms.color;
+                            if let Some(t) = mc {
+                                b.mark = if t.is_empty() { String::from(MARK_NONE) } else { t };
+                            }
+                        }
                     }
                 }
                 "dt" | "summary" | "caption" | "legend" | "figcaption" | "address" | "fieldset" => p.start(Kind::P),
@@ -3021,7 +3120,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         if p.doc.elems.len() < 60_000 && css::has_has(&p.rules) {
                             let classes: Vec<String> = attr(t, "class").unwrap_or_default().split_whitespace().map(String::from).collect();
                             let parent = p.el();
-                            p.doc.elems.push(ElInfo { id: attr(t, "id").unwrap_or_default(), tag: String::from("img"), onclick: None, classes, parent, label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0 });
+                            p.doc.elems.push(ElInfo { id: attr(t, "id").unwrap_or_default(), tag: String::from("img"), onclick: None, classes, parent, label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0, after_t: u32::MAX, empty: false });
                         }
                         let alt = attr(t, "alt").unwrap_or_default();
                         p.flush();
@@ -3251,6 +3350,13 @@ fn sib_index(elems: &mut [ElInfo]) {
     for e in elems.iter_mut() {
         e.after = cnt.get(&e.parent).copied().unwrap_or(e.nth).saturating_sub(e.nth);
     }
+    // şu turdagi keyingi aka-ukalar: oxirdan boşlab sanaymiz
+    let mut tc: BTreeMap<(u16, u64), u32> = BTreeMap::new();
+    for e in elems.iter_mut().rev() {
+        let c = tc.entry((e.parent, css::name_hash(&e.tag))).or_insert(0);
+        e.after_t = *c;
+        *c += 1;
+    }
 }
 
 /// Tegning barça atributlari: (nom kiçik harfda, qiymat). `tag` — "input type=text …".
@@ -3303,7 +3409,7 @@ fn all_attrs(tag: &str) -> Vec<(String, String)> {
 
 /// Oldindan körib: `from` da boşlangan `name` elementidan keyin ota içida neçta aka-uka element bor
 /// (:last-child, :nth-last-child uçun). Juda uzun / tugamagan hujjatda — u32::MAX (nomaʼlum).
-fn count_after(src: &str, from: usize, name: &str, void: bool) -> u32 {
+fn count_after(src: &str, from: usize, name: &str, void: bool) -> (u32, u32) {
     let b = src.as_bytes();
     let low_raw = |n: &str| matches!(n, "script" | "style" | "textarea" | "select" | "svg" | "noscript" | "template" | "title");
     let implied = |n: &str| matches!(n, "li" | "p" | "option" | "dt" | "dd");
@@ -3314,7 +3420,7 @@ fn count_after(src: &str, from: usize, name: &str, void: bool) -> u32 {
             Some(e) => {
                 return count_after(src, src[e..].find('>').map(|j| e + j + 1).unwrap_or(b.len()), name, true);
             }
-            None => return 0,
+            None => return (0, 0),
         }
     }
     // oçiq teglar steki: boşida elementning özi; böşalganda — ota darajasidamiz
@@ -3322,6 +3428,7 @@ fn count_after(src: &str, from: usize, name: &str, void: bool) -> u32 {
     let limit = from.saturating_add(400_000).min(b.len());
     let mut i = from;
     let mut n = 0u32;
+    let mut same = 0u32;
     while i < limit {
         let Some(lt) = src[i..limit].find('<').map(|j| i + j) else { i = limit; break };
         if src[lt..].starts_with("<!--") {
@@ -3340,7 +3447,7 @@ fn count_after(src: &str, from: usize, name: &str, void: bool) -> u32 {
         if closing {
             match stack.iter().rposition(|x| *x == tn) {
                 Some(k) => stack.truncate(k),
-                None => return n, // otaning yopiluvçisi
+                None => return (n, same), // otaning yopiluvçisi
             }
             continue;
         }
@@ -3349,8 +3456,11 @@ fn count_after(src: &str, from: usize, name: &str, void: bool) -> u32 {
         }
         if stack.is_empty() {
             n += 1;
+            if tn == name {
+                same += 1;
+            }
             if n > 100_000 {
-                return u32::MAX;
+                return (u32::MAX, u32::MAX);
             }
         }
         let v = VOID.contains(&tn.as_str()) || t.ends_with('/');
@@ -3368,7 +3478,7 @@ fn count_after(src: &str, from: usize, name: &str, void: bool) -> u32 {
             }
         }
     }
-    if i >= b.len() { n } else { u32::MAX }
+    if i >= b.len() { (n, same) } else { (u32::MAX, u32::MAX) }
 }
 
 /// Registrsiz qidiruv (ASCII naqş).
@@ -3424,7 +3534,7 @@ pub fn plain(text: &str) -> Doc {
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
         ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0, fopt: 0, fit: 0,
-        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0,
+        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0, mcol: None,
     });
     d
 }

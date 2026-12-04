@@ -787,6 +787,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] CSS quti: padding V H, margin-left/right, background-image (cover/contain/position/repeat), dashed/dotted, counter(), grid span, :has(), :focus/:focus-within, blur ({} sinov)", n),
         Err(e) => panic!("CSS quti tekşiruvi yiqildi: {}", e),
     }
+    match gui::self_test_css6() {
+        Ok(n) => println!("  [ok] CSS yakuniy: of-type, :empty, :target, :active, ::first-letter, ::marker, ::placeholder, qiymatlar, maket, effektlar ({} sinov)", n),
+        Err(e) => panic!("CSS yakuniy tekşiruvi yiqildi: {}", e),
+    }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
         Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),

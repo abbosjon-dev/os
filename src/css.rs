@@ -758,6 +758,25 @@ pub struct Compound {
 /// `::before` / `::after` psevdo-elementlari (`Compound::pe`).
 pub const PE_BEFORE: u8 = 1;
 pub const PE_AFTER: u8 = 2;
+pub const PE_FIRST_LETTER: u8 = 3;
+pub const PE_FIRST_LINE: u8 = 4;
+pub const PE_MARKER: u8 = 5;
+pub const PE_PLACEHOLDER: u8 = 6;
+pub const PE_OTHER: u8 = 7; // ::selection, ::backdrop … — qabul qilinadi, maketga ta'sirsiz
+
+/// :target — URL dagi #fragment ga mos element id si (xeş; 0 — yöq).
+static TARGET: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// :active — siçqonça tugmasi bosilgan (hover ostidagi element faol).
+static ACTIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub fn set_target(id: &str) {
+    TARGET.store(if id.is_empty() { 0 } else { name_hash(id) }, Ordering::Relaxed);
+}
+pub fn set_active(on: bool) {
+    ACTIVE.store(on, Ordering::Relaxed);
+}
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
 
 /// [nom], [nom=q], [nom~=q], [nom^=q], [nom$=q], [nom*=q], [nom|=q] (i — registrsiz).
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -780,6 +799,10 @@ pub enum Pseudo {
     Not(Vec<Compound>),
     Is(Vec<Compound>, bool), // :is() / :where() (true — specificity 0)
     Has(Vec<(Compound, bool)>), // :has(x) / :has(> x) — avlod (true — faqat bevosita bola)
+    NthLastOfType(i32, i32), // :last-of-type = (0,1)
+    Empty,
+    Target,
+    Active,
 }
 
 #[derive(Clone)]
@@ -1286,8 +1309,20 @@ fn parse_compound(s: &str, depth: u8) -> Option<Compound> {
                     c.pe = if name == "before" { PE_BEFORE } else { PE_AFTER };
                     continue;
                 }
+                let pe = match name.as_str() {
+                    "first-letter" => PE_FIRST_LETTER,
+                    "first-line" => PE_FIRST_LINE,
+                    "marker" if double => PE_MARKER,
+                    "placeholder" | "-webkit-input-placeholder" | "-moz-placeholder" | "-ms-input-placeholder" if double => PE_PLACEHOLDER,
+                    "selection" | "-moz-selection" | "backdrop" | "file-selector-button" | "-webkit-file-upload-button" | "cue" | "-webkit-scrollbar" | "-webkit-scrollbar-thumb" | "-webkit-scrollbar-track" if double => PE_OTHER,
+                    _ => 0,
+                };
+                if pe != 0 && b.get(i) != Some(&b'(') {
+                    c.pe = pe;
+                    continue;
+                }
                 if double {
-                    return None; // ::marker, ::placeholder, ::selection … qöllanmaydi
+                    return None; // nomaʼlum psevdo-element
                 }
                 let arg = if b.get(i) == Some(&b'(') {
                     let e = sel_close(b, i)?;
@@ -1316,6 +1351,32 @@ fn parse_compound(s: &str, depth: u8) -> Option<Compound> {
                     ("read-only", None) => c.attrs.push(AttrSel { name: String::from("readonly"), op: 0, val: String::new(), ci: false }),
                     ("focus" | "focus-visible", None) => c.focus |= 1,
                     ("focus-within", None) => c.focus |= 2,
+                    ("active", None) => {
+                        c.hover = true;
+                        c.pseudo.push(Pseudo::Active);
+                    }
+                    ("target", None) => c.pseudo.push(Pseudo::Target),
+                    ("empty", None) => c.pseudo.push(Pseudo::Empty),
+                    ("lang" | "dir", Some(_)) | ("defined" | "scope" | "valid" | "in-range" | "autofill" | "default" | "indeterminate" | "-webkit-autofill", None) => {}
+                    ("invalid" | "out-of-range" | "user-invalid" | "fullscreen" | "modal" | "picture-in-picture" | "playing" | "paused", None) => {
+                        // hech qaçon mos kelmaydi: imkonsiz atribut
+                        c.attrs.push(AttrSel { name: String::from("\u{1}"), op: 0, val: String::new(), ci: false });
+                    }
+                    ("placeholder-shown", None) => {
+                        c.attrs.push(AttrSel { name: String::from("placeholder"), op: 0, val: String::new(), ci: false });
+                        let mut inner = Compound::default();
+                        inner.attrs.push(AttrSel { name: String::from("value"), op: 0, val: String::new(), ci: false });
+                        c.pseudo.push(Pseudo::Not(alloc::vec![inner]));
+                    }
+                    ("last-of-type", None) => c.pseudo.push(Pseudo::NthLastOfType(0, 1)),
+                    ("only-of-type", None) => {
+                        c.pseudo.push(Pseudo::NthOfType(0, 1));
+                        c.pseudo.push(Pseudo::NthLastOfType(0, 1));
+                    }
+                    ("nth-last-of-type", Some(a)) => {
+                        let (x, y) = parse_nth(a)?;
+                        c.pseudo.push(Pseudo::NthLastOfType(x, y));
+                    }
                     ("has", Some(a)) => {
                         let mut inner = Vec::new();
                         for part in split_sel(a, b',') {
@@ -1556,11 +1617,13 @@ pub struct ElRef<'a> {
     pub prev: &'a [ElRef<'a>], // oldingi aka-ukalar (eng yaqini — oxirida); to'liq bölmasligi mumkin
     pub focus: u8,  // 1 — element fokusda, 2 — fokus uning içida (yoki özida)
     pub desc: &'a [(ElRef<'a>, bool)], // :has() uçun avlodlar (true — bevosita bola); böş — nomaʼlum
+    pub after_t: u32, // keyingi şu turdagi aka-ukalar soni; u32::MAX — nomaʼlum
+    pub empty: bool,  // :empty — bolasi va matni yöq
 }
 
 impl Default for ElRef<'_> {
     fn default() -> Self {
-        ElRef { tag: "", id: "", classes: &[], hover: false, attrs: &[], nth: 0, after: u32::MAX, prev: &[], focus: 0, desc: &[] }
+        ElRef { tag: "", id: "", classes: &[], hover: false, attrs: &[], nth: 0, after: u32::MAX, prev: &[], focus: 0, desc: &[], after_t: u32::MAX, empty: false }
     }
 }
 
@@ -1620,6 +1683,10 @@ fn pseudo_ok(p: &Pseudo, e: &ElRef, top: bool) -> bool {
         Pseudo::Not(list) => !list.iter().any(|x| compound_match(x, e, top)),
         Pseudo::Is(list, _) => list.iter().any(|x| compound_match(x, e, top)),
         Pseudo::Has(list) => list.iter().any(|(x, child)| e.desc.iter().any(|(d, dc)| (!child || *dc) && compound_match(x, d, false))),
+        Pseudo::NthLastOfType(a, b) => e.after_t != u32::MAX && nth_ok(*a, *b, e.after_t as i32 + 1),
+        Pseudo::Empty => e.empty,
+        Pseudo::Target => !e.id.is_empty() && TARGET.load(Ordering::Relaxed) == name_hash(e.id),
+        Pseudo::Active => e.hover && active(),
     }
 }
 
@@ -1714,7 +1781,7 @@ pub fn needs(rules: &[Rule]) -> (bool, bool, bool) {
         for p in &c.pseudo {
             match p {
                 Pseudo::NthOfType(..) => n.1 = true,
-                Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::NthLastChild(..) => n.2 = true,
+                Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::NthLastChild(..) | Pseudo::NthLastOfType(..) | Pseudo::Empty => n.2 = true,
                 Pseudo::Not(l) | Pseudo::Is(l, _) => l.iter().for_each(|x| walk(x, n)),
                 Pseudo::Has(l) => l.iter().for_each(|x| walk(&x.0, n)),
                 _ => {}
@@ -3276,7 +3343,21 @@ fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[
         None => base,
     };
     s.cw = (w - 2.0 * (s.pad + s.bw)).max(1.0);
+    // ::first-letter / ::marker / ::placeholder: qoida topildi — content bölmasa ham belgi ("\0")
+    let content = if pe >= PE_FIRST_LETTER { Some(content.unwrap_or_else(|| String::from("\0"))) } else { content };
     (s, vars, content)
+}
+
+/// ::first-letter / ::first-line / ::marker / ::placeholder uslubi: (uslub, content matni). None — qoida yöq.
+pub fn compute_pe(el_sty: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[ElRef], which: u8) -> Option<(Sty, Option<String>)> {
+    let (s, _, content) = cascade(el_sty, pvars, rules, el, ancestors, None, which);
+    let c = content?;
+    Some((s, if c == "\0" { None } else { parse_content(&c, el.attrs) }))
+}
+
+/// Qoidalarda berilgan psevdo-element bormi.
+pub fn has_pe(rules: &[Rule], which: u8) -> bool {
+    rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.pe == which)))
 }
 
 /// content-box: `width` ga ikki yondagi padding va çegarani qöşadi (px — `maxw`, foiz — `wpx` px bölagi).
@@ -3666,8 +3747,8 @@ pub fn self_test_pseudo() -> Result<usize, &'static str> {
     };
     for (sel, want) in [
         ("p::before", Some(PE_BEFORE)), ("a.x::after", Some(PE_AFTER)), ("li:after", Some(PE_AFTER)), (".k:before", Some(PE_BEFORE)),
-        ("a::before:hover", Some(PE_BEFORE)), ("::after", Some(PE_AFTER)), ("p::placeholder", None), ("p::before::after", None),
-        ("p::before span", None), ("p::marker", None), ("p::BEFORE", Some(PE_BEFORE)),
+        ("a::before:hover", Some(PE_BEFORE)), ("::after", Some(PE_AFTER)), ("p::placeholder", Some(PE_PLACEHOLDER)), ("p::before::after", None),
+        ("p::before span", None), ("p::marker", Some(PE_MARKER)), ("p::nomalum", None), ("p::BEFORE", Some(PE_BEFORE)),
     ] {
         if pe_of(sel) != want {
             return Err("psevdo-element tanlagiçi notöğri tahlil qilindi");
@@ -3757,6 +3838,19 @@ pub fn dyn_box(rules: &[Rule], tag: &str, id: &str, classes: &[String]) -> bool 
     let me = ElRef { tag, id, classes, hover: true, focus: 3, ..ElRef::default() };
     rules.iter().any(|r| {
         r.decls.iter().any(|(k, _)| k.starts_with("background") || k.starts_with("border") || k == "outline" || k == "box-shadow")
-            && r.sel.iter().any(|ch| ch.last().is_some_and(|c| (c.hover || c.focus != 0) && simple_match(c, &me, false)))
+            && r.sel.iter().any(|ch| ch.last().is_some_and(|c| (c.hover || c.focus != 0 || c.pseudo.iter().any(|p| matches!(p, Pseudo::Target))) && simple_match(c, &me, false)))
     })
+}
+
+/// Qoidalarda :active / :target bormi.
+pub fn has_pseudo_kind(rules: &[Rule], want: u8) -> bool {
+    fn walk(c: &Compound, want: u8) -> bool {
+        c.pseudo.iter().any(|p| match p {
+            Pseudo::Active => want == 0,
+            Pseudo::Target => want == 1,
+            Pseudo::Not(l) | Pseudo::Is(l, _) => l.iter().any(|x| walk(x, want)),
+            _ => false,
+        })
+    }
+    rules.iter().any(|r| r.sel.iter().any(|ch| ch.iter().any(|c| walk(c, want))))
 }

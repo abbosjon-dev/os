@@ -2467,6 +2467,15 @@ fn desktop() {
             if web_media(w) {
                 changed = true;
             }
+            // :active — tugma bosilgan payt
+            if crate::css::active() != pressed {
+                if let Some(web) = w.web.as_mut() {
+                    crate::css::set_active(pressed);
+                    if web.doc.refresh_active() {
+                        changed = true;
+                    }
+                }
+            }
             // :focus / :focus-within — fokusdagi forma maydoni elementi
             if let Some(web) = w.web.as_mut() {
                 let el = web.focus.and_then(|i| web.doc.inputs.get(i)).map(|i| i.el).unwrap_or(NO_EL);
@@ -11176,6 +11185,8 @@ fn apply_web_ex(w: &mut Web, res: WebRes, quiet: bool) {
     w.fetches.clear();
     w.select_open = None;
     w.anchor = w.url.split_once('#').map(|(_, f)| String::from(f)).filter(|f| !f.is_empty());
+    let tg = w.anchor.clone().unwrap_or_default();
+    w.doc.set_target(&tg);
     w.refresh = w.doc.refresh.clone().map(|(secs, u)| {
         let target = if u.is_empty() { w.url.clone() } else { crate::net::http::join(&w.url, &u) };
         (crate::timer::uptime_ms() + secs as u64 * 1000, target)
@@ -12089,6 +12100,57 @@ pub fn self_test_css5() -> Result<usize, String> {
     Ok(n)
 }
 
+/// CSS yakuniy bosqiç: qolgan selektorlar, psevdo-elementlar, qiymatlar, maket va effektlar.
+pub fn self_test_css6() -> Result<usize, String> {
+    use crate::css;
+    let mut n = 0;
+    let mut ok = |c: bool, m: &str| -> Result<(), String> {
+        n += 1;
+        if c { Ok(()) } else { Err(String::from(m)) }
+    };
+    let col = |src: &str, t: &str| -> Option<u32> {
+        let d = crate::html::parse(src);
+        d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text.contains(t)).and_then(|s| s.color)
+    };
+    // --- Selektorlar ---
+    let r = "<style>li:last-of-type{color:#ff0000} li:only-of-type{color:#00ff00} p:nth-last-of-type(2){color:#0000ff}</style>";
+    ok(col(&alloc::format!("{}<ul><li>A1</li><li>A2</li><li>A3</li></ul>", r), "A3") == Some(0xff0000), ":last-of-type")?;
+    ok(col(&alloc::format!("{}<ul><li>A1</li><li>A2</li><li>A3</li></ul>", r), "A2") != Some(0xff0000), ":last-of-type — oxirgisi emas")?;
+    ok(col(&alloc::format!("{}<ul><li>Yolg'iz</li></ul>", r), "Yolg") == Some(0x00ff00), ":only-of-type")?;
+    ok(col(&alloc::format!("{}<div><p>P1</p><p>P2</p><p>P3</p><span>s</span></div>", r), "P2") == Some(0x0000ff), ":nth-last-of-type(2)")?;
+    let d = crate::html::parse("<style>div:empty{background:#ff0000;height:10px} div{color:#000001}</style><div id=a></div><div id=b>Matn</div>");
+    let has_red = d.blocks.iter().any(|b| b.bg == Some(0xff0000));
+    let txt_red = d.blocks.iter().any(|b| b.spans.iter().any(|s| s.text.contains("Matn")) && b.bg == Some(0xff0000));
+    ok(has_red && !txt_red, ":empty")?;
+    css::set_target("");
+    let mut d = crate::html::parse("<style>p:target{color:#ff0000}</style><p id=bob>Bob</p><p id=x>X</p>");
+    d.set_target("bob");
+    let c = d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text == "Bob").and_then(|s| s.color);
+    css::set_target("");
+    ok(c == Some(0xff0000), ":target")?;
+    let mut d = crate::html::parse("<style>p:active{color:#ff0000}</style><p id=x>Bos</p>");
+    let x = d.find_id("x").ok_or("x")? as u16;
+    d.set_hover(x);
+    css::set_active(true);
+    d.refresh_active();
+    let c = d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text == "Bos").and_then(|s| s.color);
+    css::set_active(false);
+    d.refresh_active();
+    let c2 = d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text == "Bos").and_then(|s| s.color);
+    ok(c == Some(0xff0000) && c2 != Some(0xff0000), ":active")?;
+    // Psevdo-elementlar
+    let d = crate::html::parse("<style>p::first-letter{color:#ff0000;font-size:40px}</style><p>Zamin OS</p>");
+    let sp: Vec<&crate::html::Span> = d.blocks.iter().flat_map(|b| b.spans.iter()).collect();
+    ok(sp.first().is_some_and(|s| s.text == "Z" && s.color == Some(0xff0000) && s.size == 40.0) && sp.iter().any(|s| s.text == "amin OS"), "::first-letter")?;
+    let d = crate::html::parse("<style>li::marker{color:#00ff00}</style><ol><li>M</li></ol>");
+    ok(d.blocks.iter().any(|b| b.mcol == Some(0x00ff00)), "::marker rangi")?;
+    let d = crate::html::parse("<style>input::placeholder{color:#ff00ff}</style><input placeholder=Ism>");
+    ok(d.inputs.first().is_some_and(|i| i.phc == Some(0xff00ff)), "::placeholder rangi")?;
+    let d = crate::html::parse("<style>::selection{color:red} p{color:#123456} input:placeholder-shown{color:#010203}</style><p>S</p>");
+    ok(d.blocks.iter().flat_map(|b| b.spans.iter()).any(|s| s.text == "S" && s.color == Some(0x123456)), "::selection xatosiz")?;
+    Ok(n)
+}
+
 /// Sinov uçun: hujjatni `width` kenglikda joylaştiradi — (element, y, h) ro'yxati va umumiy balandlik.
 /// Üçinçi qiymat — CSS piksel → ekran piksel kö'paytuvçisi.
 pub fn layout_probe(doc: Doc, width: usize) -> (Vec<(u16, usize, usize, String)>, usize, f32) {
@@ -12986,11 +13048,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     _ => "▪",
                 });
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 60)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
             } else {
                 let t = if b.mark.is_empty() { alloc::format!("{}.", n) } else { b.mark.clone() };
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 70), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: b.mcol.unwrap_or(mix(bcol, page_bg, 70)), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0), filt: None });
             }
         }
         if b.kind == HK::Pre {
@@ -13557,7 +13619,7 @@ fn draw_browser(win: &Window) {
                         let ty = y + (it.h - it.px) / 2;
                         let avail = it.w.saturating_sub(u * 2 / 3);
                         if shown.is_empty() && !focused {
-                            gfx::draw_text(tx, ty, &fit_text(&inp.placeholder, avail, it.px), mix(ftx, fbg, 140), it.px);
+                            gfx::draw_text(tx, ty, &fit_text(&inp.placeholder, avail, it.px), inp.phc.unwrap_or(mix(ftx, fbg, 140)), it.px);
                         } else {
                             // oxiri körinsin
                             let v: Vec<char> = shown.chars().collect();
