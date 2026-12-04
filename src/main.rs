@@ -41,6 +41,7 @@ mod net;
 mod pipe;
 mod power;
 mod random;
+mod regex;
 mod security;
 mod setup;
 mod shell;
@@ -698,8 +699,12 @@ fn self_tests() {
     }
 
     // JavaScript interpretatori va HTML/CSS tahlilçisi
+    match regex::self_test() {
+        Ok(n) => println!("  [ok] RegExp: guruhlar, sinflar, dangasa, orqa havola, oldinga qaraş, bayroqlar i/m/s ({} sinov)", n),
+        Err(e) => panic!("RegExp dvigateli yiqildi: {}", e),
+    }
     match js::self_test() {
-        Ok(n) => println!("  [ok] JavaScript: {} ta sinov (funksiyalar, yopilmalar, destrukturlaş, switch, class, shablonlar); çaqiruv ~{} bayt stek", n, js::stack_per_call()),
+        Ok(n) => println!("  [ok] JavaScript: {} ta sinov (funksiyalar, yopilmalar, destrukturlaş, switch, class, RegExp, Map/Set); çaqiruv ~{} bayt stek", n, js::stack_per_call()),
         Err(e) => panic!("JavaScript interpretatori yiqildi: {}", e),
     }
     match js::self_test_canvas() {

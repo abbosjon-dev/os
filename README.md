@@ -636,7 +636,10 @@ körsatiladi.) Rasm eskizlari keşlanadi: papka qayta yuklanganda qayta dekodlan
   parametrlar (`function f(a, b = a * 2, ...c)`, `({n, m = 1}) => …`), **`class`**
   (`constructor`, metodlar, `static` metod va maydonlar, nusxa maydonlari `x = 1`, `#xususiy`,
   `extends`, `super(…)`, `super.metod()`, `get`/`set` — obyekt literalida ham), `instanceof`
-  (prototip zanjiri), strelkali funksiyada leksik `this`, shablon satrlar `${…}`, massiv
+  (prototip zanjiri), strelkali funksiyada leksik `this`, **RegExp** (`/…/gimsy` literal va
+  `new RegExp`, `test/exec`, `lastIndex`; satrda `match/matchAll/search/replace/replaceAll/split`
+  naqsh yoki almashtiruvchi funksiya bilan, `$1 $& $<nom>`), **`Map`/`Set`** (`get/set/add/has/delete/
+  forEach/size`, `for…of`, `[...s]`, `Array.from`), shablon satrlar `${…}`, massiv
   usullari (`map/filter/reduce/sort/…`), satr usullari, `Math`, `Date`, `JSON.stringify`,
   `Object.keys`. **DOM**: `document.getElementById/querySelector/write/title`,
   `element.textContent/innerHTML/style.*`, `onclick` va `addEventListener('click')`,

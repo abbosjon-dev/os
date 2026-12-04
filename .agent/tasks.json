@@ -577,7 +577,7 @@
       "batch": 12,
       "title": "JS Map/Set, RegExp va satr usullari (test/match/replace/split)",
       "detail": "o'z regex dvigateli (backtracking).",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T75",

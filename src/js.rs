@@ -22,6 +22,7 @@ enum Tok {
     Num(f64),
     Str(String),
     Tmpl(String),
+    Re(String, String), // /naqş/bayroqlar
     Id(String),
     P(&'static str),
     Eof,
@@ -32,6 +33,16 @@ const PUNCT: [&str; 51] = [
     "?.", "{", "}", "(", ")", "[", "]", ";", ",", ".", "<", ">", "+", "-", "*", "/", "%", "=", "!", "?", ":", "&", "|", "^",
     "~", "<<", ">>", "@",
 ];
+
+/// '/' bu yerda böliş emas, RegExp boşlanişi bölişi mumkinmi (oldingi leksemaga qarab)?
+fn regex_allowed(prev: Option<&Tok>) -> bool {
+    match prev {
+        None => true,
+        Some(Tok::Num(_) | Tok::Str(_) | Tok::Tmpl(_) | Tok::Re(..) | Tok::Eof) => false,
+        Some(Tok::Id(k)) => matches!(k.as_str(), "return" | "typeof" | "case" | "in" | "of" | "new" | "delete" | "void" | "throw" | "else" | "do" | "instanceof" | "await" | "yield"),
+        Some(Tok::P(p)) => !matches!(*p, ")" | "]" | "}" | "++" | "--"),
+    }
+}
 
 fn lex(src: &str) -> Result<Vec<Tok>, String> {
     let b: Vec<char> = src.chars().collect();
@@ -55,6 +66,43 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 i += 1;
             }
             i += 2;
+            continue;
+        }
+        if c == '/' && regex_allowed(out.last()) {
+            // doimiy ifoda literali: /…/bayroqlar
+            let mut j = i + 1;
+            let mut in_cls = false;
+            let mut body = String::new();
+            loop {
+                let Some(&d) = b.get(j) else { return Err(String::from("RegExp: '/' yopilmagan")) };
+                if d == '\n' {
+                    return Err(String::from("RegExp: '/' yopilmagan"));
+                }
+                if d == '\\' {
+                    body.push(d);
+                    if let Some(&e) = b.get(j + 1) {
+                        body.push(e);
+                    }
+                    j += 2;
+                    continue;
+                }
+                if d == '[' {
+                    in_cls = true;
+                } else if d == ']' {
+                    in_cls = false;
+                } else if d == '/' && !in_cls {
+                    break;
+                }
+                body.push(d);
+                j += 1;
+            }
+            j += 1;
+            let st = j;
+            while j < b.len() && b[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            out.push(Tok::Re(body, b[st..j].iter().collect()));
+            i = j;
             continue;
         }
         if c.is_ascii_digit() || (c == '.' && i + 1 < b.len() && b[i + 1].is_ascii_digit()) {
@@ -230,6 +278,7 @@ enum Expr {
     Spread(Box<Expr>),
     Await(Box<Expr>),
     Class(Rc<ClassDef>),
+    Re(Rc<str>, Rc<str>),
 }
 
 #[derive(Clone)]
@@ -277,6 +326,11 @@ const K_CTOR: &str = "\u{0}ctor";
 const K_INIT: &str = "\u{0}init";
 const K_SUPER: &str = "\u{0}super";
 const K_CLS_VAR: &str = "\u{0}cls";
+const K_RE: &str = "\u{0}re";
+const K_MAP: &str = "\u{0}map";
+const K_SET: &str = "\u{0}set";
+const K_MK: &str = "\u{0}mk";
+const K_MV: &str = "\u{0}mv";
 
 fn hidden(k: &str) -> bool {
     k.starts_with('\u{0}')
@@ -288,6 +342,141 @@ fn own(o: &Rc<RefCell<Vec<(String, Value)>>>, k: &str) -> Option<Value> {
 
 fn is_class(v: &Value) -> bool {
     matches!(v, Value::Obj(o) if o.borrow().iter().any(|(k, _)| k == K_CLASS))
+}
+
+/// RegExp qiymati: yaşirin "\0re" kaliti + ochiq source/flags/global/lastIndex.
+fn make_re(src: &str, flags: &str) -> Value {
+    Value::Obj(Rc::new(RefCell::new(alloc::vec![
+        (String::from(K_RE), Value::str(src)),
+        (String::from("source"), Value::str(src)),
+        (String::from("flags"), Value::str(flags)),
+        (String::from("global"), Value::Bool(flags.contains('g'))),
+        (String::from("lastIndex"), Value::Num(0.0)),
+    ])))
+}
+
+fn is_re(v: &Value) -> bool {
+    matches!(v, Value::Obj(o) if o.borrow().iter().any(|(k, _)| k == K_RE))
+}
+
+/// RegExp obyektidan: (kompilyatsiya, bayroqlar).
+fn re_of(v: &Value) -> Result<(crate::regex::Regex, String), Ctl> {
+    let Value::Obj(o) = v else { return Err(err("RegExp emas")) };
+    let src = own(o, K_RE).map(|x| x.to_string()).unwrap_or_default();
+    let fl = own(o, "flags").map(|x| x.to_string()).unwrap_or_default();
+    let re = crate::regex::Regex::new(&src, &fl).map_err(|e| err(&format!("RegExp: {}", e)))?;
+    Ok((re, fl))
+}
+
+/// Moslik massivi: [butun, guruh1, …] (qatnaşmagan guruh — undefined).
+fn match_arr(s: &[char], g: &[Option<(usize, usize)>]) -> Value {
+    Value::Arr(Rc::new(RefCell::new(
+        g.iter().map(|x| x.map(|(a, b)| Value::str(&s[a..b].iter().collect::<String>())).unwrap_or(Value::Undef)).collect(),
+    )))
+}
+
+/// Almaştiriş satri: $& $1…$99 $<nom> $$ $` $'
+fn re_expand(rep: &str, s: &[char], g: &[Option<(usize, usize)>], names: &[(String, usize)]) -> String {
+    let part = |k: usize| g.get(k).copied().flatten().map(|(a, b)| s[a..b].iter().collect::<String>()).unwrap_or_default();
+    let r: Vec<char> = rep.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < r.len() {
+        if r[i] == '$' && i + 1 < r.len() {
+            let c = r[i + 1];
+            match c {
+                '$' => {
+                    out.push('$');
+                    i += 2;
+                    continue;
+                }
+                '&' => {
+                    out += &part(0);
+                    i += 2;
+                    continue;
+                }
+                '`' => {
+                    out.extend(s[..g[0].map(|x| x.0).unwrap_or(0)].iter());
+                    i += 2;
+                    continue;
+                }
+                '\'' => {
+                    out.extend(s[g[0].map(|x| x.1).unwrap_or(0)..].iter());
+                    i += 2;
+                    continue;
+                }
+                '<' => {
+                    if let Some(e) = r[i + 2..].iter().position(|c| *c == '>') {
+                        let name: String = r[i + 2..i + 2 + e].iter().collect();
+                        if let Some((_, k)) = names.iter().find(|(n, _)| *n == name) {
+                            out += &part(*k);
+                        }
+                        i += 3 + e;
+                        continue;
+                    }
+                }
+                d if d.is_ascii_digit() => {
+                    let mut k = d as usize - '0' as usize;
+                    let mut len = 2;
+                    if let Some(d2) = r.get(i + 2).filter(|c| c.is_ascii_digit()) {
+                        let k2 = k * 10 + (*d2 as usize - '0' as usize);
+                        if k2 < g.len() {
+                            k = k2;
+                            len = 3;
+                        }
+                    }
+                    if k >= 1 && k < g.len() {
+                        out += &part(k);
+                        i += len;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(r[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Map/Set: kalitlar va qiymatlar yaşirin massivlarda (kiritiliş tartibi saqlanadi).
+fn new_coll(is_map: bool) -> Value {
+    Value::Obj(Rc::new(RefCell::new(alloc::vec![
+        (String::from(if is_map { K_MAP } else { K_SET }), Value::Bool(true)),
+        (String::from(K_MK), Value::Arr(Rc::new(RefCell::new(Vec::new())))),
+        (String::from(K_MV), Value::Arr(Rc::new(RefCell::new(Vec::new())))),
+    ])))
+}
+
+fn coll_parts(v: &Value) -> Option<(bool, Rc<RefCell<Vec<Value>>>, Rc<RefCell<Vec<Value>>>)> {
+    let Value::Obj(o) = v else { return None };
+    let b = o.borrow();
+    let is_map = b.iter().any(|(k, _)| k == K_MAP);
+    if !is_map && !b.iter().any(|(k, _)| k == K_SET) {
+        return None;
+    }
+    let arr = |key: &str| match b.iter().find(|(k, _)| k == key) {
+        Some((_, Value::Arr(a))) => Some(a.clone()),
+        _ => None,
+    };
+    Some((is_map, arr(K_MK)?, arr(K_MV)?))
+}
+
+/// SameValueZero: NaN === NaN
+fn same_zero(a: &Value, b: &Value) -> bool {
+    matches!((a, b), (Value::Num(x), Value::Num(y)) if x.is_nan() && y.is_nan()) || strict_eq(a, b)
+}
+
+/// Takrorlanadigan qiymatlar (for…of, spread, Array.from): Map → [k, v] juftlari, Set → qiymatlar.
+fn iter_items(v: &Value) -> Option<Vec<Value>> {
+    let (is_map, k, val) = coll_parts(v)?;
+    let (k, val) = (k.borrow(), val.borrow());
+    Some(if is_map {
+        k.iter().zip(val.iter()).map(|(a, b)| Value::Arr(Rc::new(RefCell::new(alloc::vec![a.clone(), b.clone()])))).collect()
+    } else {
+        k.clone()
+    })
 }
 
 /// Prototip zanjiridan get/set aksessorini izlaş ("\0get:" yoki "\0set:" + nom).
@@ -913,6 +1102,10 @@ impl Parser {
             Tok::Num(n) => Ok(Expr::Num(n)),
             Tok::Str(s) => Ok(Expr::Str(Rc::from(s.as_str()))),
             Tok::Tmpl(raw) => Ok(Expr::Tmpl(parse_tmpl(&raw)?)),
+            Tok::Re(p, f) => {
+                crate::regex::Regex::new(&p, &f).map_err(|e| format!("RegExp /{}/: {}", p, e))?;
+                Ok(Expr::Re(Rc::from(p.as_str()), Rc::from(f.as_str())))
+            }
             Tok::P("(") => {
                 let e = self.expr()?;
                 self.expect(")")?;
@@ -1165,6 +1358,9 @@ impl Value {
             Value::Num(n) => num_str(*n),
             Value::Str(s) => String::from(&**s),
             Value::Arr(a) => a.borrow().iter().map(|v| if matches!(v, Value::Undef | Value::Null) { String::new() } else { v.to_string() }).collect::<Vec<_>>().join(","),
+            Value::Obj(o) if is_re(self) => format!("/{}/{}", own(o, K_RE).map(|v| v.to_string()).unwrap_or_default(), own(o, "flags").map(|v| v.to_string()).unwrap_or_default()),
+            Value::Obj(_) if coll_parts(self).is_some_and(|c| c.0) => String::from("[object Map]"),
+            Value::Obj(_) if coll_parts(self).is_some() => String::from("[object Set]"),
             Value::Obj(_) => String::from("[object Object]"),
             Value::Func(..) | Value::Native(..) => String::from("function () { [native code] }"),
             Value::Host(h) => format!("[object {}]", h),
@@ -1679,6 +1875,7 @@ impl Engine {
     fn exec_for_of(&mut self, n: &Expr, it: &Expr, body: &Stmt, of: bool, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
             let coll = self.eval(it, env, doc)?;
             let items: Vec<Value> = match (&coll, of) {
+                (Value::Obj(_), true) if coll_parts(&coll).is_some() => iter_items(&coll).unwrap_or_default(),
                 (Value::Arr(a), true) => a.borrow().clone(),
                 (Value::Arr(a), false) => (0..a.borrow().len()).map(|i| Value::str(&num_str(i as f64))).collect(),
                 (Value::Str(s), true) => s.chars().map(|c| Value::str(&c.to_string())).collect(),
@@ -1894,6 +2091,30 @@ impl Engine {
                     }
                     cur = own(&p, K_PROTO);
                 }
+                if is_re(obj) {
+                    return Ok(match key {
+                        "test" => nat("re.test", obj),
+                        "exec" => nat("re.exec", obj),
+                        "toString" => nat("any.toString", obj),
+                        _ => Value::Undef,
+                    });
+                }
+                if let Some((is_map, k, _)) = coll_parts(obj) {
+                    return Ok(match key {
+                        "size" => Value::Num(k.borrow().len() as f64),
+                        "get" if is_map => nat("map.get", obj),
+                        "set" if is_map => nat("map.set", obj),
+                        "add" if !is_map => nat("map.add", obj),
+                        "has" => nat("map.has", obj),
+                        "delete" => nat("map.delete", obj),
+                        "clear" => nat("map.clear", obj),
+                        "forEach" => nat("map.forEach", obj),
+                        "keys" => nat("map.keys", obj),
+                        "values" => nat("map.values", obj),
+                        "entries" => nat("map.entries", obj),
+                        _ => Value::Undef,
+                    });
+                }
                 if o.borrow().iter().any(|(k, _)| k == "__cv") {
                     let m = cv_method(key);
                     if m != "noop" || key == "save" || key == "restore" {
@@ -1941,7 +2162,7 @@ impl Engine {
                 }
                 match key {
                     "length" => Value::Num(s.chars().count() as f64),
-                    "toUpperCase" | "toLowerCase" | "indexOf" | "lastIndexOf" | "includes" | "startsWith" | "endsWith" | "slice" | "substring" | "substr" | "split" | "trim" | "replace" | "replaceAll" | "repeat" | "charAt" | "charCodeAt" | "padStart" | "padEnd" | "concat" | "toString" | "trimStart" | "trimEnd" => {
+                    "toUpperCase" | "toLowerCase" | "indexOf" | "lastIndexOf" | "includes" | "startsWith" | "endsWith" | "slice" | "substring" | "substr" | "split" | "trim" | "replace" | "replaceAll" | "repeat" | "charAt" | "charCodeAt" | "padStart" | "padEnd" | "concat" | "toString" | "trimStart" | "trimEnd" | "match" | "matchAll" | "search" | "at" | "codePointAt" | "localeCompare" => {
                         Value::Native(str_method(key), Box::new(obj.clone()))
                     }
                     _ => Value::Undef,
@@ -2192,6 +2413,7 @@ impl Engine {
             Expr::Call(callee, args) => return self.eval_call(callee, args, env, doc),
             Expr::New(c, args) => return self.eval_new(c, args, env, doc),
             Expr::Class(d) => return self.eval_class(d, env, doc),
+            Expr::Re(p, f) => make_re(p, f),
         })
     }
 
@@ -2449,6 +2671,41 @@ impl Engine {
                             (String::from("has"), Value::Native("usp.has", Box::new(obj))),
                         ])))
                     }
+                    Expr::Id(n) if n == "RegExp" => {
+                        let (src, fl) = match av.first() {
+                            Some(r) if is_re(r) => {
+                                let Value::Obj(o) = r else { unreachable!() };
+                                (own(o, K_RE).map(|v| v.to_string()).unwrap_or_default(), av.get(1).map(|v| v.to_string()).unwrap_or_else(|| own(o, "flags").map(|v| v.to_string()).unwrap_or_default()))
+                            }
+                            Some(v) => (v.to_string(), av.get(1).map(|v| v.to_string()).unwrap_or_default()),
+                            None => (String::from("(?:)"), String::new()),
+                        };
+                        if let Err(e) = crate::regex::Regex::new(&src, &fl) {
+                            return Err(err(&format!("RegExp /{}/: {}", src, e)));
+                        }
+                        make_re(&src, &fl)
+                    }
+                    Expr::Id(n) if n == "Map" || n == "Set" || n == "WeakMap" || n == "WeakSet" => {
+                        let is_map = n.ends_with("Map");
+                        let c = new_coll(is_map);
+                        let init = match av.first() {
+                            Some(Value::Arr(a)) => a.borrow().clone(),
+                            Some(v) => iter_items(v).unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        for x in init {
+                            if is_map {
+                                let (k, v) = match &x {
+                                    Value::Arr(p) => (p.borrow().first().cloned().unwrap_or(Value::Undef), p.borrow().get(1).cloned().unwrap_or(Value::Undef)),
+                                    _ => return Err(err("Map: [kalit, qiymat] juftlari kerak")),
+                                };
+                                self.re_map_native("map.set", &c, &[k, v], doc)?;
+                            } else {
+                                self.re_map_native("map.add", &c, &[x], doc)?;
+                            }
+                        }
+                        c
+                    }
                     Expr::Id(n) if n == "Array" => Value::Arr(Rc::new(RefCell::new(alloc::vec![Value::Undef; av.first().map(|v| v.num() as usize).unwrap_or(0).min(10000)]))),
                     Expr::Id(n) if n == "Object" => Value::Obj(Rc::new(RefCell::new(Vec::new()))),
                     Expr::Id(n) if n == "Error" => {
@@ -2480,7 +2737,10 @@ impl Engine {
                 Expr::Spread(inner) => match self.eval(inner, env, doc)? {
                     Value::Arr(a) => v.extend(a.borrow().iter().cloned()),
                     Value::Str(s) => v.extend(s.chars().map(|c| Value::str(&c.to_string()))),
-                    o => v.push(o),
+                    o => match iter_items(&o) {
+                        Some(items) => v.extend(items),
+                        None => v.push(o),
+                    },
                 },
                 x => v.push(self.eval(x, env, doc)?),
             }
@@ -2490,6 +2750,176 @@ impl Engine {
 
     fn now_unix_ms(&self) -> f64 {
         crate::timer::unix_time() as f64 * 1000.0 + (crate::timer::uptime_ms() % 1000) as f64
+    }
+
+    /// RegExp (test/exec) va Map/Set usullari.
+    #[inline(never)]
+    fn re_map_native(&mut self, name: &str, this: &Value, a: &[Value], doc: &mut Doc) -> R {
+        let arg = |k: usize| a.get(k).cloned().unwrap_or(Value::Undef);
+        if name == "re.test" || name == "re.exec" {
+            let (re, fl) = re_of(this)?;
+            let s: Vec<char> = arg(0).to_string().chars().collect();
+            let sticky = fl.contains('y');
+            let lastidx = fl.contains('g') || sticky;
+            let start = if lastidx { self.get(this, "lastIndex", doc)?.num().max(0.0) as usize } else { 0 };
+            let m = if start > s.len() {
+                None
+            } else if sticky {
+                re.exec_at(&s, start)
+            } else {
+                re.exec(&s, start)
+            };
+            if lastidx {
+                let li = m.as_ref().and_then(|g| g[0]).map(|x| x.1 as f64).unwrap_or(0.0);
+                self.put(this, "lastIndex", Value::Num(li), doc)?;
+            }
+            return Ok(match (name, m) {
+                ("re.test", m) => Value::Bool(m.is_some()),
+                (_, Some(g)) => match_arr(&s, &g),
+                (_, None) => Value::Null,
+            });
+        }
+        let Some((is_map, keys, vals)) = coll_parts(this) else { return Ok(Value::Undef) };
+        let pos = |k: &Value| keys.borrow().iter().position(|x| same_zero(x, k));
+        Ok(match name {
+            "map.get" => pos(&arg(0)).and_then(|i| vals.borrow().get(i).cloned()).unwrap_or(Value::Undef),
+            "map.set" | "map.add" => {
+                let (k, v) = if name == "map.add" { (arg(0), arg(0)) } else { (arg(0), arg(1)) };
+                match pos(&k) {
+                    Some(i) => vals.borrow_mut()[i] = v,
+                    None => {
+                        keys.borrow_mut().push(k);
+                        vals.borrow_mut().push(v);
+                    }
+                }
+                this.clone()
+            }
+            "map.has" => Value::Bool(pos(&arg(0)).is_some()),
+            "map.delete" => match pos(&arg(0)) {
+                Some(i) => {
+                    keys.borrow_mut().remove(i);
+                    vals.borrow_mut().remove(i);
+                    Value::Bool(true)
+                }
+                None => Value::Bool(false),
+            },
+            "map.clear" => {
+                keys.borrow_mut().clear();
+                vals.borrow_mut().clear();
+                Value::Undef
+            }
+            "map.forEach" => {
+                let f = arg(0);
+                let (ks, vs) = (keys.borrow().clone(), vals.borrow().clone());
+                for (k, v) in ks.into_iter().zip(vs) {
+                    self.call(&f, alloc::vec![v, if is_map { k } else { Value::Undef }, this.clone()], Value::Undef, doc)?;
+                }
+                Value::Undef
+            }
+            "map.keys" => Value::Arr(Rc::new(RefCell::new(keys.borrow().clone()))),
+            "map.values" => Value::Arr(Rc::new(RefCell::new(vals.borrow().clone()))),
+            "map.entries" => Value::Arr(Rc::new(RefCell::new(
+                keys.borrow().iter().zip(vals.borrow().iter()).map(|(k, v)| Value::Arr(Rc::new(RefCell::new(alloc::vec![k.clone(), v.clone()])))).collect(),
+            ))),
+            _ => Value::Undef,
+        })
+    }
+
+    /// Satr usullari RegExp yoki almaştiruvçi funksiya bilan.
+    #[inline(never)]
+    fn str_re(&mut self, name: &str, this: &Value, a: &[Value], doc: &mut Doc) -> R {
+        let arg = |k: usize| a.get(k).cloned().unwrap_or(Value::Undef);
+        let text = this.to_string();
+        let s: Vec<char> = text.chars().collect();
+        let pat = arg(0);
+        // satr naqşi: match/search uçun RegExp ga aylanadi, replace uçun — aynan satr
+        let (re, fl) = if is_re(&pat) {
+            re_of(&pat)?
+        } else if name == "str.match" || name == "str.matchAll" || name == "str.search" {
+            let src = if matches!(pat, Value::Undef) { String::from("(?:)") } else { pat.to_string() };
+            (crate::regex::Regex::new(&src, "").map_err(|e| err(&format!("RegExp: {}", e)))?, String::new())
+        } else {
+            let mut esc = String::new();
+            for c in pat.to_string().chars() {
+                if "\\^$.|?*+()[]{}/".contains(c) {
+                    esc.push('\\');
+                }
+                esc.push(c);
+            }
+            let all = if name == "str.replaceAll" { "g" } else { "" };
+            (crate::regex::Regex::new(&esc, all).map_err(|e| err(&format!("RegExp: {}", e)))?, String::from(all))
+        };
+        let global = fl.contains('g');
+        // barça mosliklar (global) yoki birinçisi
+        let mut all = Vec::new();
+        let mut at = 0;
+        while at <= s.len() {
+            let Some(g) = re.exec(&s, at) else { break };
+            let (st, en) = g[0].unwrap_or((at, at));
+            at = if en == st { en + 1 } else { en };
+            all.push(g);
+            if !(global || name == "str.matchAll" || name == "str.split") || all.len() >= 100_000 {
+                break;
+            }
+            let _ = st;
+        }
+        let arr = |v: Vec<Value>| Value::Arr(Rc::new(RefCell::new(v)));
+        Ok(match name {
+            "str.search" => Value::Num(all.first().and_then(|g| g[0]).map(|x| x.0 as f64).unwrap_or(-1.0)),
+            "str.match" if !global => all.first().map(|g| match_arr(&s, g)).unwrap_or(Value::Null),
+            "str.match" => {
+                if all.is_empty() {
+                    Value::Null
+                } else {
+                    arr(all.iter().map(|g| match_arr(&s, &g[..1])).filter_map(|m| if let Value::Arr(x) = m { x.borrow().first().cloned() } else { None }).collect())
+                }
+            }
+            "str.matchAll" => arr(all.iter().map(|g| match_arr(&s, g)).collect()),
+            "str.split" => {
+                let limit = if matches!(arg(1), Value::Undef) { usize::MAX } else { arg(1).num().max(0.0) as usize };
+                let mut out = Vec::new();
+                let mut last = 0;
+                for g in &all {
+                    let (st, en) = g[0].unwrap_or((0, 0));
+                    if en == st && (st == 0 || st >= s.len()) {
+                        continue; // boşida/oxirida böş moslik bölmaydi
+                    }
+                    out.push(Value::str(&s[last..st].iter().collect::<String>()));
+                    for x in &g[1..] {
+                        out.push(x.map(|(a, b)| Value::str(&s[a..b].iter().collect::<String>())).unwrap_or(Value::Undef));
+                    }
+                    last = en;
+                }
+                out.push(Value::str(&s[last.min(s.len())..].iter().collect::<String>()));
+                out.truncate(limit);
+                arr(out)
+            }
+            _ => {
+                // replace / replaceAll
+                let rep = arg(1);
+                let mut out = String::new();
+                let mut last = 0;
+                for g in &all {
+                    let (st, en) = g[0].unwrap_or((0, 0));
+                    out.extend(s[last..st].iter());
+                    match &rep {
+                        Value::Func(..) | Value::Native(..) => {
+                            let mut args: Vec<Value> = match match_arr(&s, g) {
+                                Value::Arr(x) => x.borrow().clone(),
+                                _ => Vec::new(),
+                            };
+                            args.push(Value::Num(st as f64));
+                            args.push(Value::str(&text));
+                            out += &self.call(&rep, args, Value::Undef, doc)?.to_string();
+                        }
+                        r => out += &re_expand(&r.to_string(), &s, g, &re.names),
+                    }
+                    last = en;
+                }
+                out.extend(s[last.min(s.len())..].iter());
+                Value::str(&out)
+            }
+        })
     }
 
     /// put + setter (o.x = v, agar x uçun "set x()" bölsa).
@@ -2842,6 +3272,7 @@ impl Engine {
             "arr.isArray" => Value::Bool(matches!(arg(0), Value::Arr(_))),
             "arr.from" => match arg(0) {
                 Value::Arr(x) => new_arr(x.borrow().clone()),
+                c if coll_parts(&c).is_some() => new_arr(iter_items(&c).unwrap_or_default()),
                 Value::Str(s) => new_arr(s.chars().map(|c| Value::str(&c.to_string())).collect()),
                 Value::Obj(o) => {
                     let n = o.borrow().iter().find(|(k, _)| k == "length").map(|(_, v)| v.num() as usize).unwrap_or(0).min(10000);
@@ -3042,6 +3473,9 @@ impl Engine {
                 Value::Undef
             }
             n if n.starts_with("Math.") => math(n, &a),
+            "str.match" | "str.matchAll" | "str.search" => return self.str_re(name, &this, &a, doc),
+            "str.replace" | "str.replaceAll" | "str.split" if is_re(&arg(0)) || matches!(arg(1), Value::Func(..) | Value::Native(..)) => return self.str_re(name, &this, &a, doc),
+            n if n.starts_with("re.") || n.starts_with("map.") => return self.re_map_native(n, &this, &a, doc),
             n if n.starts_with("str.") => str_call(n, &this, &a),
             n if n.starts_with("date.") => date_call(n, &this),
             n if n.starts_with("arr.") => {
@@ -3658,6 +4092,12 @@ fn str_method(k: &str) -> &'static str {
         "padStart" => "str.padStart",
         "padEnd" => "str.padEnd",
         "concat" => "str.concat",
+        "match" => "str.match",
+        "matchAll" => "str.matchAll",
+        "search" => "str.search",
+        "at" => "str.at",
+        "codePointAt" => "str.charCodeAt",
+        "localeCompare" => "str.localeCompare",
         _ => "any.toString",
     }
 }
@@ -3717,6 +4157,16 @@ fn str_call(n: &str, this: &Value, a: &[Value]) -> Value {
             Value::str(&if n == "str.padStart" { fill + &s } else { s + &fill })
         }
         "str.concat" => Value::str(&(s + &a.iter().map(|v| v.to_string()).collect::<String>())),
+        "str.at" => {
+            let k = na(0);
+            let k = if k < 0.0 { chars.len() as f64 + k } else { k };
+            if k < 0.0 { Value::Undef } else { chars.get(k as usize).map(|c| Value::str(&c.to_string())).unwrap_or(Value::Undef) }
+        }
+        "str.localeCompare" => Value::Num(match s.as_str().cmp(sa(0).as_str()) {
+            core::cmp::Ordering::Less => -1.0,
+            core::cmp::Ordering::Equal => 0.0,
+            core::cmp::Ordering::Greater => 1.0,
+        }),
         _ => Value::str(&s),
     }
 }
@@ -3910,6 +4360,11 @@ pub fn self_test() -> Result<usize, String> {
         ("class P { static k = 3; set v(x) { this._v = x * 10; } get v() { return this._v; } } class Q extends P {} const q = new Q(); q.v = 2; q.v + Q.k + (q instanceof P) + typeof Q + Object.keys(q).length", "24function1"),
         ("class S { constructor() { this.t = 0; } yig(xs) { xs.forEach(x => { this.t += x; }); return this.t; } } new S().yig([1, 2, 3])", "6"),
         ("const o = { _a: 1, get a() { return this._a + 1; }, set a(v) { this._a = v; } }; o.a = 5; o.a + JSON.stringify({...new (class { x = 1; })()})", "6{\"x\":1}"),
+        ("/^\\d{3}-\\d{2}$/.test('998-90') + ':' + 'a1b22c333'.match(/\\d+/g).join(',') + ':' + 'Ali Vali'.replace(/(\\w+) (\\w+)/, '$2 $1')", "true:1,22,333:Vali Ali"),
+        ("'2026-12-04'.split(/-/).map(Number).reduce((a, b) => a + b, 0) + 'x'.repeat(2) + 'a, b,c'.split(/\\s*,\\s*/).length", "2042xx3"),
+        ("'salom dunyo'.replace(/\\b\\w/g, c => c.toUpperCase()) + '|' + 'aXbX'.replaceAll('X', (m, i) => i)", "Salom Dunyo|a1b3"),
+        ("const re = /o/g; let n = 0; while (re.exec('foo boo')) n++; n + '' + 'Zamin'.search(/m/) + [...'a1b2'.matchAll(/[a-z](\\d)/g)].map(m => m[1]).join('') + new RegExp('z+', 'i').test('ZZ')", "4212true"),
+        ("const m = new Map([['a', 1]]); m.set('b', 2).set('a', 3); const st = new Set([1, 2, 2, 3]); st.add(1); let s = ''; for (const [k, v] of m) s += k + v; s + m.size + st.size + st.has(2) + [...st].join('') + m.get('zz')", "a3b223true123undefined"),
         ("async function f(x) { return x * 2; } let r = 0; f(21).then(v => { r = v; }); r", "0"),
         ("async function g() { const a = await Promise.resolve(5); const b = await new Promise(r => r(7)); return a + b; } let z = 0; g().then(v => { z = v; }); z", "0"),
         ("JSON.parse('{\"a\": [1, 2, {\"b\": \"x\"}], \"n\": -3.5}').a[2].b + JSON.parse('[1,2]').length", "x2"),
