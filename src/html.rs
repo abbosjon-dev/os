@@ -35,6 +35,7 @@ pub struct Span {
     pub input: u16, // forma maydoni (Doc::inputs indeksi) yoki NO_EL
     pub fx: u16,    // effektlar: FX_* bitlari
     pub ls: f32,    // letter-spacing (CSS px)
+    pub tsh: Option<(f32, f32, u32)>, // text-shadow: (dx, dy, rang) CSS px
 }
 
 pub const FX_ITALIC: u16 = 1;
@@ -130,6 +131,8 @@ pub struct Block {
     // Ichma-ich konteynerlar: eng yaqin qutidan (bgk) taşqaridagi quti ajdodlar — taşqaridan içkariga
     pub outer: Vec<Cbox>,
     pub z: i16,                  // z-index qatlami (eng yaqin joylaşgan ajdodniki; 0 — oddiy oqim)
+    pub fopt: u8,                // flex konteyner: bit0 — flex-wrap, bit1..2 — align-items (1 — center, 2 — end)
+    pub fit: u8,                 // rasm: object-fit (css::Sty::ofit)
 }
 
 /// Konteyner (quti) xossalari: fon, çegara, padding, kenglik, chekinişlar, soya, alfa, relative siljiş.
@@ -242,13 +245,129 @@ pub struct Doc {
     pub src: String,               // @media bölsa: qayta tahlil uçun HTML manba
     pub extra_css: String,         // … va tashqi CSS
     pub canvases: Vec<crate::canvas::Canvas>, // <canvas> buferlari (src = "canvas:N")
+    pub fx: Vec<ElFx>,  // transform / transition / animation / sticky li elementlar
+    pub kf: Vec<Kf>,    // @keyframes
+}
+
+/// Effekt holati: transform, şaffoflik, rang, fon.
+#[derive(Clone, Copy, PartialEq)]
+pub struct FxV {
+    pub tf: css::Tf,
+    pub op: f32,
+    pub color: Option<u32>,
+    pub bg: Option<u32>,
+}
+
+/// Effektli element: transition (from → to, t0 dan boşlab), animation, position: sticky (top, CSS px).
+#[derive(Clone, Copy)]
+pub struct ElFx {
+    pub el: u16,
+    pub ser: u32,
+    pub ser_end: u32, // avlodlar seriyalari: ser..=ser_end (0 — hali yopilmagan)
+    pub el_end: u16,  // avlod elementlar: el..=el_end
+    pub tr: Option<css::Trans>,
+    pub an: Option<css::Anim>,
+    pub sticky: Option<f32>,
+    pub from: FxV,
+    pub to: FxV,
+    pub t0: u64,
+}
+
+/// @keyframes kadri: joy (0..1) va qiymatlar (berilganlari).
+#[derive(Clone, Copy)]
+pub struct KfFrame {
+    pub at: f32,
+    pub tf: Option<css::Tf>,
+    pub op: Option<f32>,
+    pub color: Option<u32>,
+    pub bg: Option<u32>,
+    pub ease: Option<css::Ease>,
+}
+
+pub struct Kf {
+    pub name: u64,
+    pub frames: Vec<KfFrame>,
+}
+
+/// Animatsiya / transition boşlanişidan beri vaqt uçun soat (ms).
+pub fn now_ms() -> u64 {
+    crate::timer::uptime_ms()
+}
+
+impl FxV {
+    fn of(st: &Sty) -> FxV {
+        FxV { tf: st.tf.unwrap_or(css::Tf::ID), op: st.opacity, color: st.color, bg: st.bg }
+    }
+    /// Ikki holat orasidagi qiymat (t = 0..1); ranglar faqat ikkalasi bölsa aralaşadi.
+    pub fn lerp(a: &FxV, b: &FxV, t: f32) -> FxV {
+        let col = |x: Option<u32>, y: Option<u32>| match (x, y) {
+            (Some(x), Some(y)) => Some(mix_rgb(x, y, t)),
+            _ => if t < 0.5 { x } else { y },
+        };
+        FxV { tf: css::Tf::lerp(&a.tf, &b.tf, t), op: a.op + (b.op - a.op) * t, color: col(a.color, b.color), bg: col(a.bg, b.bg) }
+    }
+}
+
+/// RGB aralaşma: t = 0 — a, 1 — b.
+pub fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |sh: u32| {
+        let (x, y) = ((a >> sh & 255) as f32, (b >> sh & 255) as f32);
+        ((x + (y - x) * t + 0.5) as u32).min(255) << sh
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Qoidalardagi @keyframes larni yig'adi (kadrlar joy böyiça tartiblanadi).
+pub fn collect_keyframes(rules: &[Rule]) -> Vec<Kf> {
+    let mut out: Vec<Kf> = Vec::new();
+    for r in rules.iter().filter(|r| r.sel.is_empty() && r.decls.len() >= 2 && r.decls[0].0 == "@kf") {
+        let name = css::name_hash(&r.decls[0].1);
+        let mut st = Sty::root();
+        st.opacity = f32::NAN;
+        let (mut tf, mut op, mut color, mut bg, mut ease) = (None, None, None, None, None);
+        for (k, v) in &r.decls[2..] {
+            match k.as_str() {
+                "transform" | "translate" | "scale" | "rotate" => {
+                    css::apply(&mut st, k, v, 16.0);
+                    tf = Some(st.tf.unwrap_or(css::Tf::ID));
+                }
+                "opacity" => {
+                    css::apply(&mut st, k, v, 16.0);
+                    op = Some(st.opacity).filter(|o| !o.is_nan());
+                }
+                "color" => color = css::parse_color(v),
+                "background" | "background-color" => {
+                    css::apply(&mut st, "background-color", v, 16.0);
+                    bg = st.bg;
+                }
+                "animation-timing-function" => ease = css::parse_ease(&v.to_ascii_lowercase()),
+                _ => {}
+            }
+        }
+        // Bir xil nomli @keyframes — oxirgisi ustun (yangi nom kelganda eskisi almaşadi)
+        let idx = match out.iter().position(|k| k.name == name) {
+            Some(i) => i,
+            None => {
+                out.push(Kf { name, frames: Vec::new() });
+                out.len() - 1
+            }
+        };
+        for at in r.decls[1].1.split(',').filter_map(|x| x.trim().parse::<f32>().ok()) {
+            out[idx].frames.push(KfFrame { at, tf, op, color, bg, ease });
+        }
+    }
+    for k in out.iter_mut() {
+        k.frames.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(core::cmp::Ordering::Equal));
+    }
+    out
 }
 
 pub const NO_EL: u16 = u16::MAX;
 
 impl Doc {
     pub fn empty() -> Doc {
-        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false) }
+        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new() }
     }
     /// <details> ni oçadi / yopadi.
     pub fn toggle_details(&mut self, d: u16) {
@@ -387,7 +506,7 @@ impl Doc {
                 if new_blocks.is_empty() {
                     let mut b = tmpl.clone();
                     let sp = tmpl.spans.iter().find(|s| !s.br && s.input == NO_EL).cloned().unwrap_or(Span {
-                        text: String::new(), link: None, bold: false, code: false, br: false, color: None, size: tmpl.size, el: base_el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+                        text: String::new(), link: None, bold: false, code: false, br: false, color: None, size: tmpl.size, el: base_el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
                     let lines: Vec<&str> = text.split('\n').collect();
                     b.spans.clear();
                     for (k, l) in lines.iter().enumerate() {
@@ -643,6 +762,32 @@ impl Doc {
         let st = self.style_of(el);
         let e = el as u16;
         let base = Sty::root();
+        // transition / animation: yangi maqsad holat; transition bölsa — joriy holatdan silliq ötiş
+        if let Some(f) = self.fx.iter_mut().find(|f| f.el == e) {
+            let now = now_ms();
+            let to = FxV::of(&st);
+            if to != f.to {
+                f.from = match f.tr {
+                    Some(tr) => {
+                        let t = (now.saturating_sub(f.t0 + tr.delay as u64)) as f32 / tr.dur.max(1) as f32;
+                        if t >= 1.0 { f.to } else { FxV::lerp(&f.from, &f.to, css::ease_at(&tr.ease, t)) }
+                    }
+                    None => to,
+                };
+                f.to = to;
+                f.t0 = now;
+            }
+            f.tr = st.tr;
+            if st.an.map(|a| a.name) != f.an.map(|a| a.name) {
+                f.an = st.an;
+                // yangi animatsiya — boşidan
+                if st.an.is_some() {
+                    f.t0 = now;
+                }
+            } else if let (Some(a), Some(n)) = (f.an.as_mut(), st.an) {
+                a.paused = n.paused;
+            }
+        }
         for bi in 0..self.blocks.len() {
             let whole = self.blocks[bi].el == e;
             if whole {
@@ -1255,6 +1400,7 @@ impl P {
             }
             None => (0, 0, 0, 0.0, 0, 0, None, 0.0, 1, 0.0),
         };
+        let fopt = self.stack.iter().rfind(|o| o.sty.flex == 1 || o.sty.flex == 3).map(|c| c.sty.fwrap as u8 | (c.sty.aitems.min(3) << 1)).unwrap_or(0);
         // Quti: flex konteynerdan içkaridagisi (aks holda butun qator bitta qutiga tuşib qoladi)
         let fk = self.stack.iter().rposition(|o| o.sty.flex == 1 || o.sty.flex == 3).map(|k| k + 1).unwrap_or(0);
         // display: inline-block — eng yaqin flex konteyner içidagi eng taşqi inline-block ajdod
@@ -1319,10 +1465,16 @@ impl P {
         // height / min-height: eng yaqin blok darajasidagi ajdod (qator elementlari uçun e'tiborsiz)
         // (oqimdan taşqari — absolute/fixed/float — element çegarasidan taşqaridagi ajdod balandligi unga tegişli emas)
         let in_flow = self.stack.iter().rposition(|o| o.sty.pos >= 2 || o.sty.float != 0).unwrap_or(0);
-        let (hser, hmin, hfix) = match self.stack[in_flow..].iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| (o.sty.h.is_some() || o.sty.minh.is_some()) && blockish(o)) {
+        let (hser, hmin, hfix) = match self.stack[in_flow..].iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| (o.sty.h.is_some() || o.sty.minh.is_some() || (o.sty.ar > 0.0 && o.sty.maxw.is_some())) && blockish(o)) {
             Some(o) => {
                 let res = |v: Option<(f32, bool)>| v.map(|(x, pc)| if pc { css::viewport().1 * x / 100.0 } else { x }).unwrap_or(0.0);
-                (o.serial, res(o.sty.h).max(res(o.sty.minh)), o.sty.h.is_some())
+                // aspect-ratio: balandlik = kenglik / nisbat (height berilmagan bölsa)
+                let arh = match (o.sty.ar > 0.0 && o.sty.h.is_none(), o.sty.maxw) {
+                    (true, Some((w, false))) => w / o.sty.ar,
+                    (true, Some((w, true))) => (if o.sty.cw > 0.0 { o.sty.cw } else { css::viewport().0 }) * w / 100.0 / o.sty.ar,
+                    _ => 0.0,
+                };
+                (o.serial, res(o.sty.h).max(res(o.sty.minh)).max(arh), o.sty.h.is_some())
             }
             None => (0, 0.0, false),
         };
@@ -1363,7 +1515,7 @@ impl P {
             ibg: ib.0, ibc: ib.1, ibw: ib.2, ibwpx: ib.3, iva: ib.4, ijust: ib.5,
             oser, okind, ow, owpx, oins, pk, aser, rdx, rdy, bdx, bdy, clear: st.clear,
             hser, hmin, hfix, lh: line_factor(&st),
-            ws: st.ws, clip, ellip, op, bop, outer, z,
+            ws: st.ws, clip, ellip, op, bop, outer, z, fopt, fit: 0,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -1390,6 +1542,29 @@ impl P {
             blk.rdy += st.ins[0].unwrap_or(-st.ins[2].unwrap_or(0.0));
         }
         blk.clear = st.clear;
+        // flex / grid konteynerning bevosita bolasi bölgan rasm — öz ustuni (yonma-yon turadi)
+        if blk.flex != 0 && blk.fcol == blk.flex && blk.okind == 0 {
+            self.serial += 1;
+            blk.fcol = self.serial;
+            (blk.fw, blk.fwpx, blk.fgrow) = (st.maxw, st.wpx, st.grow);
+        }
+        if name == "img" {
+            // CSS width / height (px) — atributlardan ustun; aspect-ratio — yetişmaganini töldiradi
+            if let Some((w, false)) = st.maxw {
+                blk.iw = w.clamp(1.0, 8000.0) as u16;
+            }
+            if let Some((h, false)) = st.h {
+                blk.ih = h.clamp(1.0, 8000.0) as u16;
+            }
+            if st.ar > 0.0 {
+                if blk.iw > 0 && blk.ih == 0 {
+                    blk.ih = (blk.iw as f32 / st.ar).clamp(1.0, 8000.0) as u16;
+                } else if blk.ih > 0 && blk.iw == 0 {
+                    blk.iw = (blk.ih as f32 * st.ar).clamp(1.0, 8000.0) as u16;
+                }
+            }
+            blk.fit = st.ofit;
+        }
     }
     /// `<iframe srcdoc>` (yoki yuklangan bir xil manbali `src`): ichki hujjat alohida — öz CSS i
     /// bilan — tahlil qilinadi va ramka-quti içida ota hujjat bloklari orasiga joylanadi.
@@ -1466,7 +1641,7 @@ impl P {
             b.hidden |= tmpl.hidden;
             if tmpl.flex != 0 {
                 // iframe ning özi flex/grid ustunida — ichki flex tekislanadi
-                (b.flex, b.fcol, b.fmode, b.fgap, b.gcols, b.fjust, b.fw, b.fgrow, b.rspan) = (tmpl.flex, tmpl.fcol, tmpl.fmode, tmpl.fgap, tmpl.gcols, tmpl.fjust, tmpl.fw, tmpl.fgrow, tmpl.rspan);
+                (b.flex, b.fcol, b.fmode, b.fgap, b.gcols, b.fjust, b.fw, b.fgrow, b.rspan, b.fopt) = (tmpl.flex, tmpl.fcol, tmpl.fmode, tmpl.fgap, tmpl.gcols, tmpl.fjust, tmpl.fw, tmpl.fgrow, tmpl.rspan, tmpl.fopt);
             } else {
                 (b.flex, b.fcol) = (sh(b.flex), sh(b.fcol));
             }
@@ -1592,7 +1767,7 @@ impl P {
             s = text_transform(&s, st.tt, prev);
         }
         let underline = st.underline.unwrap_or(false) && link.is_some();
-        b.spans.push(Span { text: s, link, bold: st.bold, code, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls });
+        b.spans.push(Span { text: s, link, bold: st.bold, code, br: false, color: st.color, size: st.size, el, button, underline, input, fx, ls: st.ls, tsh: st.tsh });
     }
     /// Forma maydonini ro'yxatga oladi. `el` — tayyor element (yöq bölsa id/onclick dan yaratiladi).
     fn add_input(&mut self, kind: u8, tag: &str, value: String, el: Option<u16>) -> u16 {
@@ -1649,7 +1824,7 @@ impl P {
         let st = self.top();
         let el = self.doc.inputs[idx as usize].el;
         let b = self.cur.as_mut().unwrap();
-        b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: false, input: idx, fx: 0, ls: 0.0 });
+        b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: false, input: idx, fx: 0, ls: 0.0, tsh: None });
     }
     /// Havola matni (media / iframe kartoçkalari uçun).
     /// <audio>/<video> kartoçkasi: video — poster rasmi (bölsa), audio — ijro tugmasi
@@ -1665,7 +1840,7 @@ impl P {
                 blk.src = poster;
                 blk.iw = mw;
                 blk.ih = mh;
-                blk.spans.push(Span { text: alloc::format!("▶ {}", fname), link: link.clone(), bold: false, code: false, br: false, color: None, size: 14.0, el: self.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+                blk.spans.push(Span { text: alloc::format!("▶ {}", fname), link: link.clone(), bold: false, code: false, br: false, color: None, size: 14.0, el: self.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
                 self.doc.blocks.push(blk);
             }
             self.start(Kind::P);
@@ -1686,13 +1861,13 @@ impl P {
         let st = self.top();
         let el = self.el();
         if let Some(b) = self.cur.as_mut() {
-            b.spans.push(Span { text: String::from(text), link, bold: true, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: true, input: NO_EL, fx: 0, ls: 0.0 });
+            b.spans.push(Span { text: String::from(text), link, bold: true, code: false, br: false, color: st.color, size: st.size, el, button: false, underline: true, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
         }
     }
     fn br(&mut self) {
         if let Some(b) = self.cur.as_mut() {
             let size = b.size;
-            b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+            b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
         }
     }
     fn open(&mut self, name: &str, tag: &str) {
@@ -1794,6 +1969,14 @@ impl P {
         } else {
             self.el()
         };
+        // Effektli element: transform / transition / animation / sticky
+        if (st.tf.is_some() || st.tr.is_some() || st.an.is_some() || st.sticky) && self.doc.fx.len() < 4000 && name != "html" && name != "body" {
+            let v = FxV::of(&st);
+            let sticky = if st.sticky { st.ins[0].or(Some(0.0)) } else { None };
+            self.doc.fx.push(ElFx { el, ser: self.serial + 1, ser_end: 0, el_end: el, tr: st.tr, an: st.an, sticky, from: v, to: v, t0: now_ms() });
+            // şaffoflik effektda qöllanadi (animatsiya 0 dan boşlasa ham matn ranglari buzilmaydi)
+            st.opacity = 1.0;
+        }
         if name == "body" || name == "html" {
             if st.bg.is_some() {
                 self.doc.bg = st.bg;
@@ -1911,7 +2094,7 @@ impl P {
             (b.bg, b.bgk, b.pad, b.bw, b.bc, b.radius, b.maxw, b.wpx, b.center) = (None, 0, 0.0, 0.0, None, [0.0; 4], None, 0.0, false);
             (b.grad, b.shadow) = (None, None);
             b.outer = Vec::new();
-            b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+            b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
             self.doc.blocks.push(b);
         }
     }
@@ -1935,19 +2118,33 @@ impl P {
     fn close(&mut self, name: &str) {
         // Böş, lekin height / min-height li blok: joy egallovçi blok (keyingi blok pastga suriladi)
         if let Some(o) = self.stack.iter().rev().find(|o| o.tag == name) {
-            if (o.sty.h.is_some() || o.sty.minh.is_some()) && blockish(o) && o.tag != "body" && o.tag != "html" {
+            if (o.sty.h.is_some() || o.sty.minh.is_some() || (o.sty.ar > 0.0 && o.sty.maxw.is_some())) && blockish(o) && o.tag != "body" && o.tag != "html" {
                 let (nb, el) = (o.nb, o.el);
                 self.flush();
                 let empty = !self.doc.blocks[nb.min(self.doc.blocks.len())..].iter().any(|b| b.el == el || self.doc.within(b.el, el));
                 if empty {
                     let mut b = self.new_block(Kind::P);
-                    b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+                    b.spans.push(Span { text: String::from("\u{2007}"), link: None, bold: false, code: false, br: false, color: None, size: b.size, el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
                     self.doc.blocks.push(b);
                 }
             }
         }
         if let Some(k) = self.stack.iter().rposition(|o| o.tag == name) {
+            self.end_fx(k);
             self.stack.truncate(k);
+        }
+    }
+    /// Steqdan `k` dan yuqoridagilar yopilmoqda: effektli elementlarning avlodlar oralig'i yoziladi.
+    fn end_fx(&mut self, k: usize) {
+        if self.doc.fx.is_empty() {
+            return;
+        }
+        let (ser, el) = (self.serial, (self.doc.elems.len().max(1) - 1) as u16);
+        for o in &self.stack[k.min(self.stack.len())..] {
+            if let Some(f) = self.doc.fx.iter_mut().rev().find(|f| f.ser == o.serial && f.ser_end == 0) {
+                f.ser_end = ser;
+                f.el_end = el;
+            }
         }
     }
 }
@@ -2237,6 +2434,7 @@ fn parse_doc(src: &str, extra_css: &str, depth: u8) -> Doc {
         d.src = String::from(src);
         d.extra_css = String::from(extra_css);
     }
+    d.kf = collect_keyframes(&rules);
     d.rules = rules;
     d
 }
@@ -2320,7 +2518,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     let link = p.stack.iter().rev().find_map(|o| o.link.clone());
-                    blk.spans.push(Span { text: String::from("svg"), link, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+                    blk.spans.push(Span { text: String::from("svg"), link, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
                     p.doc.blocks.push(blk);
                 }
                 p.note_child("svg", t);
@@ -2413,6 +2611,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
             implied_ends(&mut p, &name);
             // Yopilmagan <p>/<li> — yangisi boşlanganda yopamiz
             if (name == "p" || name == "li") && p.stack.last().is_some_and(|o| o.tag == name) {
+                p.end_fx(p.stack.len() - 1);
                 p.stack.pop();
             }
             let void = VOID.contains(&name.as_str()) || t.ends_with('/');
@@ -2584,7 +2783,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     let mut blk = p.new_block(Kind::Img);
                     blk.iw = attr(t, "width").and_then(|v| v.trim().parse().ok()).unwrap_or(300);
                     blk.ih = attr(t, "height").and_then(|v| v.trim().parse().ok()).unwrap_or(150);
-                    blk.spans.push(Span { text: String::from("canvas"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+                    blk.spans.push(Span { text: String::from("canvas"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
                     if p.doc.canvases.len() < 16 {
                         blk.src = alloc::format!("canvas:{}", p.doc.canvases.len());
                         let cv = crate::canvas::Canvas::new(p.el(), blk.iw as usize, blk.ih as usize);
@@ -2639,7 +2838,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         blk.src = src_url;
                         blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                         blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
-                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 });
+                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
                         p.void_pos(&mut blk, "img", t);
                         p.doc.blocks.push(blk);
                     }
@@ -2734,6 +2933,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
         i = next;
     }
     p.flush();
+    p.end_fx(0);
     p.doc.title = String::from(p.doc.title.trim());
     sib_index(&mut p.doc.elems);
     p.doc
@@ -3016,7 +3216,7 @@ pub fn plain(text: &str) -> Doc {
     let mut d = Doc::empty();
     d.blocks.push(Block {
         kind: Kind::Pre,
-        spans: alloc::vec![Span { text: String::from(text), link: None, bold: false, code: true, br: false, color: None, size: 14.0, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0 }],
+        spans: alloc::vec![Span { text: String::from(text), link: None, bold: false, code: true, br: false, color: None, size: 14.0, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None }],
         bg: None,
         align: 0,
         rtl: false,
@@ -3032,7 +3232,7 @@ pub fn plain(text: &str) -> Doc {
         ibg: 0, ibc: 0, ibw: None, ibwpx: 0.0, iva: 0, ijust: 0,
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
-        ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0,
+        ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0, fopt: 0, fit: 0,
     });
     d
 }

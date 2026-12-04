@@ -73,6 +73,352 @@ pub struct Sty {
     // letter-spacing (meros bölib ötadi): harflar orasiga qöşiladigan CSS px (manfiy ham)
     pub ls: f32,
     pub tsp: f32, // jadval kataklari orasi (meros): -1 — standart, 0 — border-collapse, > 0 — border-spacing px
+    // text-shadow (meros bölib ötadi): (dx, dy, rang) — CSS px
+    pub tsh: Option<(f32, f32, u32)>,
+    // Effektlar (meros bölib ötmaydi): transform, transition, animation, position: sticky
+    pub tf: Option<Tf>,
+    pub tr: Option<Trans>,
+    pub an: Option<Anim>,
+    pub sticky: bool,
+    // flex-wrap: wrap va align-items (0 — stretch/start, 1 — center, 2 — end) — meros bölib ötmaydi
+    pub fwrap: bool,
+    pub aitems: u8,
+    // aspect-ratio (en / bo'y; 0 — yöq) va object-fit (0 — fill, 1 — contain, 2 — cover, 3 — none, 4 — scale-down)
+    pub ar: f32,
+    pub ofit: u8,
+}
+
+/// transform: siljiş (px yoki elementning öz ölçamidan foiz), masştab va burilş (gradus).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tf {
+    pub tx: f32,
+    pub ty: f32,
+    pub txp: bool, // tx — foiz
+    pub typ: bool, // ty — foiz
+    pub sx: f32,
+    pub sy: f32,
+    pub rot: f32,
+}
+
+impl Tf {
+    pub const ID: Tf = Tf { tx: 0.0, ty: 0.0, txp: false, typ: false, sx: 1.0, sy: 1.0, rot: 0.0 };
+    /// Ikki transform orasidagi qiymat (t = 0..1).
+    pub fn lerp(a: &Tf, b: &Tf, t: f32) -> Tf {
+        let l = |x: f32, y: f32| x + (y - x) * t;
+        Tf { tx: l(a.tx, b.tx), ty: l(a.ty, b.ty), txp: if t < 0.5 { a.txp } else { b.txp }, typ: if t < 0.5 { a.typ } else { b.typ }, sx: l(a.sx, b.sx), sy: l(a.sy, b.sy), rot: l(a.rot, b.rot) }
+    }
+    pub fn is_id(&self) -> bool {
+        self.tx == 0.0 && self.ty == 0.0 && self.sx == 1.0 && self.sy == 1.0 && self.rot == 0.0
+    }
+}
+
+/// Vaqt funksiyasi: cubic-bezier(x1, y1, x2, y2); steps(n) — `x1 < 0` (x1 = -n).
+pub type Ease = [f32; 4];
+pub const EASE: Ease = [0.25, 0.1, 0.25, 1.0];
+pub const LINEAR: Ease = [0.0, 0.0, 1.0, 1.0];
+
+/// transition: davomiylik va kutiş (ms), vaqt funksiyasi, xossalar (TP_* bitlari).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Trans {
+    pub dur: u32,
+    pub delay: u32,
+    pub ease: Ease,
+    pub props: u8,
+}
+
+pub const TP_TF: u8 = 1;
+pub const TP_OP: u8 = 2;
+pub const TP_COLOR: u8 = 4;
+pub const TP_BG: u8 = 8;
+pub const TP_ALL: u8 = 15;
+
+/// animation: @keyframes nomi (xeş), davomiylik, kutiş (ms), takrorlar (cheksiz — f32::INFINITY),
+/// yönaliş (0 — normal, 1 — reverse, 2 — alternate, 3 — alternate-reverse),
+/// fill-mode (bit0 — backwards, bit1 — forwards), vaqt funksiyasi, pauza.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Anim {
+    pub name: u64,
+    pub dur: u32,
+    pub delay: i32,
+    pub iter: f32,
+    pub dir: u8,
+    pub fill: u8,
+    pub ease: Ease,
+    pub paused: bool,
+}
+
+/// Nom xeşi (FNV-1a) — @keyframes nomini animation bilan solişţiriş uçun.
+pub fn name_hash(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.trim().trim_matches(|c| c == '"' || c == '\'').bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// CSS vaqt: "0.3s", "200ms" → millisekund.
+pub fn parse_time(v: &str) -> Option<f32> {
+    let v = v.trim();
+    if let Some(n) = v.strip_suffix("ms") {
+        return parse_f(n);
+    }
+    if let Some(n) = v.strip_suffix('s') {
+        return parse_f(n).map(|f| f * 1000.0);
+    }
+    None
+}
+
+/// Vaqt funksiyasi nomi yoki cubic-bezier(...) / steps(...).
+pub fn parse_ease(v: &str) -> Option<Ease> {
+    let v = v.trim();
+    Some(match v {
+        "ease" => EASE,
+        "linear" => LINEAR,
+        "ease-in" => [0.42, 0.0, 1.0, 1.0],
+        "ease-out" => [0.0, 0.0, 0.58, 1.0],
+        "ease-in-out" => [0.42, 0.0, 0.58, 1.0],
+        "step-start" => [-1.0, 1.0, 0.0, 0.0],
+        "step-end" => [-1.0, 0.0, 0.0, 0.0],
+        _ => {
+            let (name, args) = v.strip_suffix(')')?.split_once('(')?;
+            let a: Vec<f32> = args.split(',').filter_map(|x| parse_f(x.trim().split_whitespace().next().unwrap_or(""))).collect();
+            match name.trim() {
+                "cubic-bezier" if a.len() == 4 => [a[0].clamp(0.0, 1.0), a[1], a[2].clamp(0.0, 1.0), a[3]],
+                "steps" if !a.is_empty() => {
+                    let start = args.contains("start");
+                    [-(a[0].max(1.0)), if start { 1.0 } else { 0.0 }, 0.0, 0.0]
+                }
+                _ => return None,
+            }
+        }
+    })
+}
+
+/// Vaqt funksiyasini qöllaş: t (0..1) → progress.
+pub fn ease_at(e: &Ease, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if e[0] < 0.0 {
+        let n = -e[0];
+        let k = if e[1] > 0.0 { libm_ceil(t * n) } else { libm_floor(t * n) };
+        return (k / n).clamp(0.0, 1.0);
+    }
+    if *e == LINEAR {
+        return t;
+    }
+    // x(u) = t ni ikkiga böliş usuli bilan yeçamiz, keyin y(u)
+    let bz = |p1: f32, p2: f32, u: f32| 3.0 * (1.0 - u) * (1.0 - u) * u * p1 + 3.0 * (1.0 - u) * u * u * p2 + u * u * u;
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..18 {
+        let m = (lo + hi) * 0.5;
+        if bz(e[0], e[2], m) < t {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    bz(e[1], e[3], (lo + hi) * 0.5)
+}
+
+fn libm_floor(x: f32) -> f32 {
+    let i = x as i64 as f32;
+    if i > x { i - 1.0 } else { i }
+}
+
+fn libm_ceil(x: f32) -> f32 {
+    let f = libm_floor(x);
+    if f < x { f + 1.0 } else { f }
+}
+
+/// transform: "translate(10px, -50%) scale(1.2) rotate(45deg)" (none — None).
+pub fn parse_transform(v: &str, fs: f32) -> Option<Tf> {
+    let low = v.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "none" {
+        return None;
+    }
+    let mut t = Tf::ID;
+    let len = |x: &str| -> Option<(f32, bool)> {
+        let x = x.trim();
+        match x.strip_suffix('%') {
+            Some(p) => parse_f(p).map(|f| (f, true)),
+            None => length(x, fs).map(|f| (f, false)),
+        }
+    };
+    let ang = |x: &str| -> Option<f32> {
+        let x = x.trim();
+        if let Some(n) = x.strip_suffix("deg") {
+            parse_f(n)
+        } else if let Some(n) = x.strip_suffix("grad") {
+            parse_f(n).map(|f| f * 0.9)
+        } else if let Some(n) = x.strip_suffix("rad") {
+            parse_f(n).map(|f| f * 57.29578)
+        } else if let Some(n) = x.strip_suffix("turn") {
+            parse_f(n).map(|f| f * 360.0)
+        } else if x == "0" {
+            Some(0.0)
+        } else {
+            None
+        }
+    };
+    let mut rest = low.as_str();
+    let mut any = false;
+    while let Some(o) = rest.find('(') {
+        let name = rest[..o].trim();
+        let Some(c) = rest[o..].find(')').map(|c| o + c) else { break };
+        let args: Vec<&str> = rest[o + 1..c].split(|ch| ch == ',' || ch == ' ').filter(|x| !x.trim().is_empty()).collect();
+        let a0 = args.first().copied().unwrap_or("0");
+        let a1 = args.get(1).copied();
+        match name {
+            "translate" | "translate3d" => {
+                let (x, xp) = len(a0)?;
+                let (y, yp) = a1.and_then(len).unwrap_or((0.0, false));
+                (t.tx, t.txp, t.ty, t.typ) = (t.tx + x, xp, t.ty + y, yp);
+            }
+            "translatex" => {
+                let (x, xp) = len(a0)?;
+                (t.tx, t.txp) = (t.tx + x, xp);
+            }
+            "translatey" => {
+                let (y, yp) = len(a0)?;
+                (t.ty, t.typ) = (t.ty + y, yp);
+            }
+            "translatez" | "perspective" | "rotatex" | "rotatey" | "skew" | "skewx" | "skewy" | "matrix3d" => {}
+            "scale" | "scale3d" => {
+                let x = parse_f(a0)?;
+                let y = a1.and_then(parse_f).unwrap_or(x);
+                (t.sx, t.sy) = (t.sx * x, t.sy * y);
+            }
+            "scalex" => t.sx *= parse_f(a0)?,
+            "scaley" => t.sy *= parse_f(a0)?,
+            "rotate" | "rotatez" => t.rot += ang(a0)?,
+            "matrix" => {
+                let m: Vec<f32> = args.iter().filter_map(|x| parse_f(x)).collect();
+                if m.len() == 6 {
+                    t.sx *= sqrt_f(m[0] * m[0] + m[1] * m[1]);
+                    t.sy *= sqrt_f(m[2] * m[2] + m[3] * m[3]);
+                    t.tx += m[4];
+                    t.ty += m[5];
+                }
+            }
+            _ => return None,
+        }
+        any = true;
+        rest = &rest[c + 1..];
+    }
+    if any { Some(t) } else { None }
+}
+
+fn sqrt_f(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let mut g = if x > 1.0 { x / 2.0 } else { 1.0 };
+    for _ in 0..12 {
+        g = 0.5 * (g + x / g);
+    }
+    g
+}
+
+/// transition xossasi nomi → TP_* bitlari.
+fn trans_prop(p: &str) -> u8 {
+    match p.trim() {
+        "all" => TP_ALL,
+        "transform" | "translate" | "scale" | "rotate" => TP_TF,
+        "opacity" => TP_OP,
+        "color" => TP_COLOR,
+        "background" | "background-color" => TP_BG,
+        _ => 0,
+    }
+}
+
+/// transition: "transform .3s ease, opacity 200ms" — eng uzun davomiylik umumiy olinadi.
+pub fn parse_transition(v: &str) -> Option<Trans> {
+    let low = v.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "none" {
+        return None;
+    }
+    let mut tr = Trans { dur: 0, delay: 0, ease: EASE, props: 0 };
+    for part in split_top(&low, ',') {
+        let (mut times, mut prop) = (0, TP_ALL);
+        for tok in split_top(part, ' ') {
+            if let Some(ms) = parse_time(tok) {
+                if times == 0 {
+                    tr.dur = tr.dur.max(ms.max(0.0) as u32);
+                } else {
+                    tr.delay = tr.delay.max(ms.max(0.0) as u32);
+                }
+                times += 1;
+            } else if let Some(e) = parse_ease(tok) {
+                tr.ease = e;
+            } else {
+                prop = trans_prop(tok);
+            }
+        }
+        if times > 0 {
+            tr.props |= prop;
+        }
+    }
+    if tr.dur == 0 || tr.props == 0 { None } else { Some(tr) }
+}
+
+/// animation: "spin 2s linear infinite", "fade 1s ease-in 0.5s 2 alternate both".
+pub fn parse_animation(v: &str) -> Option<Anim> {
+    let low = v.trim();
+    let lowl = low.to_ascii_lowercase();
+    if lowl.is_empty() || lowl == "none" {
+        return None;
+    }
+    let first = *split_top(low, ',').first()?;
+    let mut a = Anim { name: 0, dur: 0, delay: 0, iter: 1.0, dir: 0, fill: 0, ease: EASE, paused: false };
+    let mut times = 0;
+    let mut named = false;
+    for tok in split_top(first, ' ') {
+        let t = tok.to_ascii_lowercase();
+        if let Some(ms) = parse_time(&t) {
+            if times == 0 {
+                a.dur = ms.max(0.0) as u32;
+            } else {
+                a.delay = ms as i32;
+            }
+            times += 1;
+        } else if let Some(e) = parse_ease(&t) {
+            a.ease = e;
+        } else if t == "infinite" {
+            a.iter = f32::INFINITY;
+        } else if let Some(n) = parse_f(&t) {
+            a.iter = n.max(0.0);
+        } else {
+            match t.as_str() {
+                "normal" => a.dir = 0,
+                "reverse" => a.dir = 1,
+                "alternate" => a.dir = 2,
+                "alternate-reverse" => a.dir = 3,
+                "forwards" => a.fill = 2,
+                "backwards" => a.fill = 1,
+                "both" => a.fill = 3,
+                "running" => a.paused = false,
+                "paused" => a.paused = true,
+                "none" | "initial" => {}
+                _ if !named => {
+                    a.name = name_hash(tok);
+                    named = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if named { Some(a) } else { None }
+}
+
+/// @keyframes kadri seçiş qiymatlari: "from", "to", "50%", "0%, 100%".
+pub fn keyframe_stops(sel: &str) -> Vec<f32> {
+    sel.split(',')
+        .filter_map(|x| match x.trim().to_ascii_lowercase().as_str() {
+            "from" => Some(0.0),
+            "to" => Some(1.0),
+            p => p.strip_suffix('%').and_then(parse_f).map(|f| (f / 100.0).clamp(0.0, 1.0)),
+        })
+        .collect()
 }
 
 /// list-style-type qiymatlari (`Sty::lst`).
@@ -135,6 +481,7 @@ impl Sty {
             pos: 0, ins: [None; 4], float: 0, clear: 0, grad: None, shadow: None,
             h: None, minh: None, lh: 0.0, tt: 0, ws: 0, ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, cw: 0.0, ib: false, valign: 0, invis: false,
             z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
+            tsh: None, tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -144,6 +491,7 @@ impl Sty {
             flex: 0, gap: 0.0, gcols: 0, justify: 0, grow: 0.0,
             pos: 0, ins: [None; 4], float: 0, clear: 0, grad: None, shadow: None, h: None, minh: None,
             ovf: 0, ellip: false, opacity: 1.0, wpx: 0.0, ib: false, valign: 0, z: None, bbox: false,
+            tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
             ..*self
         }
     }
@@ -832,7 +1180,29 @@ fn parse_block(src: &str, rules: &mut Vec<Rule>, depth: u8) {
                     }
                     let head = &rest_t[1..b];
                     let name: String = head.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
-                    if name == "media" && depth < 4 {
+                    if (name == "supports" || name == "layer" || name == "container" || name == "document") && depth < 4 {
+                        // @supports / @layer / @container: şart rost deb olinadi — içki qoidalar odatdagiday
+                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
+                        parse_block(&rest_t[b + 1..inner_end], rules, depth + 1);
+                    } else if name.ends_with("keyframes") {
+                        // @keyframes nom { from {…} 50% {…} to {…} } — tanlagiçsiz qoidalar:
+                        // decls[0] = ("@kf", nom), decls[1] = ("@at", "0,0.5"), keyin xossalar
+                        let kname = head[name.len()..].trim();
+                        let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
+                        let mut body = &rest_t[b + 1..inner_end];
+                        let mut n = 0;
+                        while let Some(ob) = body.find('{') {
+                            let Some(cb) = body[ob..].find('}').map(|j| ob + j) else { break };
+                            let at = keyframe_stops(&body[..ob]);
+                            let mut decls = alloc::vec![(String::from("@kf"), String::from(kname)), (String::from("@at"), at.iter().map(|f| alloc::format!("{}", f)).collect::<Vec<_>>().join(","))];
+                            decls.extend(parse_decls(&body[ob + 1..cb]));
+                            if !at.is_empty() && n < 64 {
+                                rules.push(Rule { sel: Vec::new(), decls, media: Vec::new(), ua: false });
+                                n += 1;
+                            }
+                            body = &body[cb + 1..];
+                        }
+                    } else if name == "media" && depth < 4 {
                         let cond = parse_media(&head[name.len()..]);
                         let inner_end = if end > b + 1 && rest_t.as_bytes()[end - 1] == b'}' { end - 1 } else { end };
                         let first = rules.len();
@@ -1662,8 +2032,9 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
             }
         }
         "position" => {
+            s.sticky = low.trim().ends_with("sticky");
             s.pos = match low.as_str() {
-                "relative" | "sticky" => 1,
+                "relative" => 1,
                 "absolute" => 2,
                 "fixed" => 3,
                 _ => 0,
@@ -1756,6 +2127,111 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         "text-decoration" | "text-decoration-line" => {
             s.underline = Some(low.contains("underline"));
             s.strike = low.contains("line-through");
+        }
+        "text-shadow" => {
+            s.tsh = parse_shadow(&low).map(|sh| (sh.dx, sh.dy, sh.color));
+        }
+        "transform" => s.tf = parse_transform(&low, s.size),
+        "translate" | "scale" | "rotate" => {
+            // Alohida xossalar (CSS Transforms 2): "translate: 10px 20px", "scale: 1.2", "rotate: 45deg"
+            if low.trim() == "none" {
+                s.tf = None;
+            } else {
+                let args = low.split_whitespace().collect::<Vec<_>>().join(",");
+                if let Some(t) = parse_transform(&alloc::format!("{}({})", prop, args), s.size) {
+                    let mut c = s.tf.unwrap_or(Tf::ID);
+                    match prop {
+                        "translate" => (c.tx, c.ty, c.txp, c.typ) = (t.tx, t.ty, t.txp, t.typ),
+                        "scale" => (c.sx, c.sy) = (t.sx, t.sy),
+                        _ => c.rot = t.rot,
+                    }
+                    s.tf = Some(c);
+                }
+            }
+        }
+        "transition" => s.tr = parse_transition(&low),
+        "transition-duration" | "transition-delay" | "transition-timing-function" | "transition-property" => {
+            let mut t = s.tr.unwrap_or(Trans { dur: 0, delay: 0, ease: EASE, props: TP_ALL });
+            let first = low.split(',').next().unwrap_or("").trim();
+            match prop {
+                "transition-duration" => t.dur = parse_time(first).unwrap_or(0.0).max(0.0) as u32,
+                "transition-delay" => t.delay = parse_time(first).unwrap_or(0.0).max(0.0) as u32,
+                "transition-timing-function" => t.ease = parse_ease(first).unwrap_or(EASE),
+                _ => t.props = low.split(',').map(trans_prop).fold(0, |a, b| a | b),
+            }
+            s.tr = Some(t);
+        }
+        "animation" => s.an = parse_animation(val),
+        "animation-name" | "animation-duration" | "animation-delay" | "animation-iteration-count" | "animation-direction" | "animation-fill-mode" | "animation-timing-function" | "animation-play-state" => {
+            let first = low.split(',').next().unwrap_or("").trim();
+            if prop == "animation-name" && (first == "none" || first.is_empty()) {
+                s.an = None;
+                return;
+            }
+            let mut a = s.an.unwrap_or(Anim { name: 0, dur: 0, delay: 0, iter: 1.0, dir: 0, fill: 0, ease: EASE, paused: false });
+            match prop {
+                "animation-name" => a.name = name_hash(val.split(',').next().unwrap_or("")),
+                "animation-duration" => a.dur = parse_time(first).unwrap_or(0.0).max(0.0) as u32,
+                "animation-delay" => a.delay = parse_time(first).unwrap_or(0.0) as i32,
+                "animation-iteration-count" => a.iter = if first == "infinite" { f32::INFINITY } else { parse_f(first).unwrap_or(1.0).max(0.0) },
+                "animation-direction" => {
+                    a.dir = match first {
+                        "reverse" => 1,
+                        "alternate" => 2,
+                        "alternate-reverse" => 3,
+                        _ => 0,
+                    }
+                }
+                "animation-fill-mode" => {
+                    a.fill = match first {
+                        "forwards" => 2,
+                        "backwards" => 1,
+                        "both" => 3,
+                        _ => 0,
+                    }
+                }
+                "animation-play-state" => a.paused = first == "paused",
+                _ => a.ease = parse_ease(first).unwrap_or(EASE),
+            }
+            s.an = Some(a);
+        }
+        "flex-wrap" => s.fwrap = low.trim().starts_with("wrap"),
+        "flex-flow" => {
+            for t in low.split_whitespace() {
+                match t {
+                    "row" | "row-reverse" if s.flex == 2 => s.flex = 1,
+                    "column" | "column-reverse" if s.flex == 1 => s.flex = 2,
+                    "wrap" | "wrap-reverse" => s.fwrap = true,
+                    "nowrap" => s.fwrap = false,
+                    _ => {}
+                }
+            }
+        }
+        "align-items" | "place-items" => {
+            s.aitems = match low.split_whitespace().next().unwrap_or("") {
+                "center" => 1,
+                "flex-end" | "end" | "self-end" => 2,
+                _ => 0,
+            }
+        }
+        "aspect-ratio" => {
+            let v = low.trim().trim_start_matches("auto").trim();
+            s.ar = match v.split_once('/') {
+                Some((a, b)) => match (parse_f(a.trim()), parse_f(b.trim())) {
+                    (Some(a), Some(b)) if a > 0.0 && b > 0.0 => a / b,
+                    _ => 0.0,
+                },
+                None => parse_f(v).filter(|f| *f > 0.0).unwrap_or(0.0),
+            };
+        }
+        "object-fit" => {
+            s.ofit = match low.trim() {
+                "contain" => 1,
+                "cover" => 2,
+                "none" => 3,
+                "scale-down" => 4,
+                _ => 0,
+            }
         }
         _ => {}
     }

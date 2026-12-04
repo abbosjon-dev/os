@@ -222,8 +222,8 @@ Quyidagi jadval — hozirgi holat (har versiyada yangilanadi).
 | Soha | Qo'llanadi | Hali yo'q |
 |---|---|---|
 | **HTML** | Barcha HTML5 teglari (shu jumladan `dialog`, `ruby/rt/rp`, `bdo/bdi`, `output`, `hgroup`, `search`, `datalist`, `track/param`) va eskirganlari (`center`, `font`, `marquee`, `nobr`, `xmp/listing/plaintext`, `frameset/frame`, `acronym`, `strike`, `tt`, `dir`), maxsus elementlar (`<my-widget>`), ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar, `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1. **"Iflos" HTML**: HTML5 nazarda tutilgan yopilishlar (`<td>`, `<tr>`, `<li>`, `<dt>/<dd>`, `<p>`, sarlavhalar, `<a>`), noto'g'ri ichma-ichlik, matndagi `<`, atribut ichidagi `>`, katta harfli teglar, qo'shtirnoqsiz atributlar, nuqta-vergulsiz `&amp`, BOM | `<video>` ijrosi (faqat poster), `<template>` mazmuni, shadow DOM, `marquee` harakati |
-| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, `:hover`, `::before/::after`, `@media`, `@import` | `:focus` holati, `:has()`, `@container`, `@layer` |
-| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, **`border-collapse`, `border-spacing`** | `transform`, `transition`, `animation`, `@font-face` (veb shriftlar), `flex-wrap`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, `position: sticky` (relative kabi) |
+| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, `:hover`, `::before/::after`, `@media`, `@import`, **`@supports`, `@layer`, `@container`** (ichidagi qoidalar qo'llanadi), **`@keyframes`** | `:focus` holati, `:has()`, `@container` shartlari |
+| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/**sticky**), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, **`transform`** (translate/scale/rotate/matrix, alohida `translate/scale/rotate`), **`transition`**, **`animation`** (+ `@keyframes`, `cubic-bezier`, `steps`, `alternate`, `forwards`), **`flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`** | `@font-face` (veb shriftlar yuklanmaydi), matn burilishi (`rotate` faqat qutilarga), `skew`, 3D transformlar, `filter`, `clip-path` |
 | **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await` | generatorlar (`function*`, `yield`), `Symbol`/iteratorlar protokoli, yorliqli `break`, `Proxy`, `BigInt`, modullar (`import/export`) |
 | **JS kutubxonasi** | `Array` (map/filter/reduce/sort/find/…/`Array.from`), `String` (jumladan `match/matchAll/replace/split` RegExp bilan, `at`, `padStart`), **`RegExp`** (o'z dvigatelimiz), **`Map/Set`**, `Math`, `Date`, `JSON`, `Promise` (`then`, `async/await`), `URLSearchParams`, `encodeURIComponent` | `Intl`, `WeakRef`, typed arrays, `structuredClone` |
 | **DOM va Web API** | `getElementById/querySelector(All)`, `textContent/innerHTML/innerText` (jadval qismlari ham), `style.*`, `classList`, `createElement/appendChild`, `onclick/addEventListener`, `setTimeout/setInterval`, `fetch` (GET/POST), `localStorage`, `console`, `alert`, `<canvas>` 2D | `XMLHttpRequest`, `requestAnimationFrame`, klaviatura hodisalari (`keydown`), `removeChild`, `dataset`, WebSocket |
@@ -235,6 +235,29 @@ qiymat bilan solishtiriladi (14/14). Shu sahifani yozishda ikkita brauzer xatosi
 `border-collapse: collapse` e'tiborsiz qolardi (kataklar orasida bo'shliq).
 
 ![JS ES6+ sinovi: zamin://js2](docs/web-js2.png)
+
+### Brauzer: CSS3 — transform, animation, transition, flex-wrap (`zamin://css3`)
+
+| transform, `text-shadow`, `@keyframes`, `position: sticky` | `flex-wrap`, `align-items`, `aspect-ratio`, `object-fit` |
+|---|---|
+| ![CSS3 effektlar](docs/web-css3.png) | ![CSS3 joylashuv](docs/web-css3b.png) |
+
+CSS bir bosqichda to'ldirildi:
+- **`transform`**: `translate(X/Y)` (px yoki elementning o'z o'lchamidan %), `scale(X/Y)`, `rotate`
+  (`deg/rad/turn/grad`), `matrix()`; alohida `translate:`/`scale:`/`rotate:` xossalari. Joylashuvdan
+  keyin qo'llanadi (qo'shnilar surilmaydi, xuddi brauzerlardagidek); burilgan quti ko'pburchak bo'lib chiziladi.
+- **`@keyframes` + `animation`**: `from/to/%` kadrlari, `opacity`, `transform`, `color`, `background`;
+  davomiylik, kutish, takrorlar (`infinite`), `alternate/reverse`, `forwards/backwards/both`,
+  `paused`, kadr ichida `animation-timing-function`. Vaqt funksiyalari: `ease`, `linear`, `ease-in/out`,
+  `cubic-bezier()`, `steps()`. Animatsiya bor sahifa ~30 kadr/s qayta chiziladi, bo'lmasa — chizilmaydi.
+- **`transition`**: `:hover` yoki `classList` o'zgarganda transform, opacity, rang va fon joriy
+  holatdan yangisiga silliq o'tadi (yarim yo'lda qaytsa — o'sha joydan).
+- **`position: sticky`**: ko'rish maydoni tepasiga yopishadi, ota element chegarasidan chiqmaydi.
+- **`flex-wrap`/`flex-flow`**: bolalar o'z kengligida, sig'maganlari keyingi qatorga; **`align-items`**
+  (`center`, `flex-end`); flex ichidagi `<img>` ham alohida ustun.
+- **`aspect-ratio`** (bloklar va rasmlar), **`object-fit`** (`fill/contain/cover/none/scale-down`),
+  **`text-shadow`**, `@supports`/`@layer`/`@container` (ichki qoidalar), `@font-face` xatosiz o'tkaziladi.
+- Yuklanishda `[ok] CSS3` self-testi (21 holat): tahlil, kadrlar orasidagi qiymat, wrap, markazlash, nisbat.
 
 ### Brauzer: HTML bardoshi va kamdan-kam teglar (`zamin://html2`)
 
@@ -2023,7 +2046,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.39**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.40**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2177,5 +2200,9 @@ bosqiç (etap) yakunlanganda kötariladi.
   "iflos" HTMLga bardosh (matndagi `<`, atributdagi `>`, BOM, `&amp` nuqta-vergulsiz, maxsus
   elementlar), qolgan teglar (`dialog`, `ruby`, `bdo`, `xmp/plaintext`, `frameset`, `marquee`, `nobr`…);
   `zamin://html2` sahifasi, 59 holatli `[ok] HTML bardoshi` self-testi.
+- 0.0.40 — **CSS3 bir bosqichda**: `transform` (translate/scale/rotate/matrix), `@keyframes` +
+  `animation`, `transition` (hover/classList), vaqt funksiyalari (`cubic-bezier`, `steps`),
+  `position: sticky`, `flex-wrap`/`flex-flow`, `align-items`, `aspect-ratio`, `object-fit`,
+  `text-shadow`, `@supports/@layer/@container`; `zamin://css3` sahifasi, 21 holatli `[ok] CSS3` self-testi.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.

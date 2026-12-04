@@ -9857,6 +9857,8 @@ struct WItem {
     clip: Option<(usize, usize, usize, usize)>, // overflow: hidden — qirqiş sohasi (sahifa px)
     z: i16,    // z-index qatlami (çiziş tartibi; 0 — oddiy oqim)
     ls: i16,   // letter-spacing (ekran px; har belgidan keyin)
+    tsh: Option<(i16, i16, Color)>, // text-shadow (ekran px)
+    ioff: (i16, i16), // rasm: çiziş siljişi (object-fit: cover — çap / yuqori çetdan taşqari qismi)
 }
 
 /// Fonda yuklaş navbati: (raqam, manzil, olindimi, natija).
@@ -10044,7 +10046,7 @@ localStorage.setItem("tashrif", String(k));
 document.cookie = "til=uz; path=/";
 document.getElementById("xotira").textContent = "localStorage: bu sahifa " + k + "-marta oçildi · cookie: " + document.cookie;
 </script>"##,
-        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.39", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
+        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.40", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
         "zamin://forma" => r##"<title>Formalar va fetch()</title>
 <style>
 body { background: #0f1724; color: #dbe3ee; }
@@ -10457,6 +10459,7 @@ a[href$=".pdf"]{color:#dc2626}
 <li><a href="zamin://veb">Flex, grid, jadval, async/await sinovi</a></li>
 <li><a href="zamin://html">Barça HTML elementlari sinovi</a></li>
 <li><a href="zamin://html2">HTML bardoşi: yopilmagan teglar, ruby, dialog, xmp, frameset</a></li>
+<li><a href="zamin://css3">CSS3: transform, animation, transition, flex-wrap, aspect-ratio, object-fit</a></li>
 <li><a href="zamin://joylasuv">CSS position va float sinovi</a></li>
 <li><a href="zamin://ramka">iframe: ichki hujjatlar sinovi</a></li>
 <li><a href="zamin://matn">text-align, dir=rtl, height, line-height va text-transform sinovi</a></li>
@@ -10528,6 +10531,65 @@ document.write("<p>Bu qator <b>document.write</b> bilan qöşildi. Sana: " + new
 console.log("Sinov sahifasi:", s.length, "ta Fibonaçi soni");
 </script>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
+        "zamin://css3" => r##"<title>CSS3: transform, animation, transition</title>
+<style>
+body{background:#f5f5f7;color:#1d1d1f}
+h1{color:#0a58ca;text-shadow:2px 2px #b8c7e0}
+.izoh{color:#6e6e73;font-size:14px}
+.yopish{position:sticky;top:0;background:#1d1d1f;color:#ffffff;padding:6px 10px;z-index:5}
+.qator{display:flex;gap:24px;align-items:center;padding:8px 0}
+.k{background:#0a58ca;color:#ffffff;padding:10px;border-radius:8px;width:110px}
+.sur{transform:translate(12px,8px)}
+.kat{transform:scale(1.2);background:#34c759}
+.bur{transform:rotate(12deg);background:#ff9f0a}
+.wrap{display:flex;flex-wrap:wrap;gap:10px;background:#e4e7ec;padding:10px;border-radius:8px}
+.wrap div{width:230px;background:#ffffff;border:1px solid #c7ccd6;padding:8px;border-radius:6px}
+.mark{display:flex;align-items:center;gap:12px;background:#e8f0fe;padding:8px;border-radius:8px}
+.baland{height:90px;background:#5e5ce6;width:80px;color:#ffffff;padding:6px}
+.nisbat{aspect-ratio:16/9;width:240px;background:linear-gradient(90deg,#0a58ca,#64d2ff);color:#ffffff;padding:8px;border-radius:8px}
+.rasm{display:flex;gap:16px}
+.rasm img{width:100px;height:100px;border:1px solid #888888;background:#ffffff}
+.puls{animation:puls 2s ease-in-out infinite;background:#ff375f;color:#ffffff;padding:10px;width:220px;border-radius:10px}
+@keyframes puls{0%{opacity:1}50%{opacity:.25}100%{opacity:1}}
+.yur{animation:yur 3s linear infinite alternate;background:#5e5ce6;color:#ffffff;padding:10px;width:160px;border-radius:10px}
+@keyframes yur{from{transform:translateX(0)}to{transform:translateX(260px)}}
+.aylan{width:48px;height:48px;background:#30d158;animation:aylan 1.6s linear infinite;margin:12px}
+@keyframes aylan{to{transform:rotate(360deg)}}
+.rang{animation:rang 4s infinite;padding:10px;color:#ffffff;width:240px;border-radius:10px;background:#ff3b30}
+@keyframes rang{0%{background:#ff3b30}33%{background:#ff9f0a}66%{background:#34c759}100%{background:#ff3b30}}
+.tugma{transition:transform .3s ease,background-color .3s;background:#0a58ca;color:#ffffff;padding:10px 16px;border-radius:8px;width:200px}
+.tugma:hover{transform:scale(1.12);background:#ff9f0a}
+@supports (display:grid){.qollab{color:#1f8f3a;font-weight:bold}}
+@font-face{font-family:Bezak;src:url(bezak.woff2)}
+</style>
+<div class="yopish">position: sticky — sahifa aylantirilganda tepada qoladi</div>
+<h1>CSS3: effektlar va joylaşuv</h1>
+<p class="izoh">transform, @keyframes animatsiyalari, transition, flex-wrap, align-items, aspect-ratio, object-fit, text-shadow, @supports.</p>
+<p class="qollab">@supports (display: grid) — şart bajarildi, bu qator yaşil va qalin.</p>
+<h2>transform</h2>
+<div class="qator"><div class="k">Oddiy</div><div class="k sur">translate</div><div class="k kat">scale(1.2)</div><div class="k bur">rotate(12°)</div></div>
+<h2>@keyframes animatsiyalari</h2>
+<div class="puls">opacity: miltillaş (puls)</div>
+<p></p>
+<div class="yur">translateX: yuriş</div>
+<div class="aylan"></div>
+<div class="rang">background: rang almaşişi</div>
+<h2>transition (siçqonçani olib boring)</h2>
+<div class="tugma">Ustiga olib boring</div>
+<h2>flex-wrap: wrap</h2>
+<div class="wrap"><div>Birinçi</div><div>Ikkinçi</div><div>Uçinçi</div><div>Törtinçi</div><div>Beşinçi</div><div>Oltinçi</div></div>
+<h2>align-items: center</h2>
+<div class="mark"><div class="baland">Baland</div><div>Örtada tekislangan matn</div></div>
+<h2>aspect-ratio va object-fit</h2>
+<div class="nisbat">aspect-ratio: 16 / 9</div>
+<div class="rasm">
+<img style="object-fit:fill" alt="fill" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40' viewBox='0 0 80 40'%3E%3Crect width='80' height='40' fill='%230a58ca'/%3E%3Ccircle cx='40' cy='20' r='16' fill='%23ffcc00'/%3E%3C/svg%3E">
+<img style="object-fit:contain" alt="contain" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40' viewBox='0 0 80 40'%3E%3Crect width='80' height='40' fill='%230a58ca'/%3E%3Ccircle cx='40' cy='20' r='16' fill='%23ffcc00'/%3E%3C/svg%3E">
+<img style="object-fit:cover" alt="cover" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40' viewBox='0 0 80 40'%3E%3Crect width='80' height='40' fill='%230a58ca'/%3E%3Ccircle cx='40' cy='20' r='16' fill='%23ffcc00'/%3E%3C/svg%3E">
+</div>
+<p class="izoh">Çapdan: fill (çözilgan), contain (butun rasm), cover (qirqilgan).</p>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>
+"##,
         "zamin://html2" => r##"<title>HTML bardoşi va kamdan-kam teglar</title>
 <style>
 body{background:#f5f5f7;color:#1d1d1f}
@@ -11215,10 +11277,18 @@ fn web_go_ex(win: &mut Window, url: &str, push: bool, post: Option<String>) {
 }
 
 /// GUI sikli: tayyor yuklaşlar va JS taymerlari. Özgariş bölsa — true.
+/// CSS animatsiyalari uçun oxirgi qayta çiziş vaqti (ms).
+static WEB_ANIM_T: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 fn web_poll(windows: &mut [Window]) -> bool {
     let mut changed = false;
     let now = crate::timer::uptime_ms();
     for win in windows.iter_mut().filter(|w| w.kind == Kind::Browser) {
+        // CSS animation / transition: ~30 kadr/s qayta çiziş (faqat davom etayotgan bölsa)
+        if !win.hidden && win.web.as_ref().is_some_and(|w| w.loading.is_none()) && now.wrapping_sub(WEB_ANIM_T.load(Ordering::Relaxed)) >= 33 && win.web.as_ref().is_some_and(|w| web_animating(w)) {
+            WEB_ANIM_T.store(now, Ordering::Relaxed);
+            changed = true;
+        }
         // Nofaol tablarda tugagan yuklaşlar
         for t in win.web_tabs.iter_mut() {
             if let Some(id) = t.loading {
@@ -11360,10 +11430,218 @@ struct Deco {
     clip: Option<(usize, usize, usize, usize)>, // overflow: hidden — qirqiş sohasi
     alpha: u8,                                  // opacity (255 — şaffof emas)
     z: i16,                                     // z-index qatlami
+    ser: u32,                                   // konteyner elementi seriyasi (0 — yöq): effektlar uçun
+    rot: f32,                                   // transform: rotate (gradus) — to'ldirilgan quti burilib çiziladi
 }
 
 fn dfill(x: usize, y: usize, w: usize, h: usize, c: Color) -> Deco {
-    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0 }
+    Deco { x, y, w, h, fill: Some(c), radius: [0.0; 4], bw: 0, bc: 0, grad: None, shadow: None, clip: None, alpha: 255, z: 0, ser: 0, rot: 0.0 }
+}
+
+/// Animatsiya kadrlari orasidagi qiymat: `get` berilgan kadrlar (yöq bölsa — `base` 0% / 100% da).
+fn kf_sample<T: Copy>(frames: &[crate::html::KfFrame], p: f32, get: impl Fn(&crate::html::KfFrame) -> Option<T>, base: T, lerp: impl Fn(&T, &T, f32) -> T, ease: &crate::css::Ease) -> T {
+    let mut a = (0.0f32, base, *ease);
+    let mut b: Option<(f32, T)> = None;
+    for f in frames {
+        if let Some(v) = get(f) {
+            if f.at <= p {
+                a = (f.at, v, f.ease.unwrap_or(*ease));
+            } else {
+                b = Some((f.at, v));
+                break;
+            }
+        }
+    }
+    let (bt, bv) = b.unwrap_or((1.0, base));
+    if bt <= a.0 {
+        return a.1;
+    }
+    lerp(&a.1, &bv, crate::css::ease_at(&a.2, (p - a.0) / (bt - a.0)))
+}
+
+/// Animatsiya holati `t` ms da (boşlanişdan): qiymat (yöq — ta'sirsiz) va hali davom etyaptimi.
+fn anim_at(an: &crate::css::Anim, kf: &crate::html::Kf, t: i64, base: &crate::html::FxV) -> (Option<crate::html::FxV>, bool) {
+    use crate::html::FxV;
+    if an.dur == 0 || kf.frames.is_empty() {
+        return (None, false);
+    }
+    let t = if an.paused { an.delay.max(0) as i64 } else { t } - an.delay as i64;
+    let d = an.dur as f32;
+    let (iter, frac, running) = if t < 0 {
+        if an.fill & 1 == 0 {
+            return (None, true);
+        }
+        (0.0, 0.0, true)
+    } else {
+        let tf = t as f32;
+        let total = an.iter * d;
+        if an.iter.is_finite() && tf >= total {
+            if an.fill & 2 == 0 {
+                return (None, false);
+            }
+            let it = if an.iter <= 0.0 { 0.0 } else { let f = an.iter - (an.iter as i64 as f32); if f == 0.0 { an.iter - 1.0 } else { an.iter as i64 as f32 } };
+            let fr = if an.iter <= 0.0 { 0.0 } else { let f = an.iter - (an.iter as i64 as f32); if f == 0.0 { 1.0 } else { f } };
+            (it, fr, false)
+        } else {
+            let it = (tf / d) as i64 as f32;
+            (it, (tf - it * d) / d, true)
+        }
+    };
+    let odd = (iter as i64) % 2 == 1;
+    let rev = match an.dir {
+        1 => true,
+        2 => odd,
+        3 => !odd,
+        _ => false,
+    };
+    let p = if rev { 1.0 - frac } else { frac };
+    let fr = &kf.frames;
+    let col = |x: &Option<u32>, y: &Option<u32>, t: f32| match (x, y) {
+        (Some(x), Some(y)) => Some(crate::html::mix_rgb(*x, *y, t)),
+        _ => if t < 0.5 { *x } else { *y },
+    };
+    let v = FxV {
+        tf: kf_sample(fr, p, |f| f.tf, base.tf, |a, b, t| crate::css::Tf::lerp(a, b, t), &an.ease),
+        op: kf_sample(fr, p, |f| f.op, base.op, |a, b, t| a + (b - a) * t, &an.ease),
+        color: kf_sample(fr, p, |f| f.color.map(Some), base.color, col, &an.ease),
+        bg: kf_sample(fr, p, |f| f.bg.map(Some), base.bg, col, &an.ease),
+    };
+    (Some(v), running)
+}
+
+/// Effektli elementning joriy holati: (qiymat, animatsiya / transition davom etyaptimi).
+fn fx_state(web: &Web, f: &crate::html::ElFx, now: u64) -> (crate::html::FxV, bool) {
+    let mut v = f.to;
+    let mut active = false;
+    if let Some(tr) = f.tr {
+        let el = now.saturating_sub(f.t0) as f32 - tr.delay as f32;
+        let t = el / tr.dur.max(1) as f32;
+        if t < 1.0 && f.from != f.to {
+            v = crate::html::FxV::lerp(&f.from, &f.to, crate::css::ease_at(&tr.ease, t.max(0.0)));
+            active = true;
+        }
+    }
+    if let Some(an) = f.an {
+        if let Some(kf) = web.doc.kf.iter().find(|k| k.name == an.name) {
+            let (av, run) = anim_at(&an, kf, now as i64 - f.t0 as i64, &v);
+            if let Some(av) = av {
+                v = av;
+            }
+            active |= run && !an.paused;
+        }
+    }
+    (v, active)
+}
+
+/// Sahifada hozir davom etayotgan animatsiya / transition bormi (qayta çiziş kerakmi).
+fn web_animating(web: &Web) -> bool {
+    if web.doc.fx.is_empty() {
+        return false;
+    }
+    let now = crate::html::now_ms();
+    web.doc.fx.iter().any(|f| (f.tr.is_some() || f.an.is_some()) && fx_state(web, f, now).1)
+}
+
+/// CSS effektlari joylaşuvdan keyin: transform (siljiş / masştab / burilş — quti fonlari),
+/// @keyframes animatsiyasi va transition (şaffoflik, rang, fon, transform), position: sticky.
+fn apply_fx(web: &Web, items: &mut [WItem], deco: &mut [Deco], page_bg: Color) {
+    let doc = &web.doc;
+    if doc.fx.is_empty() {
+        return;
+    }
+    let k = (small() * 11 / 10) as f32 / 16.0;
+    let now = crate::html::now_ms();
+    for f in &doc.fx {
+        let (v, _) = fx_state(web, f, now);
+        let el_end = if f.ser_end == 0 { u16::MAX - 1 } else { f.el_end };
+        let ser_end = if f.ser_end == 0 { u32::MAX } else { f.ser_end };
+        let in_it = |it: &WItem| it.el != NO_EL && it.el >= f.el && it.el <= el_end;
+        let in_d = |d: &Deco| d.ser != 0 && d.ser >= f.ser && d.ser <= ser_end;
+        // Rang va fon (animatsiya / transition paytida) — elementning özi
+        if v.color != f.to.color {
+            if let Some(c) = v.color {
+                for it in items.iter_mut().filter(|it| it.el == f.el && it.img.is_none()) {
+                    it.col = c;
+                }
+            }
+        }
+        if v.bg != f.to.bg {
+            for d in deco.iter_mut().filter(|d| d.ser == f.ser) {
+                d.fill = v.bg;
+            }
+        }
+        // Şaffoflik: matn sahifa foni bilan aralaşadi, qutilar alfasi kamayadi
+        if v.op < 0.999 {
+            let a = (v.op.clamp(0.0, 1.0) * 256.0) as u32;
+            for it in items.iter_mut().filter(|it| in_it(it)) {
+                it.col = mix(page_bg, it.col, a);
+                if let Some(t) = it.tsh.as_mut() {
+                    t.2 = mix(page_bg, t.2, a);
+                }
+                if v.op < 0.02 {
+                    it.text.clear();
+                    it.img = None;
+                }
+            }
+            for d in deco.iter_mut().filter(|d| in_d(d)) {
+                d.alpha = ((d.alpha as u32 * a) / 256) as u8;
+            }
+        }
+        // Transform: element qutisi (avlodlar çegarasi) markazi atrofida
+        let t = v.tf;
+        let sticky = f.sticky;
+        if t.is_id() && sticky.is_none() {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        for it in items.iter().filter(|it| in_it(it)) {
+            (x0, y0, x1, y1) = (x0.min(it.x), y0.min(it.y), x1.max(it.x + it.w), y1.max(it.y + it.h));
+        }
+        for d in deco.iter().filter(|d| in_d(d)) {
+            (x0, y0, x1, y1) = (x0.min(d.x), y0.min(d.y), x1.max(d.x + d.w), y1.max(d.y + d.h));
+        }
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let (bw, bh) = ((x1 - x0) as f32, (y1 - y0) as f32);
+        let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let tx = if t.txp { t.tx * bw / 100.0 } else { t.tx * k };
+        let ty = if t.typ { t.ty * bh / 100.0 } else { t.ty * k };
+        // position: sticky — kö'riş maydoni tepasiga yopişadi (ota element çegarasidan çiqmaydi)
+        let mut sdy = 0.0f32;
+        if let Some(top) = sticky {
+            let par = doc.elems.get(f.el as usize).map(|e| e.parent).unwrap_or(NO_EL);
+            let pbot = items.iter().filter(|it| par == NO_EL || doc.within(it.el, par)).map(|it| it.y + it.h).max().unwrap_or(y1);
+            let want = web.scroll as f32 + top * k - y0 as f32;
+            if want > 0.0 {
+                sdy = want.min(pbot.saturating_sub(y1) as f32).max(0.0);
+            }
+        }
+        let map = |x: usize, y: usize, w: usize, h: usize| -> (usize, usize, usize, usize) {
+            let nx = cx + (x as f32 - cx) * t.sx + tx;
+            let ny = cy + (y as f32 - cy) * t.sy + ty + sdy;
+            (nx.max(0.0) as usize, ny.max(0.0) as usize, (w as f32 * t.sx).max(0.0) as usize, (h as f32 * t.sy).max(0.0) as usize)
+        };
+        for it in items.iter_mut().filter(|it| in_it(it)) {
+            (it.x, it.y, it.w, it.h) = map(it.x, it.y, it.w, it.h);
+            if t.sy != 1.0 {
+                it.px = ((it.px as f32 * t.sy) as usize).max(1);
+            }
+            if sdy > 0.0 {
+                it.z = it.z.max(1);
+            }
+        }
+        for d in deco.iter_mut().filter(|d| in_d(d)) {
+            (d.x, d.y, d.w, d.h) = map(d.x, d.y, d.w, d.h);
+            d.rot += t.rot;
+            if t.sx != 1.0 {
+                d.radius = d.radius.map(|r| if r > 0.0 { r * t.sx } else { r });
+            }
+            if sdy > 0.0 {
+                d.z = d.z.max(1);
+            }
+        }
+    }
 }
 
 /// Sahifa joylaşuvi: elementlar, bezaklar va toʻliq balandlik.
@@ -11409,7 +11687,85 @@ fn web_layout(web: &Web, width: usize) -> (Vec<WItem>, Vec<Deco>, usize) {
     });
     // absolute elementlar ham sahifa balandligiga kiradi (qirqilganlari — qirqiş sohasi böyiça)
     let y = items.iter().map(|i| i.y + i.clip.map_or(i.h, |c| (c.1 + c.3).saturating_sub(i.y).min(i.h))).fold(y, usize::max);
+    // CSS effektlari (transform / animation / transition / sticky) — sahifa balandligiga ta'sir qilmaydi
+    apply_fx(web, &mut items, &mut deco, web_palette(&web.doc).0);
     (items, deco, y + u)
+}
+
+/// CSS3 effektlari va joylaşuvi: transform / transition / animation tahlili, @keyframes,
+/// flex-wrap, align-items, aspect-ratio, text-shadow, kadrlar orasidagi qiymat.
+pub fn self_test_css3() -> Result<usize, String> {
+    use crate::css;
+    let mut n = 0;
+    let mut ok = |c: bool, m: &str| -> Result<(), String> {
+        n += 1;
+        if c { Ok(()) } else { Err(String::from(m)) }
+    };
+    let t = css::parse_transform("translate(10px, -50%) scale(1.5)", 16.0).ok_or("transform tahlili")?;
+    ok(t.tx == 10.0 && t.ty == -50.0 && t.typ && !t.txp && t.sx == 1.5 && t.sy == 1.5, "translate + scale")?;
+    let r = css::parse_transform("rotate(0.25turn) translateY(4px)", 16.0).ok_or("rotate")?;
+    ok((r.rot - 90.0).abs() < 0.01 && r.ty == 4.0, "rotate turn")?;
+    ok(css::parse_transform("none", 16.0).is_none(), "transform: none")?;
+    let tr = css::parse_transition("transform .3s ease-in, opacity 200ms").ok_or("transition")?;
+    ok(tr.dur == 300 && tr.props == css::TP_TF | css::TP_OP, "transition xossalari")?;
+    let an = css::parse_animation("spin 2s linear 0.5s infinite alternate both").ok_or("animation")?;
+    ok(an.dur == 2000 && an.delay == 500 && an.iter.is_infinite() && an.dir == 2 && an.fill == 3 && an.name == css::name_hash("spin") && an.ease == css::LINEAR, "animation qisqa yozuvi")?;
+    ok((css::ease_at(&css::LINEAR, 0.5) - 0.5).abs() < 1e-4, "linear")?;
+    let e = css::parse_ease("ease-in-out").ok_or("ease-in-out")?;
+    ok((css::ease_at(&e, 0.5) - 0.5).abs() < 0.01 && css::ease_at(&e, 0.2) < 0.2, "ease-in-out egri çizig'i")?;
+    let st = css::parse_ease("steps(4)").ok_or("steps")?;
+    ok((css::ease_at(&st, 0.3) - 0.25).abs() < 1e-4, "steps(4)")?;
+    // @keyframes va effektli elementlar
+    let d = crate::html::parse("<style>@keyframes puls{0%{opacity:1}50%{opacity:.3}to{opacity:1}} .p{animation:puls 2s infinite} .s{transform:translateX(20px)} @supports (display:grid){.g{color:#ff0000}}</style><div class=p id=p>A</div><div class=s id=s>B</div><p class=g id=g>C</p>");
+    let kf = d.kf.iter().find(|k| k.name == css::name_hash("puls")).ok_or("@keyframes puls yöq")?;
+    ok(kf.frames.len() == 3 && kf.frames[1].at == 0.5 && kf.frames[1].op == Some(0.3), "@keyframes kadrlari")?;
+    ok(d.fx.len() == 2, "effektli elementlar soni")?;
+    let pe = d.find_id("p").ok_or("p")? as u16;
+    let f = d.fx.iter().find(|f| f.el == pe).ok_or("p effekti")?;
+    let base = f.to;
+    let (v, run) = anim_at(&f.an.ok_or("p anim")?, kf, 1000, &base);
+    ok(run && v.is_some_and(|v| (v.op - 0.3).abs() < 0.02), "animatsiya yarmida opacity .3")?;
+    let (v2, _) = anim_at(&f.an.unwrap(), kf, 500, &base);
+    ok(v2.is_some_and(|v| v.op < 0.95 && v.op > 0.3), "çorakda oraliq qiymat")?;
+    let gs = d.blocks.iter().find(|b| b.el == d.find_id("g").unwrap_or(0) as u16).and_then(|b| b.spans.first()).and_then(|s| s.color);
+    ok(gs == Some(0xff0000), "@supports içidagi qoida")?;
+    // transform: translateX(20px) — matn öngga siljiydi
+    let (its, _) = layout_probe_rects(d, 640);
+    let k = (small() * 11 / 10) as f32 / 16.0;
+    let se = crate::html::parse("<div id=s>B</div>");
+    let (its0, _) = layout_probe_rects(se, 640);
+    let xa = its.iter().find(|i| i.5.starts_with('B')).map(|i| i.1).ok_or("B")?;
+    let xb = its0.iter().find(|i| i.5.starts_with('B')).map(|i| i.1).ok_or("B0")?;
+    ok(((xa as f32 - xb as f32) - 20.0 * k).abs() <= 2.0, "translateX siljişi")?;
+    // flex-wrap: 5 ta 200px quti 640px da bir nečta qatorga
+    let box5 = "<div class=c>1</div><div class=c>2</div><div class=c>3</div><div class=c>4</div><div class=c>5</div>";
+    let ys = |wrap: bool| -> Vec<usize> {
+        let src = alloc::format!("<style>.w{{display:flex;{}gap:8px}} .c{{width:200px;background:#eee}}</style><div class=w>{}</div>", if wrap { "flex-wrap:wrap;" } else { "" }, box5);
+        let (its, _) = layout_probe_rects(crate::html::parse(&src), 640);
+        ["1", "2", "3", "4", "5"].iter().filter_map(|t| its.iter().find(|i| i.5.trim() == *t).map(|i| i.2)).collect()
+    };
+    let (yw, yn) = (ys(true), ys(false));
+    ok(yw.len() == 5 && yn.len() == 5, "flex bolalari")?;
+    ok(yn.iter().all(|y| *y == yn[0]), "nowrap — bitta qator")?;
+    ok(yw[0] == yw[1] && yw[4] > yw[0], "wrap — keyingi qatorga ötadi")?;
+    // align-items: center — past element baland qöşnisi örtasida
+    let src = "<style>.r{display:flex;align-items:center} .t{height:120px;background:#ccc} </style><div class=r><div class=t>Baland</div><div>Past</div></div>";
+    let (its, _) = layout_probe_rects(crate::html::parse(src), 640);
+    let yt = its.iter().find(|i| i.5.starts_with("Baland")).map(|i| i.2).ok_or("Baland")?;
+    let yp = its.iter().find(|i| i.5.starts_with("Past")).map(|i| i.2).ok_or("Past")?;
+    ok(yp > yt + (30.0 * k) as usize, "align-items: center")?;
+    // aspect-ratio: 200px × 2/1 → balandlik ~100px
+    let src = "<div style=\"width:200px;aspect-ratio:2/1;background:#08f\">A</div><p>Keyin</p>";
+    let (its, dec) = layout_probe_rects(crate::html::parse(src), 640);
+    let bx = dec.iter().find(|d| d.4 == Some(0x0088ff)).ok_or("aspect quti")?;
+    // (content-box: nisbat kontent sohasiga, padding ustiga qöşiladi)
+    ok(bx.3 as f32 >= 100.0 * k - 3.0 && (bx.3 as f32) <= 100.0 * k + 24.0 * k, &alloc::format!("aspect-ratio balandligi {} (kutilgan ~{})", bx.3, 100.0 * k))?;
+    ok(its.iter().any(|i| i.5.starts_with("Keyin") && i.2 >= bx.1 + bx.3), "keyingi blok qutidan pastda")?;
+    // text-shadow — span maydoni
+    let d = crate::html::parse("<h1 style=\"text-shadow: 2px 3px #808080\">S</h1>");
+    let sp = d.blocks.iter().flat_map(|b| b.spans.iter()).find(|s| s.text == "S").ok_or("S")?;
+    ok(sp.tsh == Some((2.0, 3.0, 0x808080)), "text-shadow")?;
+    Ok(n)
 }
 
 /// Sinov uçun: hujjatni `width` kenglikda joylaştiradi — (element, y, h) ro'yxati va umumiy balandlik.
@@ -11809,15 +12165,58 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let gap = if b.fgap > 0.0 { lpx(b.fgap) } else if b.fgap < 0.0 { 0 } else { u / 2 };
             let row_gap = if b.fgap < 0.0 { 0 } else if b.fgap > 0.0 { gap } else { u / 4 };
             y += row_gap;
-            for row in cols.chunks(per_row) {
+            // flex-wrap: wrap — bolalar öz (belgilangan yoki tabiiy) kengligida, sig'maganlari keyingi qatorga
+            let wrap = b.fopt & 1 != 0 && b.fmode == 1;
+            let natural: Vec<usize> = if wrap {
+                cols.iter()
+                    .map(|c| match c.1[0].fw {
+                        Some((v, true)) => pcw(full, v, c.1[0].fwpx).min(full),
+                        Some((v, false)) => lpx(v).min(full),
+                        None => {
+                            let (mut ti, mut td, mut ta): (Vec<WItem>, Vec<Deco>, _) = (Vec::new(), Vec::new(), anc.clone());
+                            lay(web, &c.1, 0, full, 0, b.flex, &mut ti, &mut td, &mut ta);
+                            let r = td.iter().filter(|d| d.h > 0 || d.fill.is_some()).map(|d| d.x + d.w).fold(items_right(&ti), usize::max);
+                            r.clamp(u * 2, full)
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut rows: Vec<core::ops::Range<usize>> = Vec::new();
+            if wrap {
+                let (mut s0, mut acc) = (0, 0);
+                for (k, w) in natural.iter().enumerate() {
+                    let need = if k == s0 { *w } else { acc + gap + w };
+                    if k > s0 && need > full {
+                        rows.push(s0..k);
+                        s0 = k;
+                        acc = *w;
+                    } else {
+                        acc = need;
+                    }
+                }
+                rows.push(s0..cols.len());
+            } else {
+                let mut k = 0;
+                while k < cols.len() {
+                    rows.push(k..(k + per_row).min(cols.len()));
+                    k += per_row;
+                }
+            }
+            for rr in rows {
+                let row = &cols[rr.clone()];
                 let n = row.len();
                 let avail = full.saturating_sub(gap * (n.saturating_sub(1)));
                 // Kengliklar: belgilanganlari (px / %) — qolgani teng (yoki flex-grow ulushida)
                 let fixed: Vec<Option<usize>> = row
                     .iter()
-                    .map(|c| match c.1[0].fw {
+                    .enumerate()
+                    .map(|(k, c)| match c.1[0].fw {
                         Some((v, true)) if b.fmode != 3 => Some(pcw(full, v, c.1[0].fwpx).min(avail)),
                         Some((v, false)) if b.fmode != 3 => Some(lpx(v).min(avail)),
+                        // wrap: o'smaydigan bola — tabiiy kengligida
+                        _ if wrap && c.1[0].fgrow <= 0.0 => Some(natural[rr.start + k].min(avail)),
                         _ => None,
                     })
                     .collect();
@@ -11836,16 +12235,34 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 };
                 let mut bottom = y;
                 let mut rs_new: Vec<(usize, u8)> = Vec::new();
+                let mut spans: Vec<(usize, usize, usize, usize, usize)> = Vec::new(); // align-items uçun
                 for (c, w) in row.iter().zip(widths.iter()) {
                     let d0 = deco.len();
+                    let i0 = items.len();
                     // dir="rtl": ustunlar (flex / grid / jadval kataklari) öngdan çapga
                     let cx = if b.rtl { (page_pad * 2 + full).saturating_sub(x + w) } else { x };
                     let yy = lay(web, &c.1, cx, *w, y, b.flex, items, deco, anc);
+                    spans.push((i0, items.len(), d0, deco.len(), yy));
                     bottom = bottom.max(yy);
                     if c.1[0].rspan > 1 && deco.len() > d0 {
                         rs_new.push((d0, c.1[0].rspan - 1));
                     }
                     x += w + gap + step_extra;
+                }
+                // align-items: center / flex-end — past bölaklar qator balandligida suriladi
+                let al = (b.fopt >> 1) & 3;
+                if al != 0 && b.fmode == 1 {
+                    for &(i0, i1, d0, d1, yy) in &spans {
+                        let dy = if al == 1 { (bottom - yy) / 2 } else { bottom - yy };
+                        if dy > 0 {
+                            for it in items[i0..i1].iter_mut() {
+                                it.y += dy;
+                            }
+                            for d in deco[d0..d1].iter_mut() {
+                                d.y += dy;
+                            }
+                        }
+                    }
                 }
                 // Yuqoridan kelayotgan rowspan kataklari shu qator pastigaça çoziladi
                 for (di, left) in rs_pend.iter_mut() {
@@ -11894,7 +12311,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let inset = padp + bwp;
             y += lpx(c.mt);
             let shadow = c.shadow.map(|s| (spx(s.dx) as i32, spx(s.dy) as i32, lpx(s.blur), spx(s.spread) as i32, s.color, s.alpha));
-            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op, z: 0 });
+            deco.push(Deco { x: cx, y, w: cw, h: 0, fill: c.bg, radius: c.radius.map(|r| if r < 0.0 { r } else { r * k }), bw: bwp, bc: c.bc.unwrap_or(0x808080), grad: c.grad, shadow, clip: None, alpha: c.op, z: 0, ser: c.ser, rot: 0.0 });
             if c.dx != 0.0 || c.dy != 0.0 {
                 box_shifts.push((deco.len() - 1, spx(c.dx), spx(c.dy)));
             }
@@ -12084,7 +12501,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 };
                 items.push(WItem {
                     x, y, w, h, text: String::new(), col: text_col, px: small(), mono: false, link: b.spans.first().and_then(|s| s.link.clone()),
-                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
+                    el: b.el, button: false, underline: false, img: Some(CANVAS_IMG + n), input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0) });
                 y += h + if last_in_box { 0 } else { gap_bot };
                 close_box(&mut y, deco, &mut open_box);
                 continue;
@@ -12116,11 +12533,35 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             if found.is_none() {
                 deco.push(dfill(x, y, w, h, if dark { 0x232a38 } else { 0xe4e7ec }));
             }
+            // object-fit: rasm qutiga (w × h) nisbati saqlangan holda joylanadi, kerak bölsa qirqiladi
+            let (mut ix, mut iy, mut iw, mut ih, mut iclip, mut ioff) = (x, y, w, h, None, (0i16, 0i16));
+            if let (Some(i), true) = (found, b.fit != 0 && b.iw > 0 && b.ih > 0) {
+                let im = &web.images[i].1;
+                                let (fw, fh) = (im.w.max(1) as f32, im.h.max(1) as f32);
+                let (nw, nh) = (fw, fh); // tabiiy ölçam (ekran px)
+                let (sc_c, sc_v) = ((w as f32 / fw).min(h as f32 / fh), (w as f32 / fw).max(h as f32 / fh));
+                let scale = match b.fit {
+                    1 => sc_c,
+                    2 => sc_v,
+                    3 => nw / fw,
+                    _ => sc_c.min(nw / fw).min(nh / fh),
+                };
+                let (dw, dh) = (((fw * scale) as usize).max(1), ((fh * scale) as usize).max(1));
+                // çap çetdan çiqsa — element çegarasida, çiziş siljişi (ioff) bilan
+                let ox = (w as isize - dw as isize) / 2;
+                ix = (x as isize + ox).max(x as isize).max(0) as usize;
+                ioff.0 = ox.min(0) as i16;
+                iy = (y as isize + (h as isize - dh as isize) / 2).max(0) as usize;
+                (iw, ih) = (dw, dh);
+                if dw > w || dh > h {
+                    iclip = Some((x, y, w, h));
+                }
+            }
             items.push(WItem {
-                x, y, w, h,
+                x: ix, y: iy, w: iw, h: ih,
                 text: if found.is_some() { String::new() } else { alloc::format!("[rasm] {}", alt) },
                 col: mix(text_col, page_bg, 110),
-                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
+                px: small(), mono: false, link, el: b.el, button: false, underline: false, img: found, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: iclip, z: 0, ls: 0, tsh: None, ioff });
             y += h + if last_in_box { 0 } else { gap_bot };
             close_box(&mut y, deco, &mut open_box);
             continue;
@@ -12134,7 +12575,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             let open = doc.details.get(b.det as usize).copied().unwrap_or(false);
             let t = String::from(if open { "▼" } else { "▶" });
             let tw = gfx::text_width(&t, base_px);
-            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0 });
+            items.push(WItem { x: if rtl { xr.saturating_sub(tw) } else { x0 }, y, w: tw + u / 2, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: b.det, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0) });
         }
         let x0 = if b.summary && !rtl { x0 + base_px + u / 3 } else { x0 };
         let xr = if b.summary && rtl { xr.saturating_sub(base_px + u / 3) } else { xr };
@@ -12151,11 +12592,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     _ => "▪",
                 });
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 60), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0) });
             } else {
                 let t = if b.mark.is_empty() { alloc::format!("{}.", n) } else { b.mark.clone() };
                 let tw = gfx::text_width(&t, base_px);
-                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 70), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
+                items.push(WItem { x: mark_x(tw), y, w: tw, h: base_px, text: t, col: mix(bcol, page_bg, 70), px: base_px, mono: false, link: None, el: NO_EL, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0) });
             }
         }
         if b.kind == HK::Pre {
@@ -12172,7 +12613,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     2 => (xr - x0).saturating_sub(w),
                     _ => 0,
                 };
-                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
+                items.push(WItem { x: x0 + off, y: yy, w, h: base_px, text: String::from(l), col: b.color.unwrap_or(if dark { 0xd7e3c8 } else { 0x24292f }), px: base_px, mono: true, link: None, el: b.el, button: false, underline: false, img: None, input: NO_EL, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0) });
                 yy += lhm;
             }
             y += h + if last_in_box { 0 } else { gap_bot };
@@ -12266,7 +12707,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                     starts.push(line_start);
                 }
                 line_h = line_h.max(hh + u / 2);
-                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0 });
+                items.push(WItem { x, y, w: ww, h: hh, text: String::new(), col: bcol, px: spx, mono: false, link: None, el: s.el, button: false, underline: false, img: None, input: s.input, fx: 0, bold: false, det: NO_EL, clip: None, z: 0, ls: 0, tsh: None, ioff: (0, 0) });
                 x += ww + u / 3;
                 continue;
             }
@@ -12317,7 +12758,7 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 // Tayanç çiziq (baseline) böyiça tekislaş: kiçik matn pastga suriladi
                 let off = base_px.saturating_sub(spx) * 4 / 5;
                 let yo = lead + if s.fx & crate::html::FX_SUP != 0 { y.saturating_sub(spx / 6) } else if s.fx & crate::html::FX_SUB != 0 { y + base_px * 2 / 5 } else { y + off };
-                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp });
+                items.push(WItem { x, y: yo, w: ww, h: spx, text: String::from(word), col: c, px: spx, mono: s.code, link: s.link.clone(), el: s.el, button: s.button, underline: s.link.is_some() && s.underline, img: None, input: s.input, fx: s.fx, bold: s.bold, det: if b.summary { b.det } else { NO_EL }, clip: None, z: 0, ls: lsp, tsh: s.tsh.map(|(dx, dy, c)| (spx_ls(dx, k), spx_ls(dy, k), c)), ioff: (0, 0) });
                 x += ww;
             }
         }
@@ -12483,6 +12924,41 @@ fn draw_browser(win: &Window) {
                     let ey = py0 as i32 + d.y as i32 - sc as i32;
                     gfx::box_shadow(dx as i32, ey, d.w, d.h, r, sx, sy, blur, spread, c, a as u32 * al / 255);
                 }
+                // transform: rotate — quti burilgan köpburçak bölib (to'ldiriş va çegara çiziqlari)
+                let rot = d.rot % 360.0;
+                if rot.abs() > 0.01 {
+                    use crate::image::vector::{cos, sin};
+                    let a = rot * 0.017453292;
+                    let (ca, sa) = (cos(a), sin(a));
+                    let (ccx, ccy) = ((px0 + d.x) as f32 + d.w as f32 / 2.0, py0 as f32 + d.y as f32 - sc as f32 + d.h as f32 / 2.0);
+                    let (hw, hh) = (d.w as f32 / 2.0, d.h as f32 / 2.0);
+                    let rr = (crate::css::radius_px(d.radius, d.w, d.h)[0][0] as f32).min(hw.min(hh));
+                    // yumaloq burçaklar: har burçakda yoy nuqtalari
+                    let mut pts: Vec<(f32, f32)> = Vec::new();
+                    let corners = [(hw - rr, -hh + rr, -90.0f32), (hw - rr, hh - rr, 0.0), (-hw + rr, hh - rr, 90.0), (-hw + rr, -hh + rr, 180.0)];
+                    for (ox, oy, a0) in corners {
+                        let steps = if rr > 1.0 { 6 } else { 1 };
+                        for k in 0..steps {
+                            let t = (a0 + 90.0 * k as f32 / (steps.max(2) - 1) as f32) * 0.017453292;
+                            let (px, py) = (ox + rr * cos(t), oy + rr * sin(t));
+                            pts.push((ccx + px * ca - py * sa, ccy + px * sa + py * ca));
+                        }
+                    }
+                    let c = d.grad.filter(|g| g.n >= 2).map(|g| g.stops[0].0).or(d.fill);
+                    if let Some(c) = c {
+                        gfx::fill_poly(&pts, fade(c));
+                    }
+                    if d.bw > 0 {
+                        for k in 0..pts.len() {
+                            let (p0, p1) = (pts[k], pts[(k + 1) % pts.len()]);
+                            seg(p0.0, p0.1, p1.0, p1.1, d.bw as f32, fade(d.bc));
+                        }
+                    }
+                    if d.clip.is_some() {
+                        clip_on(None);
+                    }
+                    continue;
+                }
                 let mut stops = [(0u32, 0u16); crate::css::GRAD_MAX];
                 let fill = match (d.grad.as_ref().filter(|g| g.n >= 2), d.fill) {
                     (Some(g), _) => {
@@ -12532,6 +13008,7 @@ fn draw_browser(win: &Window) {
             }
             if let Some(i) = it.img {
                 let im = &web.images[i].1;
+                let x = (x as isize + it.ioff.0 as isize).max(0) as usize;
                 if it.y >= sc {
                     gfx::blit_scaled(x, y, it.w, it.h, im.w, im.h, &im.px);
                 } else {
@@ -12657,7 +13134,8 @@ fn draw_browser(win: &Window) {
                 gfx::round_outline(x, y.saturating_sub(2), tw, px + 5, 3, 1, if light { 0xb8bec9 } else { 0x4a5568 });
             }
             let col = if it.fx & FX_MARK != 0 && light { 0x1d1d1f } else { col };
-            let draw_one = |dx: usize| {
+            let draw_c = |dx: usize, ox: isize, oy: isize, col: Color| {
+                let (tx, y) = ((tx as isize + ox).max(0) as usize, (y as isize + oy).max(0) as usize);
                 if it.ls != 0 {
                     // letter-spacing: belgima-belgi
                     let mut cx = (tx + dx) as isize;
@@ -12672,6 +13150,13 @@ fn draw_browser(win: &Window) {
                 } else {
                     gfx::draw_text(tx + dx, y, &it.text, col, px);
                 }
+            };
+            // text-shadow: avval soya (siljigan, öz rangida), keyin matnning özi
+            let draw_one = |dx: usize| {
+                if let Some((sx, sy, sc)) = it.tsh {
+                    draw_c(dx, sx as isize, sy as isize, sc);
+                }
+                draw_c(dx, 0, 0, col);
             };
             if it.fx & FX_ITALIC != 0 {
                 // Kursiv: matn gorizontal tasmalarga bölinib, yuqorisi öngga suriladi (qiyalik)

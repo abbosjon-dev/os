@@ -592,6 +592,34 @@
       "title": "Bosqich yakuni: versiya 0.0.38",
       "detail": "verify.sh full, README, Cargo.toml, malumot.json.",
       "status": "done"
+    },
+    {
+      "id": "T77",
+      "batch": 13,
+      "title": "HTML to'liq: nazarda tutilgan yopilishlar, iflos HTML, qolgan teglar",
+      "detail": "zamin://html2, [ok] HTML bardoshi (59), versiya 0.0.39.",
+      "status": "done"
+    },
+    {
+      "id": "T78",
+      "batch": 14,
+      "title": "CSS3: transform, @keyframes animation, transition, sticky",
+      "detail": "apply_fx joylaşuvdan keyin; ~30 kadr/s qayta çiziş.",
+      "status": "done"
+    },
+    {
+      "id": "T79",
+      "batch": 14,
+      "title": "CSS joylaşuv: flex-wrap, align-items, aspect-ratio, object-fit, text-shadow",
+      "detail": "zamin://css3, [ok] CSS3 (21).",
+      "status": "done"
+    },
+    {
+      "id": "T80",
+      "batch": 14,
+      "title": "Bosqich yakuni: versiya 0.0.40",
+      "detail": "verify.sh full, README moslik jadvali, Cargo.toml, malumot.json.",
+      "status": "in_progress"
     }
   ],
   "batch": 12,
