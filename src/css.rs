@@ -98,6 +98,8 @@ pub struct Sty {
     pub creset: Option<(u64, i32)>, // counter-reset: (nom xeşi, qiymat)
     pub cinc: Option<(u64, i32)>,   // counter-increment: (nom xeşi, qadam)
     pub gspan: u8,           // grid-column: span N (0 — 1; 255 — butun qator)
+    pub wb: bool,            // word-break: break-all / overflow-wrap: anywhere (meros)
+    pub lsin: bool,          // list-style-position: inside (meros)
 }
 
 /// Quti qöşimçalari (meros bölib ötmaydi).
@@ -109,10 +111,16 @@ pub struct BoxX {
     pub bgimg: Option<BgImg>,
     pub bsty: u8,          // border-style: 0 — solid, 1 — dashed, 2 — dotted
     pub hot: bool,         // :hover / :focus holatida fon yoki çegara oladi — quti oldindan oçiladi
+    pub minw: f32,         // min-width (CSS px)
+    pub maxh: Option<f32>, // max-height (CSS px); -webkit-line-clamp ham şu orqali
+    pub lclamp: u8,        // -webkit-line-clamp: qatorlar soni
+    pub ccount: u8,        // column-count (0/1 — yöq)
+    pub cgap: f32,         // column-gap (CSS px, ustunlar uçun)
+    pub rspan: u8,         // grid-row: span N
 }
 
 impl BoxX {
-    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false };
+    pub const NONE: BoxX = BoxX { padv: None, ml: 0.0, mr: 0.0, bgimg: None, bsty: 0, hot: false, minw: 0.0, maxh: None, lclamp: 0, ccount: 0, cgap: 0.0, rspan: 0 };
 }
 
 /// background-image: url(...) — manzil xeşi, ölçam (0 — auto, 1 — cover, 2 — contain, 3 — eni px),
@@ -719,7 +727,7 @@ impl Sty {
             z: None, bbox: false, lst: LS_DEFAULT, ls: 0.0, tsp: -1.0,
             tsh: None, tf: None, tr: None, an: None, sticky: false, fwrap: false, aitems: 0, ar: 0.0, ofit: 0,
             bside: 15, mono: false, tind: 0.0, filt: None, ord: 0, aself: 0, gmin: 0.0,
-            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0,
+            bx: BoxX::NONE, creset: None, cinc: None, gspan: 0, wb: false, lsin: false,
         }
     }
     /// Meros: rang, ölçam, qalinlik, tekislaş, yaşiriş — bolaga ötadi; fon — ötmaydi.
@@ -2599,12 +2607,12 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 _ => 0,
             };
             s.block = match low.as_str() {
-                "block" | "flex" | "grid" | "list-item" | "table" => Some(true),
-                "inline-block" => Some(true),
+                "block" | "flex" | "grid" | "list-item" | "table" | "flow-root" | "-webkit-box" | "table-row" | "table-caption" | "table-row-group" | "table-header-group" | "table-footer-group" => Some(true),
+                "inline-block" | "inline-table" | "inline-flow-root" | "-webkit-inline-box" => Some(true),
                 "inline" | "inline-flex" => Some(false),
                 _ => s.block,
             };
-            s.ib = low == "inline-block";
+            s.ib = matches!(low.as_str(), "inline-block" | "inline-table" | "inline-flow-root" | "-webkit-inline-box");
         }
         "visibility" => {
             if matches!(low.as_str(), "hidden" | "collapse") {
@@ -2669,11 +2677,66 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
                 _ => 0,
             }
         }
+        "flex" if matches!(low.trim(), "none" | "auto" | "initial") => s.grow = if low.trim() == "auto" { 1.0 } else { 0.0 },
         "flex" | "flex-grow" => {
-            if let Some(f) = low.split_whitespace().next().and_then(parse_f) {
+            let t: Vec<&str> = low.split_whitespace().collect();
+            if let Some(f) = t.first().and_then(|x| if x.ends_with("px") || x.ends_with('%') { None } else { parse_f(x) }) {
                 s.grow = f.clamp(0.0, 12.0);
             }
+            // flex: 0 0 200px — o'smaydigan bola belgilangan enda
+            if prop == "flex" && s.grow == 0.0 {
+                if let Some(b) = t.iter().rev().find(|x| x.ends_with("px") || x.ends_with('%') || x.ends_with("em")) {
+                    s.maxw = match b.strip_suffix('%') {
+                        Some(p) => parse_f(p).map(|f| (f, true)),
+                        None => length(b, s.size).map(|f| (f, false)),
+                    };
+                }
+            }
         }
+        "flex-basis" if low.trim() != "auto" && low.trim() != "content" => {
+            if s.grow == 0.0 {
+                s.maxw = match low.trim().strip_suffix('%') {
+                    Some(p) => parse_f(p).map(|f| (f, true)),
+                    None => length(&low, s.size).map(|f| (f, false)),
+                };
+            }
+        }
+        "min-width" | "min-inline-size" => s.bx.minw = lenp(&low, s.size).unwrap_or(0.0).clamp(0.0, 4000.0),
+        "max-height" | "max-block-size" => s.bx.maxh = if low.trim() == "none" { None } else { lenp(&low, s.size).map(|v| v.clamp(0.0, 20000.0)) },
+        "-webkit-line-clamp" | "line-clamp" => s.bx.lclamp = parse_f(&low).map(|v| v.clamp(0.0, 50.0) as u8).unwrap_or(0),
+        "columns" | "column-count" => {
+            for t in low.split_whitespace() {
+                if let Some(n) = t.parse::<u8>().ok().filter(|n| *n >= 1) {
+                    s.bx.ccount = n.min(8);
+                } else if let Some(w) = length(t, s.size).filter(|w| *w > 0.0) {
+                    let cw = if s.cw > 0.0 { s.cw } else { viewport().0 };
+                    if s.bx.ccount == 0 {
+                        s.bx.ccount = ((cw / w) as u8).clamp(1, 8);
+                    }
+                }
+            }
+        }
+        "column-width" => {
+            if let Some(w) = length(&low, s.size).filter(|w| *w > 0.0) {
+                let cw = if s.cw > 0.0 { s.cw } else { viewport().0 };
+                s.bx.ccount = ((cw / w) as u8).clamp(1, 8);
+            }
+        }
+        "word-break" => s.wb = low.contains("break-all") || low.contains("break-word"),
+        "overflow-wrap" | "word-wrap" => s.wb = low.contains("anywhere") || low.contains("break-word"),
+        "list-style-position" => s.lsin = low.trim() == "inside",
+        "grid-row" | "grid-row-end" | "grid-row-start" => {
+            if let Some(n) = low.split("span").nth(1).and_then(|x| x.split_whitespace().next()).and_then(|x| x.parse::<u8>().ok()) {
+                s.bx.rspan = n.min(16);
+            } else if let Some((a, b)) = low.split_once('/') {
+                if let (Ok(a), Ok(b)) = (a.trim().parse::<i32>(), b.trim().parse::<i32>()) {
+                    if b > a {
+                        s.bx.rspan = (b - a).min(16) as u8;
+                    }
+                }
+            }
+        }
+        "flex-shrink" | "row-gap" | "justify-self" | "place-self" | "justify-items" | "align-content" | "place-content" | "column-rule" | "column-fill" | "column-span" | "word-spacing" | "hyphens" | "tab-size" | "text-align-last" | "writing-mode" | "text-orientation" | "table-layout" | "caption-side" | "empty-cells" | "object-position" | "contain" | "content-visibility" | "will-change" | "isolation" | "scroll-behavior" | "scroll-snap-type" | "scroll-snap-align" | "scroll-margin" | "scroll-padding" | "overscroll-behavior" | "touch-action" | "user-select" | "-webkit-user-select" | "resize" | "appearance" | "-webkit-appearance" | "accent-color" | "caret-color" | "color-scheme" | "print-color-adjust" | "font-feature-settings" | "font-kerning" | "font-variant-numeric" | "font-optical-sizing" | "text-rendering" | "-webkit-font-smoothing" | "image-rendering" | "shape-outside" | "backface-visibility" | "perspective-origin" | "transform-style" | "transform-origin" | "-webkit-box-orient" | "-webkit-tap-highlight-color" | "speak" | "unicode-bidi" | "quotes" => {}
         "margin" => {
             let p: Vec<&str> = low.split_whitespace().collect();
             let top = p.first().and_then(|x| lenp(x, s.size)).unwrap_or(0.0);
@@ -3031,6 +3094,7 @@ pub fn apply(s: &mut Sty, prop: &str, val: &str, parent: f32) {
         }
         "list-style" => {
             // qisqa yozuv: tur, joylaşuv, rasm — faqat turni olamiz ("none" — belgisiz)
+            s.lsin = low.split_whitespace().any(|t| t == "inside");
             if let Some(t) = low.split_whitespace().find_map(list_style) {
                 s.lst = t;
             }
@@ -3671,6 +3735,14 @@ fn cascade(parent: &Sty, pvars: &Vars, rules: &[Rule], el: &ElRef, ancestors: &[
     // box-sizing: content-box (standart) — width kontent eni: quti eni = width + padding + çegara.
     // Maket `maxw` ni taşqi (border-box) en sifatida işlatadi.
     content_box(&mut s);
+    // -webkit-line-clamp: N qator balandligi
+    if s.bx.lclamp > 0 {
+        let lh = if s.lh > 0.0 { s.lh } else if s.lh < 0.0 { -s.lh / s.size.max(1.0) } else { 1.3 };
+        s.bx.maxh = Some(s.bx.lclamp as f32 * s.size * lh);
+        if s.ovf == 0 {
+            s.ovf = 1;
+        }
+    }
     // bolalar uçun taxminiy konteyner eni
     let base = if parent.cw > 0.0 { parent.cw } else { viewport().0 };
     let w = match s.maxw {

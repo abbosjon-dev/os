@@ -12174,6 +12174,46 @@ pub fn self_test_css6() -> Result<usize, String> {
     ok(g.angle & css::G_REP != 0 && g.angle & css::G_PX != 0 && g.angle & 0x1ff == 45 && g.n == 4 && g.stops[1].1 == 100, "repeating-linear-gradient (px, ikki joy)")?;
     let g = css::parse_gradient("linear-gradient(to right, transparent, #ff0000)").ok_or("transparent")?;
     ok(g.stops[0].0 == 0xff0000, "transparent to'xtaş qora emas")?;
+    // --- Maket ---
+    let pr = |src: &str| layout_probe_rects(crate::html::parse(src), 640);
+    // min-width: tor quti kengayadi
+    let (_, dc) = pr("<div style=\"width:50px;min-width:300px;background:#ff0000\">M</div>");
+    ok(dc.iter().find(|d| d.4 == Some(0xff0000)).is_some_and(|d| d.2 > 200), "min-width")?;
+    // max-height: quti balandligi çeklanadi
+    let long = "<p>Satr</p>".repeat(30);
+    let (_, dc) = pr(&alloc::format!("<div style=\"max-height:100px;overflow:hidden;background:#00ff00\">{}</div>", long));
+    ok(dc.iter().find(|d| d.4 == Some(0x00ff00)).is_some_and(|d| d.3 < 120), "max-height")?;
+    // line-clamp: 2 qator
+    let txt = "Uzun matn ".repeat(60);
+    let (_, dc) = pr(&alloc::format!("<p style=\"display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;background:#0000ff\">{}</p>", txt));
+    ok(dc.iter().find(|d| d.4 == Some(0x0000ff)).is_some_and(|d| d.3 < 60), "-webkit-line-clamp: 2")?;
+    // column-count: 3 ustun — elementlar uç xil x da
+    let ps: String = (1..=9).map(|k| alloc::format!("<p>Ustun{}</p>", k)).collect();
+    let (its, _) = pr(&alloc::format!("<div style=\"column-count:3\">{}</div>", ps));
+    let mut xs: Vec<usize> = its.iter().filter(|i| i.5.starts_with("Ustun")).map(|i| i.1).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    ok(xs.len() == 3, "column-count: 3")?;
+    let y1 = its.iter().find(|i| i.5 == "Ustun1").map(|i| i.2);
+    let y4 = its.iter().find(|i| i.5 == "Ustun4").map(|i| i.2);
+    ok(y1.is_some() && y1 == y4, "ikkinçi ustun yuqoridan boşlanadi")?;
+    // word-break: uzun söz bölinadi
+    let w = "A".repeat(200);
+    let (its, _) = pr(&alloc::format!("<p style=\"overflow-wrap:anywhere\">{}</p>", w));
+    let parts = its.iter().filter(|i| i.5.starts_with("AAA")).count();
+    let right = its.iter().map(|i| i.1 + i.3).max().unwrap_or(0);
+    ok(parts >= 2 && right <= 640, "overflow-wrap: anywhere")?;
+    // list-style-position: inside
+    let d = crate::html::parse("<ul style=\"list-style-position:inside\"><li>Ichki</li></ul>");
+    ok(d.blocks.iter().flat_map(|b| b.spans.iter()).any(|s| s.text.starts_with("•")), "list-style-position: inside")?;
+    // grid-row: span 2 — keyingi qatorda shu ustun band
+    let (its, _) = pr("<div style=\"display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px\"><div style=\"grid-row:span 2\">Baland</div><div>G2</div><div>G3</div><div>G4</div><div>G5</div></div>");
+    let f = |t: &str| its.iter().find(|i| i.5.starts_with(t)).map(|i| (i.1, i.2));
+    let (bl, g2, g4) = (f("Baland").ok_or("Baland")?, f("G2").ok_or("G2")?, f("G4").ok_or("G4")?);
+    ok(g4.1 > g2.1 && g4.0 == g2.0 && g4.0 > bl.0, "grid-row: span 2 — joy band")?;
+    // flex: 0 0 120px; display: flow-root
+    let d = crate::html::parse("<div style=\"display:flex\"><div style=\"flex:0 0 120px\">FB</div></div><div style=\"display:flow-root\">FR</div>");
+    ok(d.blocks.iter().any(|b| b.fw == Some((120.0, false))), "flex: 0 0 120px")?;
     Ok(n)
 }
 
@@ -12607,8 +12647,10 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 0 | 1 => 1,
                 v => (v as usize).min(gcols),
             };
-            let gspan = b.fmode == 3 && cols.iter().any(|c| c.1[0].fspan > 1);
+            let gspan = b.fmode == 3 && cols.iter().any(|c| c.1[0].fspan > 1 || c.1[0].rspan > 1);
             let mut rows: Vec<core::ops::Range<usize>> = Vec::new();
+            // grid: har elementning ustun raqami (span va grid-row: span band qilgan joylar hisobga olinadi)
+            let mut gcol: Vec<usize> = alloc::vec![0; cols.len()];
             if wrap {
                 let (mut s0, mut acc) = (0, 0);
                 for (k, w) in natural.iter().enumerate() {
@@ -12623,18 +12665,45 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 }
                 rows.push(s0..cols.len());
             } else if gspan {
-                // grid-column: span N — qator ustun joylariga (slot) qarab töldiriladi
-                let (mut s0, mut acc) = (0, 0);
-                for k in 0..cols.len() {
+                // grid-column: span N / grid-row: span N — qator bo'ş ustun joylariga (slot) töldiriladi
+                let mut occ = alloc::vec![0u8; gcols];
+                let (mut s0, mut cur, mut k, mut guard) = (0usize, 0usize, 0usize, 0usize);
+                let mut pend: Vec<(usize, usize, u8)> = Vec::new();
+                while k < cols.len() && guard < 10_000 {
+                    guard += 1;
                     let sp = span_of(&cols[k]);
-                    if k > s0 && acc + sp > gcols {
-                        rows.push(s0..k);
-                        s0 = k;
-                        acc = 0;
+                    let fit = (cur..=gcols.saturating_sub(sp)).find(|&c| occ[c..c + sp].iter().all(|&o| o == 0));
+                    match fit {
+                        Some(c) => {
+                            gcol[k] = c;
+                            cur = c + sp;
+                            let rs = cols[k].1[0].rspan;
+                            if rs > 1 {
+                                pend.push((c, sp, rs - 1));
+                            }
+                            k += 1;
+                        }
+                        None => {
+                            // qator tugadi: band joylar bir qatorga kamayadi, yangilari qöşiladi
+                            if k > s0 {
+                                rows.push(s0..k);
+                            }
+                            s0 = k;
+                            cur = 0;
+                            for o in occ.iter_mut() {
+                                *o = o.saturating_sub(1);
+                            }
+                            for (c, sp, r) in pend.drain(..) {
+                                for o in occ[c..c + sp].iter_mut() {
+                                    *o = (*o).max(r);
+                                }
+                            }
+                        }
                     }
-                    acc += sp;
                 }
-                rows.push(s0..cols.len());
+                if s0 < cols.len() {
+                    rows.push(s0..cols.len());
+                }
             } else {
                 let mut k = 0;
                 while k < cols.len() {
@@ -12685,7 +12754,11 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 let mut bottom = y;
                 let mut rs_new: Vec<(usize, u8)> = Vec::new();
                 let mut spans: Vec<(usize, usize, usize, usize, usize)> = Vec::new(); // align-items uçun
-                for (c, w) in row.iter().zip(widths.iter()) {
+                let slot = if gspan { full.saturating_sub(gap * (gcols - 1)) / gcols } else { 0 };
+                for (ri, (c, w)) in row.iter().zip(widths.iter()).enumerate() {
+                    if gspan {
+                        x = page_pad + gcol[rr.start + ri] * (slot + gap);
+                    }
                     let d0 = deco.len();
                     let i0 = items.len();
                     // dir="rtl": ustunlar (flex / grid / jadval kataklari) öngdan çapga
@@ -12751,7 +12824,9 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
         }
         // Yangi (ichma-ich) qutilar: har biri ota qutining kontent sohasida
         let opened = chain.len() > keep;
-        for c in &chain[keep..] {
+        // column-count: faqat ko'p ustunli konteynergaça bölgan qutilar oçiladi (içkilari — ustunlarda)
+        let col_mode = b.cser != 0 && b.ccols > 1 && b.cser != skip && b.okind == 0 && b.ibg == 0;
+        for c in chain[keep..].iter().filter(|c| !col_mode || c.ser <= b.cser) {
             let (px, pw) = open_box.last().map(|o| (o.3, o.4)).unwrap_or((page_pad, full));
             // flex ustunining özi bölgan quti: eni ustun kengligida allaqaçon hisoblangan
             let own = if c.ser == b.fcol && b.fmode == 1 && b.fw.is_some() { None } else { c.maxw };
@@ -12762,6 +12837,8 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             }
             // inline-block qutisi: eni — ustun eni (tor nişonlar kengaytirilmaydi)
             .max(if c.ser == b.ibc { 1 } else { u * 4 });
+            // min-width: kamida şunça (ota eni çegarasida)
+            let cw = if c.bx.minw > 0.0 { cw.max(lpx(c.bx.minw)).min(pw.max(cw)) } else { cw };
             let cx = px + if c.center { pw.saturating_sub(cw) / 2 } else { 0 };
             let bwp = if c.bw > 0.0 { lpx(c.bw).max(1) } else { 0 };
             // aniq "padding: 0" (-0.0) — eng kiçik çekiniş qöşilmaydi
@@ -12905,6 +12982,77 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             skip_to = Some(j);
             continue;
         }
+        // --- column-count: konteyner bloklari ustunlarga taqsimlanadi ---
+        if col_mode {
+            let mut j = bi + 1;
+            while j < vis.len() && vis[j].cser == b.cser {
+                j += 1;
+            }
+            let n = b.ccols as usize;
+            let cg = lpx(b.cgap).max(u / 2);
+            let colw = bwid.saturating_sub(cg * (n - 1)) / n;
+            let cs = b.cser;
+            let copies: Vec<crate::html::Block> = vis[bi..j]
+                .iter()
+                .map(|x| {
+                    let mut c = (*x).clone();
+                    c.outer.retain(|o| o.ser > cs);
+                    if c.bgk != 0 && c.bgk <= cs {
+                        (c.bg, c.bgk, c.pad, c.bw, c.bc, c.radius) = (None, 0, 0.0, 0.0, None, [0.0; 4]);
+                        (c.grad, c.shadow, c.bx) = (None, None, crate::css::BoxX::NONE);
+                    }
+                    c.cser = 0;
+                    c
+                })
+                .collect();
+            let refs: Vec<&crate::html::Block> = copies.iter().collect();
+            let (mut ti, mut td): (Vec<WItem>, Vec<Deco>) = (Vec::new(), Vec::new());
+            let bot = lay(web, &refs, bx, colw, y, skip, &mut ti, &mut td, anc);
+            let h = bot.saturating_sub(y);
+            let target = h.div_ceil(n).max(1);
+            // ustun boşlari: maqsad balandlikdan keyingi birinçi element yuqorisi
+            let mut tops: Vec<usize> = ti.iter().map(|i| i.y.saturating_sub(y)).collect();
+            tops.sort_unstable();
+            let mut br = alloc::vec![0usize; n];
+            for c in 1..n {
+                br[c] = tops.iter().copied().find(|&t| t >= c * target).unwrap_or(h).max(br[c - 1]);
+            }
+            let col_of = |t: usize| (0..n).rev().find(|&c| br[c] <= t).unwrap_or(0);
+            // ustunlar bir xil balandlikdan boşlanadi (birinçi qator bo'şligi saqlanadi)
+            let t0 = tops.first().copied().unwrap_or(0);
+            let sh: Vec<usize> = br.iter().enumerate().map(|(c, &v)| if c == 0 { 0 } else { v.saturating_sub(t0) }).collect();
+            let mut newbot = y;
+            for it in ti.iter_mut() {
+                let c = col_of(it.y.saturating_sub(y));
+                it.x += c * (colw + cg);
+                it.y -= sh[c];
+                newbot = newbot.max(it.y + it.h);
+            }
+            for d in td.iter_mut() {
+                let c = col_of(d.y.saturating_sub(y));
+                d.x += c * (colw + cg);
+                d.y = d.y.saturating_sub(sh[c]);
+                newbot = newbot.max(d.y + d.h);
+            }
+            items.extend(ti);
+            deco.extend(td);
+            y = newbot + u / 4;
+            let nk = vis.get(j).map_or(0, |nb| {
+                let nc = lay_chain(nb);
+                open_box.iter().zip(nc.iter()).take_while(|(o, c)| o.0 == c.ser).count()
+            });
+            while open_box.len() > nk {
+                let (_, di, ins, _, _, mb) = open_box.pop().unwrap();
+                y += ins;
+                deco[di].h = y - deco[di].y;
+                y += mb;
+            }
+            for o in open_box.iter() {
+                deco[o.1].h = y - deco[o.1].y;
+            }
+            skip_to = Some(j);
+            continue;
+        }
         if b.op < 255 {
             // quti özi ham şaffof bölsa — matn uning ortidagi (sahifa) fon bilan aralaşadi
             let back = if b.bop < 255 { page_bg } else { b.bg.unwrap_or(page_bg) };
@@ -12951,6 +13099,10 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
             if let Some((_, y0)) = hgrp.filter(|_| last_in_h) {
                 let t = y0 + lpx(b.hmin);
                 *y = if b.hfix { t } else { (*y).max(t) };
+                // max-height / line-clamp: ortiqça mazmun quti ostidan çiqadi (overflow: hidden — qirqiladi)
+                if b.hmax > 0.0 {
+                    *y = (*y).min(y0 + lpx(b.hmax));
+                }
             }
             while open_box.len() > next_keep {
                 let (_, di, ins, _, _, mb) = open_box.pop().unwrap();
@@ -13210,8 +13362,43 @@ fn lay(web: &Web, vis: &[&crate::html::Block], page_pad0: usize, full0: usize, y
                 } else {
                     rest.find(' ').map(|i| i + 1).unwrap_or(rest.len())
                 };
-                let word = &rest[..cut];
+                let mut word = &rest[..cut];
                 rest = &rest[cut..];
+                // word-break: break-all / overflow-wrap — qatorga sig'maydigan söz bölinadi
+                if b.wb && !nowrap && word.len() > 1 {
+                    let room = if x > x0 { xr.saturating_sub(x) } else { xr.saturating_sub(x0) };
+                    if gfx::text_width(word.trim_end(), spx) > xr.saturating_sub(x0) {
+                        let mut p = 0;
+                        for (i, ch) in word.char_indices().skip(1).take(400) {
+                            if gfx::text_width(&word[..i], spx) > room {
+                                break;
+                            }
+                            p = i;
+                            let _ = ch;
+                        }
+                        if p == 0 && x > x0 {
+                            p = 0; // keyingi qatorda qayta urinib köriladi
+                        } else if p == 0 {
+                            p = word.chars().next().map(|c| c.len_utf8()).unwrap_or(word.len());
+                        }
+                        if p > 0 && p < word.len() {
+                            let start = word.as_ptr() as usize - s.text.as_ptr() as usize;
+                            rest = &s.text[start + p..];
+                            word = &word[..p];
+                        } else if p == 0 {
+                            // hozirgi qatorni yopib, sözni yangi qatordan boşlaymiz
+                            finish(items, line_start, x, false);
+                            x = x0;
+                            y += line_h;
+                            line_start = items.len();
+                            starts.push(line_start);
+                            line_h = norm(base_px);
+                            let start = word.as_ptr() as usize - s.text.as_ptr() as usize;
+                            rest = &s.text[start..];
+                            continue;
+                        }
+                    }
+                }
                 if word == "\n" {
                     finish(items, line_start, x, true);
                     x = x0;

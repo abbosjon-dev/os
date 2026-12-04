@@ -142,6 +142,11 @@ pub struct Block {
     pub bx: css::BoxX,           // quti: vertikal padding, margin-left/right, fon rasmi, çegara uslubi
     pub fspan: u8,               // grid bolasi: grid-column span (255 — butun qator)
     pub mcol: Option<u32>,       // ::marker rangi
+    pub hmax: f32,               // max-height (hser elementi uçun; 0 — yöq)
+    pub cser: u32,               // column-count konteyneri (seriya; 0 — yöq)
+    pub ccols: u8,               // ... ustunlar soni
+    pub cgap: f32,               // ... ustunlar orasi (CSS px)
+    pub wb: bool,                // word-break: break-all — uzun söz qator çetida bölinadi
 }
 
 /// Konteyner (quti) xossalari: fon, çegara, padding, kenglik, chekinişlar, soya, alfa, relative siljiş.
@@ -1658,7 +1663,7 @@ impl P {
         // height / min-height: eng yaqin blok darajasidagi ajdod (qator elementlari uçun e'tiborsiz)
         // (oqimdan taşqari — absolute/fixed/float — element çegarasidan taşqaridagi ajdod balandligi unga tegişli emas)
         let in_flow = self.stack.iter().rposition(|o| o.sty.pos >= 2 || o.sty.float != 0).unwrap_or(0);
-        let (hser, hmin, hfix) = match self.stack[in_flow..].iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| (o.sty.h.is_some() || o.sty.minh.is_some() || (o.sty.ar > 0.0 && o.sty.maxw.is_some())) && blockish(o)) {
+        let (hser, hmin, hfix, hmax) = match self.stack[in_flow..].iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| (o.sty.h.is_some() || o.sty.minh.is_some() || o.sty.bx.maxh.is_some() || (o.sty.ar > 0.0 && o.sty.maxw.is_some())) && blockish(o)) {
             Some(o) => {
                 let res = |v: Option<(f32, bool)>| v.map(|(x, pc)| if pc { css::viewport().1 * x / 100.0 } else { x }).unwrap_or(0.0);
                 // aspect-ratio: balandlik = kenglik / nisbat (height berilmagan bölsa)
@@ -1667,10 +1672,12 @@ impl P {
                     (true, Some((w, true))) => (if o.sty.cw > 0.0 { o.sty.cw } else { css::viewport().0 }) * w / 100.0 / o.sty.ar,
                     _ => 0.0,
                 };
-                (o.serial, res(o.sty.h).max(res(o.sty.minh)).max(arh), o.sty.h.is_some())
+                (o.serial, res(o.sty.h).max(res(o.sty.minh)).max(arh), o.sty.h.is_some(), o.sty.bx.maxh.unwrap_or(0.0))
             }
-            None => (0, 0.0, false),
+            None => (0, 0.0, false, 0.0),
         };
+        // column-count: eng yaqin ko'p ustunli ajdod
+        let (cser, ccols, cgap) = self.stack.iter().rev().find(|o| o.sty.bx.ccount > 1).map(|o| (o.serial, o.sty.bx.ccount, if o.sty.gap > 0.0 { o.sty.gap } else { 16.0 })).unwrap_or((0, 0, 0.0));
         // overflow: hidden — eng yaqin blok darajasidagi ajdod; text-overflow — uning yoki blokning özi
         let (clip, ellip) = match self.stack.iter().rev().take_while(|o| o.tag != "body" && o.tag != "html").find(|o| o.sty.ovf != 0 && blockish(o)) {
             Some(o) => (o.serial, o.sty.ellip || st.ellip),
@@ -1712,7 +1719,7 @@ impl P {
             hser, hmin, hfix, lh: line_factor(&st),
             ws: st.ws, clip, ellip, op, bop, outer, z, fopt, fit: 0,
             bside: cs.bside, tind: st.tind, ford: fchild.0, fself: fchild.1, fgmin: fchild.2, ifilt: None,
-            bx: cs.bx, fspan: fchild.3, mcol: None,
+            bx: cs.bx, fspan: fchild.3, mcol: None, hmax, cser, ccols, cgap, wb: st.wb,
         }
     }
     /// Böş (void) element (img) uçun float / position: uslubi hisoblanib, blok oqimdan çiqariladi.
@@ -2237,7 +2244,7 @@ impl P {
         let link = if name == "a" { attr(tag, "href") } else { None };
         self.serial += 1;
         let serial = self.serial;
-        let rspan = if name == "td" || name == "th" { attr(tag, "rowspan").and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(1).clamp(1, 64) } else { 1 };
+        let rspan = if name == "td" || name == "th" { attr(tag, "rowspan").and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(1).clamp(1, 64) } else { st.bx.rspan.max(1) };
         let nb = self.doc.blocks.len();
         let nth = self.kids_of(self.stack.len()).len() as u32 + 1;
         let after = if self.need.2 { self.next_after } else { u32::MAX };
@@ -2969,6 +2976,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                     };
                     p.start(Kind::Li(depth, n));
                     let mk = p.next_marker.take();
+                    let lsin = p.top().lsin;
                     if let Some(b) = p.cur.as_mut() {
                         b.mark = mark;
                         // ::marker — rang va (bölsa) content matni
@@ -2977,6 +2985,13 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                             if let Some(t) = mc {
                                 b.mark = if t.is_empty() { String::from(MARK_NONE) } else { t };
                             }
+                        }
+                        // list-style-position: inside — belgi matn içida (birinçi span)
+                        if lsin && b.mark != MARK_NONE {
+                            let m = if b.mark.is_empty() { String::from(if n == 0 { "•" } else { "" }) } else { b.mark.clone() };
+                            let m = if m.is_empty() { alloc::format!("{}.", n) } else { m };
+                            b.spans.push(Span { text: alloc::format!("{} ", m), link: None, bold: false, code: false, br: false, color: b.mcol.or(b.color), size: b.size, el: b.el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None });
+                            b.mark = String::from(MARK_NONE);
                         }
                     }
                 }
@@ -3534,7 +3549,7 @@ pub fn plain(text: &str) -> Doc {
         oser: 0, okind: 0, ow: None, owpx: 0.0, oins: [None; 4], pk: 0, aser: 0, rdx: 0.0, rdy: 0.0, bdx: 0.0, bdy: 0.0, clear: 0,
         hser: 0, hmin: 0.0, hfix: false, lh: 0.0,
         ws: 0, clip: 0, ellip: false, op: 255, bop: 255, outer: Vec::new(), z: 0, fopt: 0, fit: 0,
-        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0, mcol: None,
+        bside: 15, tind: 0.0, ford: 0, fself: 0, fgmin: 0.0, ifilt: None, bx: css::BoxX::NONE, fspan: 0, mcol: None, hmax: 0.0, cser: 0, ccols: 0, cgap: 0.0, wb: false,
     });
     d
 }
