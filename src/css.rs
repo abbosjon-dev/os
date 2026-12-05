@@ -125,7 +125,7 @@ pub fn parse_families(v: &str) -> [u64; 3] {
 }
 
 /// @font-face qoidalari: (oila nomi, manzil, qalinmi, kursivmi). Manzil — url() lardan birinçi
-/// qöllanadigani (TrueType / WOFF; WOFF2, EOT, SVG, OpenType CFF — tuşiriladi).
+/// qöllanadigani (TrueType, OpenType CFF, WOFF, WOFF2; EOT va SVG — tuşiriladi).
 pub fn font_faces(rules: &[Rule]) -> Vec<(String, String, bool, bool)> {
     let mut v = Vec::new();
     for r in rules.iter().filter(|r| r.sel.is_empty() && r.decls.first().is_some_and(|d| d.0 == "@ff")) {
@@ -139,7 +139,7 @@ pub fn font_faces(rules: &[Rule]) -> Vec<(String, String, bool, bool)> {
         let italic = matches!(get("font-style").trim().to_ascii_lowercase().as_str(), "italic" | "oblique");
         let url = split_top(get("src"), ',').into_iter().find_map(|part| {
             let low = part.to_ascii_lowercase();
-            if !low.contains("url(") || low.contains("woff2") || low.contains("embedded-opentype") || low.contains("format(\"svg") || low.contains(".eot") {
+            if !low.contains("url(") || low.contains("embedded-opentype") || low.contains("format(\"svg") || low.contains(".eot") {
                 return None;
             }
             extract_url(part)
@@ -1423,7 +1423,7 @@ pub fn supports(cond: &str) -> bool {
         return !parse_selectors(inner).is_empty() && !inner.contains("::-");
     }
     if c.starts_with("font-tech(") || c.starts_with("font-format(") {
-        return c.contains("truetype") || c.contains("woff)") || c.contains("\"woff\"");
+        return c.starts_with("font-format(") && ["truetype", "opentype", "woff", "woff2"].iter().any(|f| c.contains(f)) || c.contains("features-opentype");
     }
     if let Some(inner) = c.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         let inner = inner.trim();

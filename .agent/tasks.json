@@ -780,7 +780,7 @@
       "batch": 18,
       "title": "Shriftlar: CFF/OTF (Type2 charstring), Brotli dekompressori va WOFF2 (glyf/loca transformatsiyasi)",
       "detail": "@font-face sinovi.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T104",

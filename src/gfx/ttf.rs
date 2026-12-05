@@ -47,6 +47,8 @@ pub struct Ttf {
     cmap: usize, // tanlangan cmap jadvali boşi (format 4 yoki 12); 0 — yöq
     pub asc: i16,
     pub desc: i16,
+    /// OpenType CFF (OTTO) konturlari
+    cff: Option<super::cff::Cff>,
 }
 
 /// WOFF 1.0 → sfnt: jadvallar zlib dan oçilib, oddiy jadval katalogi bilan qayta yig'iladi.
@@ -97,11 +99,17 @@ pub fn woff_to_sfnt(w: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Ttf {
-    /// TrueType yoki WOFF baytlaridan; CFF (OTTO), WOFF2 — qöllanmaydi (None).
+    /// TrueType, OpenType CFF (OTTO), WOFF yoki WOFF2 baytlaridan.
     pub fn parse(bytes: &[u8]) -> Option<Ttf> {
-        let data = if bytes.starts_with(b"wOFF") { woff_to_sfnt(bytes)? } else { bytes.to_vec() };
+        let data = if bytes.starts_with(b"wOFF") {
+            woff_to_sfnt(bytes)?
+        } else if bytes.starts_with(b"wOF2") {
+            super::woff2::to_sfnt(bytes)?
+        } else {
+            bytes.to_vec()
+        };
         let ver = rd32(&data, 0);
-        if ver != 0x0001_0000 && ver != 0x7472_7565 {
+        if ver != 0x0001_0000 && ver != 0x7472_7565 && ver != 0x4F54_544F {
             return None;
         }
         let n = rd16(&data, 4) as usize;
@@ -112,8 +120,12 @@ impl Ttf {
         let (hhea, _) = find(b"hhea")?;
         let (maxp, _) = find(b"maxp")?;
         let (hmtx, _) = find(b"hmtx")?;
-        let (loca, _) = find(b"loca")?;
-        let (glyf, glyf_len) = find(b"glyf")?;
+        let cff = match find(b"CFF ") {
+            Some((o, l)) if ver == 0x4F54_544F => Some(super::cff::Cff::parse(data.get(o..o + l)?)?),
+            _ => None,
+        };
+        let (loca, _) = if cff.is_some() { (0, 0) } else { find(b"loca")? };
+        let (glyf, glyf_len) = if cff.is_some() { (0, 0) } else { find(b"glyf")? };
         let (cm, _) = find(b"cmap")?;
         let upem = rd16(&data, head + 18);
         if !(16..=16384).contains(&upem) || glyf + glyf_len > data.len() {
@@ -150,6 +162,7 @@ impl Ttf {
             cmap,
             asc: rdi16(&data, hhea + 4),
             desc: rdi16(&data, hhea + 6),
+            cff,
             data,
         })
     }
@@ -230,6 +243,12 @@ impl Ttf {
 
     /// Glif konturlari (shrift birliklarida, matritsa [a, b, c, d, e, f] bilan): nuqta (x, y, egri çiziqdami).
     fn contours(&self, g: u16, m: [f32; 6], depth: u8, out: &mut Vec<Vec<(f32, f32, bool)>>) {
+        if let Some(c) = &self.cff {
+            if (g as usize) < c.glyph_count() {
+                c.contours(g, out);
+            }
+            return;
+        }
         let Some((s, e)) = self.glyph_range(g) else { return };
         let d = &self.data[..e];
         let nc = rdi16(d, s);
@@ -352,6 +371,10 @@ impl Ttf {
     }
 
     /// Glifni `px` ölçamda rasterlaş: (eni, böyi, x siljişi, yuqori çet — tayanç çiziqdan, alfa niqob).
+    pub fn glyph_count(&self) -> u16 {
+        self.ng
+    }
+
     pub fn raster(&self, g: u16, px: f32) -> Option<GlyphBmp> {
         let mut cs = Vec::new();
         self.contours(g, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut cs);
@@ -625,4 +648,115 @@ pub fn draw(id: u16, x: usize, top: usize, s: &str, c: Color, px: usize) -> usiz
     let g = FB.lock();
     let Some(fb) = g.as_ref() else { return x };
     draw_on(fb, id, x, top, s, c, px)
+}
+
+fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// Brotli (RFC 7932 rasmiy sinov vektorlari), WOFF2 va OpenType CFF tekşiruvi.
+pub fn self_test_formats() -> Result<usize, alloc::string::String> {
+    use alloc::format;
+    let mut n = 0;
+    let vectors: &[(&str, &[u8], usize, u64)] = &[
+        ("10x10y.compressed", include_bytes!("testdata/brotli/10x10y.compressed"), 20, 0xa3bf4914cd5ee457),
+        ("64x.compressed", include_bytes!("testdata/brotli/64x.compressed"), 64, 0xcb00f1df2e627825),
+        ("asyoulik.txt.compressed", include_bytes!("testdata/brotli/asyoulik.txt.compressed"), 125179, 0xa2fc547834afc050),
+        ("backward65536.compressed", include_bytes!("testdata/brotli/backward65536.compressed"), 65792, 0xfb0730fde489f725),
+        ("cp1251-utf16le.compressed", include_bytes!("testdata/brotli/cp1251-utf16le.compressed"), 1554, 0x36dd467e1aab400b),
+        ("cp852-utf8.compressed", include_bytes!("testdata/brotli/cp852-utf8.compressed"), 706, 0xff1a027cb502bf6c),
+        ("empty.compressed.16", include_bytes!("testdata/brotli/empty.compressed.16"), 0, 0xcbf29ce484222325),
+        ("monkey.compressed", include_bytes!("testdata/brotli/monkey.compressed"), 843, 0x244171ecf2d7b46d),
+        ("quickfox.compressed", include_bytes!("testdata/brotli/quickfox.compressed"), 43, 0xf3f9b7f5e7e47110),
+        ("quickfox_repeated.compressed", include_bytes!("testdata/brotli/quickfox_repeated.compressed"), 176128, 0xd4a0509b616e5325),
+        ("ukkonooa.compressed", include_bytes!("testdata/brotli/ukkonooa.compressed"), 119, 0x319cfd585a0caaf5),
+        ("x.compressed", include_bytes!("testdata/brotli/x.compressed"), 1, 0xaf64154c86024d67),
+        ("x.compressed.03", include_bytes!("testdata/brotli/x.compressed.03"), 1, 0xaf64154c86024d67),
+        ("xyzzy.compressed", include_bytes!("testdata/brotli/xyzzy.compressed"), 5, 0x83393f114df672f5),
+        ("zeros.compressed", include_bytes!("testdata/brotli/zeros.compressed"), 262144, 0x9c735bed0a722325),
+    ];
+    for &(name, c, len, h) in vectors {
+        match super::brotli::decompress(c, 1 << 20) {
+            Some(o) if o.len() == len && fnv(&o) == h => n += 1,
+            Some(o) => return Err(format!("brotli {}: {} bayt (kutilgan {})", name, o.len(), len)),
+            None => return Err(format!("brotli {}: oçilmadi", name)),
+        }
+    }
+    // buzilgan oqimlar: panikasiz rad etiladi
+    let uk = vectors.iter().find(|v| v.0.starts_with("ukko")).map(|v| v.1).unwrap_or(&[]);
+    for cut in [1, 5, 20, 40, uk.len() - 1] {
+        if super::brotli::decompress(&uk[..cut], 1 << 20).is_some_and(|o| o.len() == 119) {
+            return Err(format!("brotli: kesilgan oqim ({} bayt) qabul qilindi", cut));
+        }
+    }
+    let mut bad = uk.to_vec();
+    bad[10] ^= 0x5a;
+    let _ = super::brotli::decompress(&bad, 1 << 20);
+    if super::brotli::decompress(vectors[0].1, 5).is_some() {
+        return Err("brotli: hajm çegarasi işlamadi".into());
+    }
+    n += 1;
+    // OpenType CFF: DejaVu TrueType dan yasalgan test shrifti bilan solishtirish
+    let ttf = Ttf::parse(include_bytes!("fonts/dejavu-serif.ttf")).ok_or("TTF")?;
+    let otf = Ttf::parse(include_bytes!("fonts/zamin-test-cff.otf")).ok_or("CFF shrift tahlil qilinmadi")?;
+    if otf.cff.is_none() || otf.glyph_count() != 104 {
+        return Err(format!("CFF: glifler soni {}", otf.glyph_count()));
+    }
+    for ch in "SaŞğ&@0Qx".chars() {
+        let (a, b) = (ttf.glyph_index(ch as u32), otf.glyph_index(ch as u32));
+        if b == 0 || ttf.advance(a) != otf.advance(b) {
+            return Err(format!("CFF: '{}' cmap/hmtx", ch));
+        }
+        let (ga, gb) = (ttf.raster(a, 36.0).ok_or("TTF raster")?, otf.raster(b, 36.0).ok_or("CFF raster")?);
+        if ga.w.abs_diff(gb.w) > 1 || ga.h.abs_diff(gb.h) > 1 || ga.top.abs_diff(gb.top) > 1 {
+            return Err(format!("CFF: '{}' ölçami {}x{} (TTF {}x{})", ch, gb.w, gb.h, ga.w, ga.h));
+        }
+        let (mut diff, mut ink) = (0u64, 0u64);
+        for y in 0..ga.h.min(gb.h) {
+            for x in 0..ga.w.min(gb.w) {
+                let (p, q) = (ga.a[y * ga.w + x] as i64, gb.a[y * gb.w + x] as i64);
+                diff += (p - q).unsigned_abs();
+                ink += p as u64;
+            }
+        }
+        if ink == 0 || diff * 100 / ink > 6 {
+            return Err(format!("CFF: '{}' rasteri TTF dan farqli ({}%)", ch, diff * 100 / ink.max(1)));
+        }
+        n += 1;
+    }
+    // WOFF2: Fraunces (Google Fonts, transformatsiyalangan glyf/loca, Brotli)
+    let w2 = Ttf::parse(include_bytes!("fonts/fraunces-600.woff2")).ok_or("WOFF2 tahlil qilinmadi")?;
+    let ga = w2.glyph_index('A' as u32);
+    if w2.upem != 2000 || w2.glyph_count() != 245 || ga == 0 || w2.advance(ga) != 1473 {
+        return Err(format!("WOFF2: upem {} glifler {} A→{}", w2.upem, w2.glyph_count(), ga));
+    }
+    let o = w2.raster(w2.glyph_index('o' as u32), 40.0).ok_or("WOFF2 o")?;
+    let at = |x: usize, y: usize| o.a.get(y * o.w + x).copied().unwrap_or(0);
+    if !(o.w > 15 && at(o.w / 2, o.h / 2) < 40 && (0..o.w).any(|x| at(x, o.h / 2) > 200)) {
+        return Err("WOFF2: 'o' rasteri".into());
+    }
+    let mut ok_glyphs = 0;
+    for g in 0..w2.glyph_count() {
+        if w2.raster(g, 16.0).is_some() {
+            ok_glyphs += 1;
+        }
+    }
+    if ok_glyphs != 245 {
+        return Err(format!("WOFF2: {} glif rasterlandi", ok_glyphs));
+    }
+    n += 1;
+    if super::woff2::to_sfnt(b"wOF2\0\0\0\0").is_some() || Ttf::parse(b"OTTO\0\0\0\0").is_some() {
+        return Err("noto'g'ri WOFF2 / OTTO qabul qilindi".into());
+    }
+    // buzilgan WOFF2 — panikasiz
+    let mut b = include_bytes!("fonts/fraunces-600.woff2").to_vec();
+    for k in (60..b.len()).step_by(997) {
+        b[k] ^= 0x33;
+    }
+    let _ = Ttf::parse(&b);
+    if !register(0x5a17_0001, false, false, include_bytes!("fonts/zamin-test-cff.otf")) || !register(0x5a17_0002, true, false, include_bytes!("fonts/fraunces-600.woff2")) {
+        return Err("@font-face röyxati: OTF/WOFF2".into());
+    }
+    n += 1;
+    Ok(n)
 }

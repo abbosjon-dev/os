@@ -10988,6 +10988,8 @@ fn web_bytes(url: &str, post: Option<&str>) -> Result<(Vec<u8>, String, String),
     // Ichki shriftlar (@font-face sinovi uçun): DejaVu Serif qism-töplami
     match url {
         "zamin://shrift/dejavu-serif.ttf" => return Ok((Vec::from(&include_bytes!("gfx/fonts/dejavu-serif.ttf")[..]), String::from("font/ttf"), String::from(url))),
+        "zamin://shrift/fraunces-600.woff2" => return Ok((Vec::from(&include_bytes!("gfx/fonts/fraunces-600.woff2")[..]), String::from("font/woff2"), String::from(url))),
+        "zamin://shrift/zamin-test-cff.otf" => return Ok((Vec::from(&include_bytes!("gfx/fonts/zamin-test-cff.otf")[..]), String::from("font/otf"), String::from(url))),
         "zamin://shrift/dejavu-serif-bold.woff" => return Ok((Vec::from(&include_bytes!("gfx/fonts/dejavu-serif-bold.woff")[..]), String::from("font/woff"), String::from(url))),
         _ => {}
     }
@@ -12495,10 +12497,10 @@ pub fn self_test_css6() -> Result<usize, String> {
     ok(c.h > o.h, "TTF: tarkibiy glif (Ş = S + ostki belgi)")?;
     let wf = gfx::ttf::Ttf::parse(woff_b).ok_or("WOFF tahlili")?;
     ok(wf.glyph_index('Z' as u32) != 0 && wf.raster(wf.glyph_index('Z' as u32), 30.0).is_some_and(|g| g.w > 10), "WOFF 1.0 (zlib jadvallar)")?;
-    ok(gfx::ttf::Ttf::parse(b"wOF2\0\0\0\0").is_none() && gfx::ttf::Ttf::parse(b"OTTO").is_none(), "WOFF2 / CFF — rad etiladi")?;
+    ok(gfx::ttf::Ttf::parse(b"wOF2\0\0\0\0").is_none() && gfx::ttf::Ttf::parse(b"OTTO").is_none(), "noto'g'ri WOFF2 / OTTO — rad etiladi")?;
     let rules = css::parse_sheet("@font-face{font-family:'Zamin Sinov';src:url(a.woff2) format('woff2'), url(a.woff) format('woff');font-weight:700} p{color:red}");
     let ff = css::font_faces(&rules);
-    ok(ff.len() == 1 && ff[0].0 == "zamin sinov" && ff[0].1 == "a.woff" && ff[0].2, "@font-face: src tanlaş, font-weight")?;
+    ok(ff.len() == 1 && ff[0].0 == "zamin sinov" && ff[0].1 == "a.woff2" && ff[0].2, "@font-face: src tanlaş (WOFF2 birinçi), font-weight")?;
     ok(css::parse_families("'Zamin Sinov', Georgia, serif")[0] == css::name_hash("zamin sinov") && css::parse_families("serif, sans-serif")[0] == 0, "font-family röyxati")?;
     let s1 = sp("<p style=\"font:italic bold 30px/1.3 'Zamin Sinov', serif\">Qisqa</p>", "Qisqa").ok_or("Qisqa")?;
     ok(s1.size == 30.0 && s1.bold && s1.fx & crate::html::FX_ITALIC != 0 && s1.fams[0] == css::name_hash("zamin sinov"), "font: qisqa yozuv (ölçam/qator, oila)")?;

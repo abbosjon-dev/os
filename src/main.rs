@@ -823,6 +823,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] Web API: requestAnimationFrame, performance, XMLHttpRequest, MutationObserver, ResizeObserver, IntersectionObserver, getBoundingClientRect, WebSocket ({} sinov)", n),
         Err(e) => panic!("Web API tekşiruvi yiqildi: {}", e),
     }
+    match gfx::ttf::self_test_formats() {
+        Ok(n) => println!("  [ok] Shrift formatlari: Brotli (RFC 7932 rasmiy vektorlari, statik lug'at), WOFF2 (glyf/loca transformatsiyasi), OpenType CFF (Type 2 charstring, subroutinlar) ({} sinov)", n),
+        Err(e) => panic!("Shrift formatlari tekşiruvi yiqildi: {}", e),
+    }
     match webtest::self_test_components() {
         Ok(n) => println!("  [ok] Veb komponentlar: <template>.content, customElements (define, hayot sikli, observedAttributes), shadow DOM, slot lar, cheklangan uslublar ({} sinov)", n),
         Err(e) => panic!("Veb komponentlar tekşiruvi yiqildi: {}", e),

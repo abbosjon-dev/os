@@ -8,6 +8,9 @@ use crate::gfx_font::{self, Face, Glyph};
 use crate::sync::SpinLock;
 
 pub mod ttf;
+pub mod brotli;
+pub mod cff;
+pub mod woff2;
 
 pub type Color = u32;
 
