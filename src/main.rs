@@ -34,6 +34,7 @@ mod i18n;
 mod image;
 mod ipc;
 mod js;
+mod jsx;
 mod line;
 mod matn;
 mod irq;
@@ -803,7 +804,7 @@ fn self_tests() {
         Err(e) => panic!("BigInt tekşiruvi yiqildi: {}", e),
     }
     match webtest::self_test_js() {
-        Ok(n) => println!("  [ok] JS tili: yorliqlar, Symbol, iterator protokoli, generatorlar (function*, yield*, return/throw), async generator, for await ({} sinov)", n),
+        Ok(n) => println!("  [ok] JS tili va kutubxonasi: yorliqlar, Symbol, generatorlar, for await, BigInt, Proxy/Reflect, typed arrays, DataView, TextEncoder, Intl ({} sinov)", n),
         Err(e) => panic!("JS tili tekşiruvi yiqildi: {}", e),
     }
     match html::self_test_robust() {

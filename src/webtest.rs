@@ -76,6 +76,25 @@ pub fn self_test_js() -> Result<usize, String> {
         // WeakRef / structuredClone
         ("const o = {n: 3}; const w = new WeakRef(o); w.deref().n + (typeof new FinalizationRegistry(() => 0).register)", "3function"),
         ("const a = {x: [1, {y: 2}], m: new Map([['k', 5]]), d: new Date(1000)}; a.self = a; const b = structuredClone(a); b.x[1].y = 9; '' + a.x[1].y + b.x[1].y + (b.self === b) + (b.self !== a) + b.m.get('k') + b.d.getTime()", "29truetrue51000"),
+        // ArrayBuffer / typed arrays / DataView
+        ("const u = new Uint8Array([1, 2, 300, -1]); u.join(',') + ':' + u.length + ':' + u.byteLength", "1,2,44,255:4:4"),
+        ("const b = new ArrayBuffer(8); const dv = new DataView(b); dv.setUint16(0, 0x1234); dv.setFloat32(4, 1.5, true); dv.getUint8(0) + ',' + dv.getUint16(0, true) + ',' + dv.getFloat32(4, true) + ',' + new Uint8Array(b)[1]", "18,13330,1.5,52"),
+        ("const f = new Float64Array(3); f[0] = 1.5; f[2] = -2; const i = new Int16Array(f.buffer, 8, 4); f.join(' ') + ':' + i.length + ':' + Array.from(f).length", "1.5 0 -2:4:3"),
+        ("const c = new Uint8ClampedArray([300, -5, 1.6]); [...c].join() + ':' + new Int8Array([200])[0]", "255,0,2:-56"),
+        ("const a = Uint8Array.from([3, 1, 2]); a.sort(); const m = a.map(x => x * 10); const s = a.subarray(1); s[0] = 99; a.join() + '|' + m.join() + '|' + (m instanceof Object) + '|' + a.reduce((p, x) => p + x, 0) + '|' + a.slice(1, 2).join()", "1,99,3|10,20,30|true|103|99"),
+        ("const t = new Uint16Array(4); t.fill(7, 1, 3); t.set([5, 6], 2); t.join() + ':' + t.indexOf(6) + ':' + t.includes(7)", "0,7,5,6:3:true"),
+        // TextEncoder / TextDecoder / atob / btoa
+        ("const e = new TextEncoder().encode('Oʻzbek ş'); e.length + ':' + new TextDecoder().decode(e)", "10:Oʻzbek ş"),
+        ("btoa('Zamin OS') + ':' + atob('WmFtaW4gT1M=') + ':' + atob(btoa('ab\\u00ff')).length", "WmFtaW4gT1M=:Zamin OS:3"),
+        // Intl
+        ("new Intl.NumberFormat('en-US').format(1234567.891) + '|' + new Intl.NumberFormat('uz').format(1234567.5) + '|' + new Intl.NumberFormat('ru').format(1234)", "1,234,567.891|1\u{a0}234\u{a0}567,5|1234"),
+        ("new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(1234.5) + '|' + new Intl.NumberFormat('uz', {style: 'currency', currency: 'UZS'}).format(50000) + '|' + new Intl.NumberFormat('en', {style: 'percent'}).format(0.256)", "$1,234.50|50\u{a0}000,00\u{a0}soʻm|26%"),
+        ("(12345.678).toLocaleString('en-US', {maximumFractionDigits: 1}) + '|' + new Intl.NumberFormat('en', {notation: 'compact'}).format(1500000)", "12,345.7|1.5M"),
+        ("const d = new Date(Date.UTC ? 0 : 0); const f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric'}); f.format(new Date(1733356800000))", "December 5, 2024"),
+        ("new Intl.DateTimeFormat('uz', {timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'}).format(new Date(1733356800000)) + '|' + new Intl.DateTimeFormat('ru', {timeZone: 'UTC'}).format(new Date(1733356800000))", "payşanba, 5-dekabr, 2024|05.12.2024"),
+        ("['şaftoli', 'olma', 'Banan', 'çiya', 'anor'].sort(new Intl.Collator('uz').compare).join() + '|' + ['a10', 'a9', 'a100'].sort(new Intl.Collator('en', {numeric: true}).compare).join()", "anor,Banan,çiya,olma,şaftoli|a9,a10,a100"),
+        ("const p = new Intl.PluralRules('ru'); [1, 3, 5, 21].map(n => p.select(n)).join() + '|' + new Intl.PluralRules('en', {type: 'ordinal'}).select(22)", "one,few,many,one|two"),
+        ("new Intl.RelativeTimeFormat('uz').format(-3, 'day') + '|' + new Intl.RelativeTimeFormat('en').format(2, 'hours') + '|' + new Intl.ListFormat('uz').format(['olma', 'nok', 'uzum'])", "3 kun oldin|in 2 hours|olma, nok va uzum"),
         // generatorlar
         ("function* g() { yield 1; yield 2; return 3; } const it = g(); const a = it.next(); const b = it.next(); const c = it.next(); const d = it.next(); '' + a.value + a.done + b.value + c.value + c.done + d.value + d.done", "1false23trueundefinedtrue"),
         ("function* fib() { let [a, b] = [0, 1]; while (true) { yield a; [a, b] = [b, a + b]; } } const r = []; for (const x of fib()) { if (x > 50) break; r.push(x); } r.join(',')", "0,1,1,2,3,5,8,13,21,34"),

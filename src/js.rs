@@ -1398,6 +1398,137 @@ pub enum Value {
     Gen(Rc<GenSt>),
     Sym(Rc<(String, String)>), // (obyekt kaliti, tavsif)
     Big(Rc<crate::bigint::Big>),
+    Buf(Rc<RefCell<Vec<u8>>>), // ArrayBuffer
+    TArr(Rc<TA>),              // Uint8Array … Float64Array, DataView
+}
+
+/// Tiplangan massiv (yoki DataView): umumiy bufer ustidagi körinis.
+pub struct TA {
+    buf: Rc<RefCell<Vec<u8>>>,
+    off: usize,
+    len: usize, // elementlar soni (DataView — baytlar)
+    kind: u8,
+}
+
+const TA_NAMES: [&str; 11] = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"];
+const TK_DV: u8 = 255;
+
+fn ta_size(kind: u8) -> usize {
+    match kind {
+        0..=2 => 1,
+        3 | 4 => 2,
+        5..=7 => 4,
+        8..=10 => 8,
+        _ => 1,
+    }
+}
+
+fn ta_kind(name: &str) -> Option<u8> {
+    TA_NAMES.iter().position(|n| *n == name).map(|k| k as u8)
+}
+
+/// Baytlardan qiymat (kiçik endian standart).
+fn ta_read(b: &[u8], kind: u8, le: bool) -> Value {
+    let n = ta_size(kind);
+    let mut a = [0u8; 8];
+    a[..n].copy_from_slice(&b[..n]);
+    if !le {
+        a[..n].reverse();
+    }
+    match kind {
+        0 => Value::Num(a[0] as i8 as f64),
+        1 | 2 => Value::Num(a[0] as f64),
+        3 => Value::Num(i16::from_le_bytes([a[0], a[1]]) as f64),
+        4 => Value::Num(u16::from_le_bytes([a[0], a[1]]) as f64),
+        5 => Value::Num(i32::from_le_bytes([a[0], a[1], a[2], a[3]]) as f64),
+        6 => Value::Num(u32::from_le_bytes([a[0], a[1], a[2], a[3]]) as f64),
+        7 => Value::Num(f32::from_le_bytes([a[0], a[1], a[2], a[3]]) as f64),
+        8 => Value::Num(f64::from_le_bytes(a)),
+        9 => Value::Big(Rc::new(crate::bigint::Big::from_i64(i64::from_le_bytes(a)))),
+        _ => {
+            let u = u64::from_le_bytes(a);
+            Value::Big(Rc::new(crate::bigint::Big::parse(&format!("{}", u)).unwrap_or_else(crate::bigint::Big::zero)))
+        }
+    }
+}
+
+/// Son → baytlar (tur qoidalari: kesiş, Uint8Clamped — 0..255 yaxlitlaş).
+fn ta_write(b: &mut [u8], kind: u8, v: &Value, le: bool) {
+    let x = v.num();
+    let int = |x: f64| -> i64 { if x.is_finite() { x as i64 } else { 0 } };
+    let mut a: [u8; 8] = match kind {
+        0 | 1 => [int(x) as u8, 0, 0, 0, 0, 0, 0, 0],
+        2 => [if x.is_nan() { 0 } else { (x + 0.5).clamp(0.0, 255.0) as u8 }, 0, 0, 0, 0, 0, 0, 0],
+        3 | 4 => {
+            let t = (int(x) as u16).to_le_bytes();
+            [t[0], t[1], 0, 0, 0, 0, 0, 0]
+        }
+        5 | 6 => {
+            let t = (int(x) as u32).to_le_bytes();
+            [t[0], t[1], t[2], t[3], 0, 0, 0, 0]
+        }
+        7 => {
+            let t = (x as f32).to_le_bytes();
+            [t[0], t[1], t[2], t[3], 0, 0, 0, 0]
+        }
+        8 => x.to_le_bytes(),
+        _ => {
+            let i = match v {
+                Value::Big(bg) => {
+                    let m = bg.mag.first().copied().unwrap_or(0) as u64 | (bg.mag.get(1).copied().unwrap_or(0) as u64) << 32;
+                    if bg.neg { (m as i64).wrapping_neg() } else { m as i64 }
+                }
+                _ => int(x),
+            };
+            i.to_le_bytes()
+        }
+    };
+    let n = ta_size(kind);
+    if !le {
+        a[..n].reverse();
+    }
+    b[..n].copy_from_slice(&a[..n]);
+}
+
+impl TA {
+    fn get(&self, i: usize) -> Value {
+        if i >= self.len {
+            return Value::Undef;
+        }
+        let sz = ta_size(self.kind);
+        let b = self.buf.borrow();
+        let p = self.off + i * sz;
+        if p + sz > b.len() {
+            return Value::Undef;
+        }
+        ta_read(&b[p..p + sz], self.kind, true)
+    }
+    fn set(&self, i: usize, v: &Value) {
+        if i >= self.len {
+            return;
+        }
+        let sz = ta_size(self.kind);
+        let mut b = self.buf.borrow_mut();
+        let p = self.off + i * sz;
+        if p + sz <= b.len() {
+            ta_write(&mut b[p..p + sz], self.kind, v, true);
+        }
+    }
+    fn vals(&self) -> Vec<Value> {
+        (0..self.len).map(|i| self.get(i)).collect()
+    }
+}
+
+fn new_ta(kind: u8, n: usize) -> Value {
+    Value::TArr(Rc::new(TA { buf: Rc::new(RefCell::new(alloc::vec![0u8; n * ta_size(kind)])), off: 0, len: n, kind }))
+}
+
+fn ta_from(kind: u8, vals: &[Value]) -> Value {
+    let t = TA { buf: Rc::new(RefCell::new(alloc::vec![0u8; vals.len() * ta_size(kind)])), off: 0, len: vals.len(), kind };
+    for (i, v) in vals.iter().enumerate() {
+        t.set(i, v);
+    }
+    Value::TArr(Rc::new(t))
 }
 
 /// Generator holati: korutina, kirish / çiqiş qiymatlari.
@@ -1535,6 +1666,9 @@ impl Value {
             Value::Promise(_) => String::from("[object Promise]"),
             Value::Gen(_) => String::from("[object Generator]"),
             Value::Big(b) => b.to_string_radix(10),
+            Value::Buf(_) => String::from("[object ArrayBuffer]"),
+            Value::TArr(t) if t.kind == TK_DV => String::from("[object DataView]"),
+            Value::TArr(t) => t.vals().iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
             Value::Sym(s) => format!("Symbol({})", s.1),
         }
     }
@@ -1656,12 +1790,12 @@ const MAX_STEPS: u32 = 3_000_000;
 impl Engine {
     pub fn new() -> Engine {
         let g = new_env(None);
-        for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol", "BigInt", "Reflect"] {
+        for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol", "BigInt", "Reflect", "Intl", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"] {
             g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
         }
         g.borrow_mut().vars.push((String::from("Promise"), Value::Host("Promise")));
         g.borrow_mut().vars.push((String::from("URLSearchParams"), Value::Host("URLSearchParams")));
-        for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm", "structuredClone"] {
+        for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm", "structuredClone", "atob", "btoa", "queueMicrotask"] {
             g.borrow_mut().vars.push((String::from(f), Value::Native(f, Box::new(Value::Undef))));
         }
         Engine {
@@ -2238,6 +2372,7 @@ impl Engine {
     fn iter_vals(&mut self, v: &Value, doc: &mut Doc) -> Result<Option<Vec<Value>>, Ctl> {
         match v {
             Value::Arr(a) => return Ok(Some(a.borrow().clone())),
+            Value::TArr(t) if t.kind != TK_DV => return Ok(Some(t.vals())),
             Value::Str(s) => return Ok(Some(s.chars().map(|c| Value::str(&c.to_string())).collect())),
             Value::Obj(_) if coll_parts(v).is_some() => return Ok(iter_items(v)),
             Value::Gen(_) => {}
@@ -2618,7 +2753,42 @@ impl Engine {
             (Value::Host("Symbol"), "for") => return Ok(nat("sym.for", obj)),
             (Value::Host("Symbol"), "keyFor") => return Ok(nat("sym.keyFor", obj)),
             (Value::Host("Symbol"), k) => return Ok(Value::Sym(Rc::new((format!("\u{0}@{}", k), format!("Symbol.{}", k))))),
-            (Value::Arr(_) | Value::Str(_), SYM_ITER) => return Ok(nat("arr.iter", obj)),
+            (Value::Arr(_) | Value::Str(_) | Value::TArr(_), SYM_ITER) => return Ok(nat("arr.iter", obj)),
+            (Value::TArr(t), k) => {
+                if let Some(i) = parse_num(k).filter(|n| *n >= 0.0 && *n == (*n as usize) as f64) {
+                    return Ok(t.get(i as usize));
+                }
+                let pair = |k: &str| Value::Arr(Rc::new(RefCell::new(alloc::vec![obj.clone(), Value::str(k)])));
+                return Ok(match k {
+                    "length" if t.kind != TK_DV => Value::Num(t.len as f64),
+                    "byteLength" => Value::Num((t.len * if t.kind == TK_DV { 1 } else { ta_size(t.kind) }) as f64),
+                    "byteOffset" => Value::Num(t.off as f64),
+                    "buffer" => Value::Buf(t.buf.clone()),
+                    "BYTES_PER_ELEMENT" => Value::Num(ta_size(t.kind) as f64),
+                    k if t.kind == TK_DV && (k.starts_with("get") || k.starts_with("set")) => Value::Native("dv.m", Box::new(pair(k))),
+                    "toString" => nat("any.toString", obj),
+                    _ if t.kind == TK_DV => Value::Undef,
+                    _ => Value::Native("ta.m", Box::new(pair(k))),
+                });
+            }
+            (Value::Buf(b), "byteLength") => return Ok(Value::Num(b.borrow().len() as f64)),
+            (Value::Buf(_), "slice") => return Ok(nat("buf.slice", obj)),
+            (Value::Buf(_), _) => return Ok(Value::Undef),
+            (Value::Host("Intl"), k) => {
+                return Ok(match k {
+                    "NumberFormat" | "DateTimeFormat" | "Collator" | "PluralRules" | "RelativeTimeFormat" | "ListFormat" => Value::Host(match k {
+                        "NumberFormat" => "Intl.NumberFormat",
+                        "DateTimeFormat" => "Intl.DateTimeFormat",
+                        "Collator" => "Intl.Collator",
+                        "PluralRules" => "Intl.PluralRules",
+                        "RelativeTimeFormat" => "Intl.RelativeTimeFormat",
+                        _ => "Intl.ListFormat",
+                    }),
+                    _ => Value::Undef,
+                })
+            }
+            (Value::Host(h), "from") if ta_kind(h).is_some() => return Ok(Value::Native("ta.from", Box::new(obj.clone()))),
+            (Value::Host(h), "BYTES_PER_ELEMENT") if ta_kind(h).is_some() => return Ok(Value::Num(ta_size(ta_kind(h).unwrap_or(0)) as f64)),
             _ => {}
         }
         Ok(match obj {
@@ -2714,6 +2884,8 @@ impl Engine {
             }
             Value::Num(_) => match key {
                 "toFixed" => nat("num.toFixed", obj),
+                "toLocaleString" => nat("num.toLocale", obj),
+                "toPrecision" => nat("num.toPrecision", obj),
                 "toString" => nat("any.toString", obj),
                 _ => Value::Undef,
             },
@@ -2724,7 +2896,10 @@ impl Engine {
                 _ => Value::Undef,
             },
             Value::Date(_) => match key {
-                "getFullYear" | "getMonth" | "getDate" | "getDay" | "getHours" | "getMinutes" | "getSeconds" | "getTime" | "toLocaleTimeString" | "toLocaleDateString" | "toLocaleString" | "toString" | "toISOString" | "getMilliseconds" => {
+                "toLocaleString" => nat("date.toLocale", obj),
+                "toLocaleDateString" => nat("date.toLocaleDate", obj),
+                "toLocaleTimeString" => nat("date.toLocaleTime", obj),
+                "getFullYear" | "getMonth" | "getDate" | "getDay" | "getHours" | "getMinutes" | "getSeconds" | "getTime" | "toString" | "toISOString" | "getMilliseconds" => {
                     Value::Native(date_method(key), Box::new(obj.clone()))
                 }
                 _ => Value::Undef,
@@ -2840,6 +3015,12 @@ impl Engine {
     }
 
     fn put(&mut self, obj: &Value, key: &str, v: Value, doc: &mut Doc) -> Result<(), Ctl> {
+        if let Value::TArr(t) = obj {
+            if let Some(i) = parse_num(key).filter(|n| *n >= 0.0) {
+                t.set(i as usize, &v);
+            }
+            return Ok(());
+        }
         match obj {
             Value::Obj(o) => {
                 let mut b = o.borrow_mut();
@@ -3223,6 +3404,76 @@ impl Engine {
                         Some(v) => v.num(),
                         None => self.now_unix_ms(),
                     }),
+                    Expr::Id(n) if n == "ArrayBuffer" => {
+                        let len = av.first().map(|v| v.num()).unwrap_or(0.0);
+                        if !(0.0..=64.0 * 1024.0 * 1024.0).contains(&len) {
+                            return Err(err("RangeError: ArrayBuffer ölçami"));
+                        }
+                        Value::Buf(Rc::new(RefCell::new(alloc::vec![0u8; len as usize])))
+                    }
+                    Expr::Id(n) if ta_kind(n).is_some() || n == "DataView" => {
+                        let kind = ta_kind(n).unwrap_or(TK_DV);
+                        let sz = if kind == TK_DV { 1 } else { ta_size(kind) };
+                        match av.first().cloned().unwrap_or(Value::Num(0.0)) {
+                            Value::Buf(b) => {
+                                let blen = b.borrow().len();
+                                let off = av.get(1).map(|v| v.num() as usize).unwrap_or(0);
+                                if off > blen || off % sz != 0 {
+                                    return Err(err("RangeError: bayt siljişi"));
+                                }
+                                let len = match av.get(2) {
+                                    Some(v) if !matches!(v, Value::Undef) => v.num() as usize,
+                                    _ => (blen - off) / sz,
+                                };
+                                if off + len * sz > blen {
+                                    return Err(err("RangeError: uzunlik bufer çegarasidan çiqdi"));
+                                }
+                                Value::TArr(Rc::new(TA { buf: b, off, len, kind }))
+                            }
+                            _ if kind == TK_DV => return Err(err("TypeError: DataView ArrayBuffer kutadi")),
+                            Value::Num(x) => {
+                                if !(0.0..=16.0 * 1024.0 * 1024.0).contains(&x) {
+                                    return Err(err("RangeError: massiv ölçami"));
+                                }
+                                new_ta(kind, x as usize)
+                            }
+                            v => {
+                                let vals = self.iter_vals(&v, doc)?.unwrap_or_default();
+                                ta_from(kind, &vals)
+                            }
+                        }
+                    }
+                    Expr::Id(n) if n == "TextEncoder" => Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                        (String::from("encoding"), Value::str("utf-8")),
+                        (String::from("encode"), Value::Native("te.encode", Box::new(Value::Undef))),
+                    ]))),
+                    Expr::Id(n) if n == "TextDecoder" => Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                        (String::from("encoding"), Value::str("utf-8")),
+                        (String::from("decode"), Value::Native("td.decode", Box::new(Value::Undef))),
+                    ]))),
+                    Expr::Mem(o, k) if matches!(&**o, Expr::Id(i) if i == "Intl") => {
+                        let loc = match av.first() {
+                            Some(Value::Arr(a)) => a.borrow().first().map(|v| v.to_string()).unwrap_or_default(),
+                            Some(Value::Str(s)) => String::from(&**s),
+                            _ => String::new(),
+                        };
+                        let loc = if loc.is_empty() { String::from("uz") } else { loc };
+                        let opts = av.get(1).cloned().unwrap_or(Value::Undef);
+                        let me = Rc::new(RefCell::new(alloc::vec![(String::from("\u{0}loc"), Value::str(&loc)), (String::from("\u{0}opts"), opts)]));
+                        let mv = Value::Obj(me.clone());
+                        let (m, nat_name) = match k.as_str() {
+                            "NumberFormat" => ("format", "intl.nf"),
+                            "DateTimeFormat" => ("format", "intl.dtf"),
+                            "Collator" => ("compare", "intl.coll"),
+                            "PluralRules" => ("select", "intl.pr"),
+                            "RelativeTimeFormat" => ("format", "intl.rtf"),
+                            "ListFormat" => ("format", "intl.lf"),
+                            _ => return Err(err(&format!("Intl.{} qöllanmaydi", k))),
+                        };
+                        me.borrow_mut().push((String::from(m), Value::Native(nat_name, Box::new(mv.clone()))));
+                        me.borrow_mut().push((String::from("resolvedOptions"), Value::Native("intl.ro", Box::new(mv.clone()))));
+                        mv
+                    }
                     Expr::Id(n) if n == "Proxy" => {
                         let t = av.first().cloned().unwrap_or(Value::Undef);
                         let h = av.get(1).cloned().unwrap_or(Value::Undef);
@@ -3521,6 +3772,148 @@ impl Engine {
     }
 
     /// put + setter (o.x = v, agar x uçun "set x()" bölsa).
+    /// Intl.* usullari: format / compare / select.
+    fn intl_call(&mut self, name: &str, loc: &str, opts: &Value, a: &[Value], doc: &mut Doc) -> R {
+        let arg = |k: usize| a.get(k).cloned().unwrap_or(Value::Undef);
+        let mut ov: Vec<(&str, String)> = Vec::new();
+        if matches!(opts, Value::Obj(_)) {
+            for k in ["style", "currency", "unit", "minimumFractionDigits", "maximumFractionDigits", "useGrouping", "notation", "year", "month", "day", "weekday", "hour", "minute", "second", "hour12", "dateStyle", "timeStyle", "timeZone", "numeric", "sensitivity", "type"] {
+                let v = self.get(opts, k, doc)?;
+                if !matches!(v, Value::Undef) {
+                    ov.push((k, v.to_string()));
+                }
+            }
+        }
+        let opt = |k: &str| -> Result<Option<String>, Ctl> { Ok(ov.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())) };
+        Ok(match name {
+            "intl.nf" => {
+                let mut o = crate::jsx::NumOpts { grouping: true, ..Default::default() };
+                o.style = match opt("style")?.as_deref() {
+                    Some("currency") => 1,
+                    Some("percent") => 2,
+                    Some("unit") => 3,
+                    _ => 0,
+                };
+                o.currency = opt("currency")?.unwrap_or_default().to_ascii_uppercase();
+                o.unit = opt("unit")?.unwrap_or_default();
+                o.min_fd = opt("minimumFractionDigits")?.and_then(|v| v.parse().ok());
+                o.max_fd = opt("maximumFractionDigits")?.and_then(|v| v.parse().ok());
+                if let (Some(mn), None) = (o.min_fd, o.max_fd) {
+                    o.max_fd = Some(mn.max(if o.style == 1 { 2 } else { 3 }));
+                }
+                o.grouping = opt("useGrouping")?.map_or(true, |v| v != "false");
+                o.compact = opt("notation")?.as_deref() == Some("compact");
+                let x = arg(0);
+                let n = match &x {
+                    Value::Big(b) => b.to_f64(),
+                    v => v.num(),
+                };
+                Value::str(&crate::jsx::format_num(n, loc, &o))
+            }
+            "intl.dtf" => {
+                let lvl = |v: Option<String>| -> u8 {
+                    match v.as_deref() {
+                        Some("numeric") => 1,
+                        Some("2-digit") => 2,
+                        Some("long") => 3,
+                        Some("short") | Some("narrow") => 4,
+                        _ => 0,
+                    }
+                };
+                let mut o = crate::jsx::DateOpts::default();
+                o.year = lvl(opt("year")?);
+                o.month = lvl(opt("month")?);
+                o.day = lvl(opt("day")?);
+                o.weekday = lvl(opt("weekday")?);
+                o.hour = lvl(opt("hour")?);
+                o.minute = lvl(opt("minute")?);
+                o.second = lvl(opt("second")?);
+                o.h12 = opt("hour12")?.map(|v| v == "true");
+                match opt("dateStyle")?.as_deref() {
+                    Some("full") => (o.weekday, o.year, o.month, o.day) = (3, 1, 3, 1),
+                    Some("long") => (o.year, o.month, o.day) = (1, 3, 1),
+                    Some("medium") => (o.year, o.month, o.day) = (1, 4, 1),
+                    Some("short") => (o.year, o.month, o.day) = (2, 1, 1),
+                    _ => {}
+                }
+                match opt("timeStyle")?.as_deref() {
+                    Some("short") => (o.hour, o.minute) = (1, 2),
+                    Some(_) => (o.hour, o.minute, o.second) = (1, 2, 2),
+                    None => {}
+                }
+                let ms = match arg(0) {
+                    Value::Undef => self.now_unix_ms(),
+                    v => v.num(),
+                };
+                let secs = { let q = ms / 1000.0; let t = q as i64; if (t as f64) > q { t - 1 } else { t } };
+                let utc = opt("timeZone")?.as_deref() == Some("UTC");
+                let t = if utc { crate::time::utc(secs.max(0) as u64) } else { crate::time::local(secs.max(0) as u64) };
+                let days = (secs + if utc { 0 } else { crate::time::tz_minutes() as i64 * 60 }).div_euclid(86400);
+                let wd = (days + 4).rem_euclid(7) as u32;
+                Value::str(&crate::jsx::format_date((t.year as i64, t.month as u32, t.day as u32, wd, t.hour as u32, t.minute as u32, t.second as u32), loc, &o))
+            }
+            "intl.coll" => {
+                let numeric = opt("numeric")?.as_deref() == Some("true");
+                let base = matches!(opt("sensitivity")?.as_deref(), Some("base") | Some("accent"));
+                Value::Num(crate::jsx::collate(&arg(0).to_string(), &arg(1).to_string(), numeric, base) as f64)
+            }
+            "intl.pr" => Value::str(crate::jsx::plural(arg(0).num(), loc, opt("type")?.as_deref() == Some("ordinal"))),
+            "intl.rtf" => {
+                let v = arg(0).num();
+                let unit = arg(1).to_string();
+                let u = unit.trim_end_matches('s');
+                let n = if v < 0.0 { -v } else { v };
+                let ns = num_str(n);
+                let l = loc.split('-').next().unwrap_or("uz");
+                let word = match (l, u) {
+                    ("en", u) => format!("{}{}", u, if n == 1.0 { "" } else { "s" }),
+                    ("ru", "day") => String::from("дн."),
+                    ("ru", "hour") => String::from("ч"),
+                    ("ru", "minute") => String::from("мин."),
+                    ("ru", "second") => String::from("сек."),
+                    ("ru", "month") => String::from("мес."),
+                    ("ru", "year") => String::from("г."),
+                    ("ru", "week") => String::from("нед."),
+                    (_, "day") => String::from("kun"),
+                    (_, "hour") => String::from("soat"),
+                    (_, "minute") => String::from("daqiqa"),
+                    (_, "second") => String::from("soniya"),
+                    (_, "month") => String::from("oy"),
+                    (_, "year") => String::from("yil"),
+                    (_, "week") => String::from("hafta"),
+                    (_, u) => String::from(u),
+                };
+                Value::str(&match (l, v < 0.0) {
+                    ("en", false) => format!("in {} {}", ns, word),
+                    ("en", true) => format!("{} {} ago", ns, word),
+                    ("ru", false) => format!("через {} {}", ns, word),
+                    ("ru", true) => format!("{} {} назад", ns, word),
+                    (_, false) => format!("{} {}dan keyin", ns, word),
+                    (_, true) => format!("{} {} oldin", ns, word),
+                })
+            }
+            "intl.lf" => {
+                let items: Vec<String> = self.iter_vals(&arg(0), doc)?.unwrap_or_default().iter().map(|v| v.to_string()).collect();
+                let l = loc.split('-').next().unwrap_or("uz");
+                let disj = opt("type")?.as_deref() == Some("disjunction");
+                let conj = match (l, disj) {
+                    ("en", false) => " and ",
+                    ("en", true) => " or ",
+                    ("ru", false) => " и ",
+                    ("ru", true) => " или ",
+                    (_, false) => " va ",
+                    (_, true) => " yoki ",
+                };
+                Value::str(&match items.len() {
+                    0 => String::new(),
+                    1 => items[0].clone(),
+                    n => format!("{}{}{}{}", items[..n - 1].join(", "), if l == "en" && n > 2 { "," } else { "" }, conj, items[n - 1]),
+                })
+            }
+            _ => Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("locale"), Value::str(loc))]))),
+        })
+    }
+
     /// delete o.k — Proxy deleteProperty, obyekt kaliti, massiv elementi (teşik).
     fn delete_key(&mut self, ov: &Value, k: &str, doc: &mut Doc) -> R {
         if let Some((t, h)) = proxy_parts(ov) {
@@ -3825,6 +4218,211 @@ impl Engine {
         let new_arr = |v: Vec<Value>| Value::Arr(Rc::new(RefCell::new(v)));
         Ok(match name {
             "noop" => Value::Undef,
+            "ta.from" => {
+                let Value::Host(h) = &this else { return Ok(Value::Undef) };
+                let kind = ta_kind(h).unwrap_or(1);
+                let vals = self.iter_vals(&arg(0), doc)?.unwrap_or_default();
+                let f = arg(1);
+                let vals = if matches!(f, Value::Undef) {
+                    vals
+                } else {
+                    let mut o = Vec::new();
+                    for (i, x) in vals.into_iter().enumerate() {
+                        o.push(self.call(&f, alloc::vec![x, Value::Num(i as f64)], Value::Undef, doc)?);
+                    }
+                    o
+                };
+                ta_from(kind, &vals)
+            }
+            "buf.slice" => {
+                let Value::Buf(b) = &this else { return Ok(Value::Undef) };
+                let len = b.borrow().len();
+                let (a0, a1) = slice_range(len, &arg(0), &arg(1));
+                Value::Buf(Rc::new(RefCell::new(b.borrow()[a0..a1.max(a0)].to_vec())))
+            }
+            "dv.m" => {
+                let Value::Arr(p) = &this else { return Ok(Value::Undef) };
+                let (Some(Value::TArr(t)), Some(m)) = (p.borrow().first().cloned(), p.borrow().get(1).map(|v| v.to_string())) else { return Ok(Value::Undef) };
+                let tname = &m[3..];
+                let kind = match tname {
+                    "Int8" => 0,
+                    "Uint8" => 1,
+                    "Int16" => 3,
+                    "Uint16" => 4,
+                    "Int32" => 5,
+                    "Uint32" => 6,
+                    "Float32" => 7,
+                    "Float64" => 8,
+                    "BigInt64" => 9,
+                    "BigUint64" => 10,
+                    _ => return Err(err(&format!("DataView.{} yöq", m))),
+                };
+                let sz = ta_size(kind);
+                let pos = arg(0).num() as usize;
+                if pos + sz > t.len {
+                    return Err(err("RangeError: DataView çegarasidan taşqari"));
+                }
+                let at = t.off + pos;
+                if m.starts_with("get") {
+                    let le = arg(1).truthy();
+                    let b = t.buf.borrow();
+                    ta_read(&b[at..at + sz], kind, le)
+                } else {
+                    let le = arg(2).truthy();
+                    let mut b = t.buf.borrow_mut();
+                    ta_write(&mut b[at..at + sz], kind, &arg(1), le);
+                    Value::Undef
+                }
+            }
+            "ta.m" => {
+                let Value::Arr(p) = &this else { return Ok(Value::Undef) };
+                let (Some(tv @ Value::TArr(_)), Some(m)) = (p.borrow().first().cloned(), p.borrow().get(1).map(|v| v.to_string())) else { return Ok(Value::Undef) };
+                let Value::TArr(t) = &tv else { return Ok(Value::Undef) };
+                match m.as_str() {
+                    "set" => {
+                        let src = self.iter_vals(&arg(0), doc)?.unwrap_or_default();
+                        let off = arg(1).num().max(0.0) as usize;
+                        if off + src.len() > t.len {
+                            return Err(err("RangeError: set — sig'maydi"));
+                        }
+                        for (i, v) in src.iter().enumerate() {
+                            t.set(off + i, v);
+                        }
+                        Value::Undef
+                    }
+                    "subarray" => {
+                        let (a0, a1) = slice_range(t.len, &arg(0), &arg(1));
+                        let sz = ta_size(t.kind);
+                        Value::TArr(Rc::new(TA { buf: t.buf.clone(), off: t.off + a0 * sz, len: a1.saturating_sub(a0), kind: t.kind }))
+                    }
+                    "slice" => {
+                        let (a0, a1) = slice_range(t.len, &arg(0), &arg(1));
+                        let v: Vec<Value> = (a0..a1.max(a0)).map(|i| t.get(i)).collect();
+                        ta_from(t.kind, &v)
+                    }
+                    "fill" => {
+                        let (a0, a1) = slice_range(t.len, &arg(1), &arg(2));
+                        for i in a0..a1 {
+                            t.set(i, &arg(0));
+                        }
+                        tv.clone()
+                    }
+                    "sort" | "reverse" => {
+                        let mut v = t.vals();
+                        if m == "reverse" {
+                            v.reverse();
+                        } else if matches!(arg(0), Value::Undef) {
+                            v.sort_by(|a, b| a.num().partial_cmp(&b.num()).unwrap_or(core::cmp::Ordering::Equal));
+                        } else {
+                            let tmp = Value::Arr(Rc::new(RefCell::new(v)));
+                            let f = self.get(&tmp, "sort", doc)?;
+                            self.call(&f, alloc::vec![arg(0)], tmp.clone(), doc)?;
+                            let Value::Arr(a) = tmp else { unreachable!() };
+                            v = a.borrow().clone();
+                        }
+                        for (i, x) in v.iter().enumerate() {
+                            t.set(i, x);
+                        }
+                        tv.clone()
+                    }
+                    _ => {
+                        // qolgan usullar oddiy massiv nusxasida; map/filter — shu turdagi massiv
+                        let tmp = Value::Arr(Rc::new(RefCell::new(t.vals())));
+                        let f = self.get(&tmp, &m, doc)?;
+                        if matches!(f, Value::Undef) {
+                            return Err(err(&format!("{}.{} — funksiya emas", TA_NAMES.get(t.kind as usize).unwrap_or(&"TypedArray"), m)));
+                        }
+                        let r = self.call(&f, a.clone(), tmp, doc)?;
+                        match (&r, m.as_str()) {
+                            (Value::Arr(x), "map" | "filter") => ta_from(t.kind, &x.borrow()),
+                            _ => r,
+                        }
+                    }
+                }
+            }
+            "te.encode" => {
+                let s = if matches!(arg(0), Value::Undef) { String::new() } else { arg(0).to_string() };
+                let b = s.into_bytes();
+                let n = b.len();
+                Value::TArr(Rc::new(TA { buf: Rc::new(RefCell::new(b)), off: 0, len: n, kind: 1 }))
+            }
+            "td.decode" => {
+                let bytes: Vec<u8> = match arg(0) {
+                    Value::Buf(b) => b.borrow().clone(),
+                    Value::TArr(t) => {
+                        let sz = if t.kind == TK_DV { 1 } else { ta_size(t.kind) };
+                        t.buf.borrow()[t.off..(t.off + t.len * sz).min(t.buf.borrow().len())].to_vec()
+                    }
+                    Value::Arr(a) => a.borrow().iter().map(|v| v.num() as u8).collect(),
+                    _ => Vec::new(),
+                };
+                Value::str(&String::from_utf8_lossy(&bytes))
+            }
+            "btoa" => {
+                let s = arg(0).to_string();
+                if s.chars().any(|c| c as u32 > 255) {
+                    return Err(err("InvalidCharacterError: btoa faqat Latin-1 belgilarni qabul qiladi"));
+                }
+                let bytes: Vec<u8> = s.chars().map(|c| c as u32 as u8).collect();
+                Value::str(&crate::jsx::b64_encode(&bytes))
+            }
+            "atob" => {
+                let b = crate::jsx::b64_decode(&arg(0).to_string()).ok_or_else(|| err("InvalidCharacterError: base64 emas"))?;
+                Value::str(&b.iter().map(|&c| c as char).collect::<String>())
+            }
+            "queueMicrotask" => {
+                let p = new_prom();
+                self.resolve(&p, Value::Undef);
+                let f = arg(0);
+                let pv = Value::Promise(p);
+                let then = self.get(&pv, "then", doc)?;
+                self.call(&then, alloc::vec![f], pv, doc)?;
+                Value::Undef
+            }
+            "num.toLocale" | "date.toLocale" | "date.toLocaleDate" | "date.toLocaleTime" => {
+                let loc = match arg(0) {
+                    Value::Undef => String::from("uz"),
+                    Value::Arr(x) => x.borrow().first().map(|v| v.to_string()).unwrap_or_else(|| String::from("uz")),
+                    v => v.to_string(),
+                };
+                let mut opts = arg(1);
+                if name != "num.toLocale" && matches!(opts, Value::Undef) {
+                    // standart: sana / vaqt / ikkalasi
+                    let o: Vec<(String, Value)> = match name {
+                        "date.toLocaleDate" => alloc::vec![(String::from("year"), Value::str("numeric")), (String::from("month"), Value::str("numeric")), (String::from("day"), Value::str("numeric"))],
+                        "date.toLocaleTime" => alloc::vec![(String::from("hour"), Value::str("numeric")), (String::from("minute"), Value::str("2-digit")), (String::from("second"), Value::str("2-digit"))],
+                        _ => alloc::vec![(String::from("year"), Value::str("numeric")), (String::from("month"), Value::str("numeric")), (String::from("day"), Value::str("numeric")), (String::from("hour"), Value::str("numeric")), (String::from("minute"), Value::str("2-digit")), (String::from("second"), Value::str("2-digit"))],
+                    };
+                    opts = Value::Obj(Rc::new(RefCell::new(o)));
+                }
+                self.intl_call(if name == "num.toLocale" { "intl.nf" } else { "intl.dtf" }, &loc, &opts, &alloc::vec![this.clone()], doc)?
+            }
+            "num.toPrecision" => {
+                let p = arg(0).num().clamp(1.0, 21.0) as i32;
+                let x = this.num();
+                if x == 0.0 || !x.is_finite() {
+                    Value::str(&num_str(x))
+                } else {
+                    let mut e = 0i32;
+                    let mut a = x.abs();
+                    while a >= 10.0 {
+                        a /= 10.0;
+                        e += 1;
+                    }
+                    while a < 1.0 {
+                        a *= 10.0;
+                        e -= 1;
+                    }
+                    let d = (p - 1 - e).max(0) as usize;
+                    Value::str(&format!("{:.*}", d, x))
+                }
+            }
+            "intl.nf" | "intl.dtf" | "intl.coll" | "intl.pr" | "intl.rtf" | "intl.lf" | "intl.ro" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                let loc = own(o, "\u{0}loc").map(|v| v.to_string()).unwrap_or_else(|| String::from("uz"));
+                let opts = own(o, "\u{0}opts").unwrap_or(Value::Undef);
+                self.intl_call(name, &loc, &opts, &a, doc)?
+            }
             "ev.prevent" => {
                 self.prevented = true;
                 Value::Undef
@@ -4185,7 +4783,7 @@ impl Engine {
             "obj.has" => Value::Bool(matches!(&this, Value::Obj(o) if o.borrow().iter().any(|(k, _)| *k == arg(0).to_string()))),
             "arr.isArray" => Value::Bool(matches!(arg(0), Value::Arr(_))),
             "arr.from" => match arg(0) {
-                c @ Value::Gen(_) => {
+                c @ (Value::Gen(_) | Value::TArr(_)) => {
                     let items = self.iter_vals(&c, doc)?.unwrap_or_default();
                     let f = arg(1);
                     if matches!(f, Value::Undef) {
@@ -4818,6 +5416,8 @@ fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Host(x), Value::Host(y)) => x == y,
         (Value::Sym(x), Value::Sym(y)) => x.0 == y.0,
         (Value::Big(x), Value::Big(y)) => x == y,
+        (Value::TArr(x), Value::TArr(y)) => Rc::ptr_eq(x, y),
+        (Value::Buf(x), Value::Buf(y)) => Rc::ptr_eq(x, y),
         (Value::Gen(x), Value::Gen(y)) => Rc::ptr_eq(x, y),
         _ => false,
     }
@@ -4945,6 +5545,20 @@ fn binop(op: &str, l: &Value, r: &Value) -> Value {
         "in" => Value::Bool(match r {
             Value::Obj(o) => o.borrow().iter().any(|(k, _)| *k == l.to_string()),
             Value::Arr(a) => (l.num() as usize) < a.borrow().len(),
+            _ => false,
+        }),
+        "instanceof" if matches!(r, Value::Host(_)) => Value::Bool(match (l, r) {
+            (Value::Undef | Value::Null | Value::Num(_) | Value::Str(_) | Value::Bool(_) | Value::Sym(_) | Value::Big(_), _) => false,
+            (_, Value::Host("Object")) => true,
+            (Value::Arr(_), Value::Host("Array")) => true,
+            (Value::Date(_), Value::Host("Date")) => true,
+            (Value::Promise(_), Value::Host("Promise")) => true,
+            (Value::Buf(_), Value::Host("ArrayBuffer")) => true,
+            (Value::TArr(t), Value::Host(h)) => ta_kind(h) == Some(t.kind) || (*h == "DataView" && t.kind == TK_DV),
+            (Value::Obj(_), Value::Host("RegExp")) => is_re(l),
+            (Value::Obj(_), Value::Host("Map")) => coll_parts(l).is_some_and(|c| c.0),
+            (Value::Obj(_), Value::Host("Set")) => coll_parts(l).is_some_and(|c| !c.0),
+            (Value::Func(..) | Value::Native(..), Value::Host("Function")) => true,
             _ => false,
         }),
         "instanceof" => Value::Bool({

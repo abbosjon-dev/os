@@ -738,7 +738,7 @@
       "batch": 18,
       "title": "JS kutubxonasi: ArrayBuffer, typed arrays, DataView, TextEncoder/Decoder, atob/btoa, Intl (NumberFormat, DateTimeFormat, Collator — uz/en/ru)",
       "detail": "self-test.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T98",
