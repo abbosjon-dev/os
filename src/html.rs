@@ -282,6 +282,8 @@ pub struct Doc {
     pub focused: u16,   // :focus — fokusdagi element (NO_EL — yöq)
     /// Hujjatdan uzilgan elementlar (removeChild / remove): (element, bloklari, satr içidami)
     pub stash: Vec<(u16, Vec<Block>, bool)>,
+    /// <template> elementlari tarkibi (element, HTML)
+    pub tmpl: Vec<(u16, String)>,
 }
 
 /// Uzilgan elementning otasi (hujjatda emas, lekin qayta qöşiliş mumkin).
@@ -454,7 +456,7 @@ pub const NO_EL: u16 = u16::MAX;
 
 impl Doc {
     pub fn empty() -> Doc {
-        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL, stash: Vec::new() }
+        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL, stash: Vec::new(), tmpl: Vec::new() }
     }
     /// <details> ni oçadi / yopadi.
     pub fn toggle_details(&mut self, d: u16) {
@@ -1871,7 +1873,7 @@ tr{display:flex}td,th{padding:3px}th{font-weight:bold}\
 h4{font-size:1em}h5{font-size:.83em}h6{font-size:.67em}dt{font-weight:bold}caption{text-align:center;font-weight:bold}\
 figcaption{font-size:.85em;text-align:center}fieldset{border:1px solid #808080;padding:8px;border-radius:6px;margin:8px 0}\
 legend{font-weight:bold}address{font-style:italic}summary{font-weight:bold}sub,sup{font-size:.75em}kbd{font-size:.9em}\
-figure{margin:8px 0}marquee,hgroup,search,dialog,frameset,listing,xmp,plaintext{display:block}nobr{white-space:nowrap}\
+marquee{overflow:hidden;white-space:nowrap;animation:zamin-marquee 9s linear infinite}marquee[direction=right]{animation-direction:reverse}marquee[behavior=alternate]{animation-direction:alternate}marquee[direction=up],marquee[direction=down]{animation-name:zamin-marquee-v}marquee[direction=down]{animation-direction:reverse}@keyframes zamin-marquee{from{transform:translateX(100%)}to{transform:translateX(-100%)}}@keyframes zamin-marquee-v{from{transform:translateY(100%)}to{transform:translateY(-100%)}}slot{display:contents}template{display:none}figure{margin:8px 0}marquee,hgroup,search,dialog,frameset,listing,xmp,plaintext{display:block}nobr{white-space:nowrap}\
 dialog{border:2px solid #555555;padding:12px;margin:8px 0;border-radius:6px}rt{font-size:.75em}strike,s{text-decoration:line-through}\
 acronym{text-decoration:underline dotted}tt{font-size:.9em}dir{display:block}";
 
@@ -3393,6 +3395,10 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 i = e;
                 continue;
             }
+            // Deklarativ shadow DOM: <template shadowrootmode> — tarkibi xost içida çiziladi
+            if !closing && name == "template" && (attr(t, "shadowrootmode").is_some() || attr(t, "shadowroot").is_some()) {
+                continue;
+            }
             if !closing && matches!(name.as_str(), "script" | "style" | "noscript" | "template" | "noframes" | "noembed" | "datalist") {
                 let close = alloc::format!("</{}", name);
                 let low = src[i..].to_ascii_lowercase();
@@ -3410,8 +3416,20 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         }
                     }
                 }
+                if name == "template" && p.doc.elems.len() < 60_000 {
+                    // <template>: element sifatida ro'yxatga olinadi, tarkibi JS uçun saqlanadi (content)
+                    let id = attr(t, "id").unwrap_or_default();
+                    let classes: Vec<String> = attr(t, "class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default();
+                    let parent = p.el();
+                    p.doc.elems.push(ElInfo { id, tag: String::from("template"), onclick: None, classes, parent, label_for: String::new(), style: String::new(), attrs: all_attrs(t), nth: 0, after: u32::MAX, ser: 0, after_t: u32::MAX, empty: false });
+                    let k = (p.doc.elems.len() - 1) as u16;
+                    p.doc.tmpl.push((k, String::from(&src[i..e])));
+                }
                 p.note_child(&name, t);
                 i = e;
+                continue;
+            }
+            if closing && name == "template" {
                 continue;
             }
             if closing && (name == "body" || name == "html") {

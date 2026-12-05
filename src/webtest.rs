@@ -322,3 +322,54 @@ pub fn self_test_webapi() -> Result<usize, String> {
     }
     Ok(n)
 }
+
+/// T102: <template>, custom elements, shadow DOM va slot lar.
+pub fn self_test_components() -> Result<usize, String> {
+    const HTML: &str = "<body><template id=\"t\"><li class=\"it\"><b>X</b></li></template><ul id=\"l\"></ul><my-box id=\"mb\" title=\"z\"><span slot=\"h\">Sarlavha</span>Matn</my-box><div id=\"host\"><span>light</span></div><marquee id=\"mq\">Yugur</marquee></body>";
+    let cases: &[(&str, &str, &str)] = &[
+        // template: ko'rinmaydi, content — DocumentFragment
+        ("", "document.querySelectorAll('.it').length + document.getElementById('t').tagName", "0TEMPLATE"),
+        ("const t = document.getElementById('t'); const c = t.content.cloneNode(true); c.querySelector('b').textContent = 'Y'; const l = document.getElementById('l'); l.appendChild(c); l.appendChild(document.importNode(t.content, true));",
+            "document.querySelectorAll('#l li').length + document.querySelector('#l b').textContent + document.getElementById('t').content.childNodes.length + document.querySelectorAll('#l b')[1].textContent", "2Y1X"),
+        // custom element: mavjud elementni yangilaş, kuzatiladigan atributlar, hayot sikli
+        ("var log = []; class MyBox extends HTMLElement { static get observedAttributes() { return ['title']; } constructor() { super(); this.n = 1; log.push('c'); } connectedCallback() { log.push('con' + this.id); } attributeChangedCallback(a, o, v) { log.push(a + '=' + v); } hi() { return 'hi' + this.n; } } customElements.define('my-box', MyBox); document.getElementById('mb').setAttribute('title', 'q'); document.getElementById('mb').setAttribute('lang', 'uz');",
+            "log.join() + '|' + document.getElementById('mb').hi() + (customElements.get('my-box') === MyBox)", "c,title=z,conmb,title=q|hi1true"),
+        // createElement → qöşilganda konstruktor + connected, remove → disconnected
+        ("var s = ''; class XB extends HTMLElement { constructor() { super(); s += 'k'; } connectedCallback() { s += 'c'; this.textContent = 'ok'; } disconnectedCallback() { s += 'd'; } get dbl() { return 2 * this.v; } } customElements.define('x-b', XB); const e = document.createElement('x-b'); e.v = 21; s += '|'; document.body.appendChild(e); s += document.querySelector('x-b').textContent + e.dbl; e.remove();",
+            "s + document.querySelectorAll('x-b').length", "|kcok42d0"),
+        ("var r = ''; customElements.whenDefined('z-z').then(c => r = typeof c); customElements.define('z-z', class extends HTMLElement {});", "r", "function"),
+        ("var r = ''; try { customElements.define('nodash', class extends HTMLElement {}); } catch (e) { r = 'err'; }", "r", "err"),
+        // shadow DOM: open root, slot, scoped style
+        ("const h = document.getElementById('host'); var sr = h.attachShadow({ mode: 'open' }); sr.innerHTML = '<style>p { color: red } :host { display: block }</style><p class=\"in\" id=\"in2\">ichki <slot></slot></p>';",
+            "(document.getElementById('host').shadowRoot === sr) + ':' + sr.querySelector('.in').textContent + ':' + sr.getElementById('in2').id + ':' + (sr.host === document.getElementById('host')) + sr.mode", "true:ichki light:in2:trueopen"),
+        // nomli slot lar, zaxira tarkib, closed rejim
+        ("const sr = document.getElementById('mb').attachShadow({ mode: 'closed' }); sr.innerHTML = '<h3><slot name=\"h\">yoq</slot></h3><div><slot>zaxira</slot></div><i><slot name=\"f\">F</slot></i>';",
+            "(document.getElementById('mb').shadowRoot === null) + document.querySelector('#mb h3').textContent + '/' + document.querySelector('#mb div').textContent.trim() + '/' + document.querySelector('#mb i').textContent", "trueSarlavha/Matn/F"),
+        // bog'lanmagan elementda innerHTML → daraxt
+        ("const d = document.createElement('div'); d.innerHTML = '<p class=\"a\">x<b id=\"q\">y</b></p>'; var r = d.querySelector('#q').textContent + d.children.length + d.textContent;", "r", "y1xy"),
+        // expando xossalar
+        ("const a = document.getElementById('l'); a.foo = 5; a.bar = { x: 1 };", "'' + document.getElementById('l').foo + document.getElementById('l').bar.x", "51"),
+        // custom element ichida shadow root
+        ("class UC extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: 'open' }); r.innerHTML = '<b>' + this.getAttribute('ism') + '</b>'; } } customElements.define('u-c', UC); document.body.insertAdjacentHTML('beforeend', '<u-c ism=\"Ali\"></u-c>');",
+            "document.querySelector('u-c b').textContent + !!document.querySelector('u-c').shadowRoot", "Alitrue"),
+    ];
+    let mut n = 0;
+    let mut errs = String::new();
+    for &(code, res, want) in cases {
+        match crate::js::test_webapi(HTML, code, &[], 0.0, res) {
+            Ok(got) if got == want => n += 1,
+            Ok(got) => errs.push_str(&alloc::format!("\n    {} → {} (kutilgan {})", code, got, want)),
+            Err(e) => errs.push_str(&alloc::format!("\n    {} → {}", code, e)),
+        }
+    }
+    let sc = crate::js::scope_css(":host { a: 1 } .x, p { b: 2 } :host(.on) i { c: 3 }", "my-el");
+    if sc.replace(' ', "") == "my-el{a:1}my-el.x,my-elp{b:2}my-el.oni{c:3}" || sc == "my-el{ a: 1 }my-el .x,my-el p{ b: 2 }my-el.on i{ c: 3 }" {
+        n += 1;
+    } else {
+        errs.push_str(&alloc::format!("\n    scope_css → {}", sc));
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    Ok(n)
+}

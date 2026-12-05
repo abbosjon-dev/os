@@ -773,7 +773,7 @@
       "batch": 18,
       "title": "HTML: <template> (content, cloneNode), custom elements (customElements.define, connectedCallback), shadow DOM (attachShadow, <slot>, uslub izolyatsiyasi), <marquee> harakati",
       "detail": "zamin://web7.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T103",

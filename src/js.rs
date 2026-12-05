@@ -488,6 +488,306 @@ fn strip_zv(h: &str) -> String {
     out
 }
 
+/// Hujjat elementining öz xossasi (custom element nusxasiga emas, elementga yoziladi).
+fn is_dom_key(k: &str) -> bool {
+    matches!(
+        k,
+        "textContent" | "innerText" | "innerHTML" | "outerHTML" | "className" | "id" | "hidden" | "width" | "height" | "value" | "checked" | "src" | "href" | "title" | "alt" | "name" | "type" | "placeholder" | "lang" | "dir" | "role" | "rel" | "target" | "htmlFor" | "style" | "classList" | "dataset" | "children" | "childNodes" | "parentNode" | "parentElement" | "firstChild" | "lastChild" | "firstElementChild" | "lastElementChild" | "nextElementSibling" | "previousElementSibling" | "tagName" | "nodeName" | "nodeType" | "isConnected" | "shadowRoot" | "attributes"
+    ) || (k.starts_with("on") && k.len() > 2 && k[2..].chars().all(|c| c.is_ascii_lowercase()))
+}
+
+fn text_node(t: &str) -> Value {
+    Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("__text"), Value::str(t))])))
+}
+
+/// Bog'lanmagan tugunlar daraxtining çuqur nusxasi (tinglovçilarsiz).
+fn clone_vel(v: &Value) -> Value {
+    let Value::Obj(o) = v else { return v.clone() };
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for (k, x) in o.borrow().iter() {
+        match k.as_str() {
+            "__ls" | "__el" => {}
+            "__kids" => {
+                let kids = match x {
+                    Value::Arr(a) => a.borrow().iter().map(clone_vel).collect(),
+                    _ => Vec::new(),
+                };
+                out.push((k.clone(), Value::Arr(Rc::new(RefCell::new(kids)))));
+            }
+            "style" | "dataset" | "__attrs" => {
+                let c = match x {
+                    Value::Obj(s) => Value::Obj(Rc::new(RefCell::new(s.borrow().clone()))),
+                    v => v.clone(),
+                };
+                out.push((k.clone(), c));
+            }
+            _ => out.push((k.clone(), x.clone())),
+        }
+    }
+    Value::Obj(Rc::new(RefCell::new(out)))
+}
+
+type KidList = Rc<RefCell<Vec<Value>>>;
+
+/// HTML matnidan bog'lanmagan tugunlar daraxti (template, innerHTML yaratilgan elementda).
+fn html_to_vel(src: &str) -> Vec<Value> {
+    let b = src.as_bytes();
+    let mut root: Vec<Value> = Vec::new();
+    let mut stack: Vec<(String, KidList)> = Vec::new();
+    let mut i = 0;
+    fn push(root: &mut Vec<Value>, stack: &[(String, KidList)], v: Value) {
+        match stack.last() {
+            Some((_, k)) => k.borrow_mut().push(v),
+            None => root.push(v),
+        }
+    }
+    let mut guard = 0;
+    while i < b.len() && guard < 200_000 {
+        guard += 1;
+        if b[i] == b'<' {
+            let rest = &src[i..];
+            if rest.starts_with("<!--") {
+                i = rest.find("-->").map(|x| i + x + 3).unwrap_or(b.len());
+                continue;
+            }
+            if rest.starts_with("</") {
+                let end = rest.find('>').map(|x| i + x).unwrap_or(b.len());
+                let name = src[i + 2..end].trim().to_ascii_lowercase();
+                if let Some(p) = stack.iter().rposition(|(t, _)| *t == name) {
+                    stack.truncate(p);
+                }
+                i = (end + 1).min(b.len());
+                continue;
+            }
+            if rest.starts_with("<!") {
+                i = rest.find('>').map(|x| i + x + 1).unwrap_or(b.len());
+                continue;
+            }
+            let mut j = i + 1;
+            while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'>' && b[j] != b'/' {
+                j += 1;
+            }
+            let name = src[i + 1..j].to_ascii_lowercase();
+            if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic() {
+                push(&mut root, &stack, text_node("<"));
+                i += 1;
+                continue;
+            }
+            let mut attrs: Vec<(String, String)> = Vec::new();
+            let mut self_close = false;
+            loop {
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j >= b.len() {
+                    break;
+                }
+                if b[j] == b'>' {
+                    j += 1;
+                    break;
+                }
+                if b[j] == b'/' {
+                    self_close = true;
+                    j += 1;
+                    continue;
+                }
+                let s0 = j;
+                while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'=' && b[j] != b'>' && b[j] != b'/' {
+                    j += 1;
+                }
+                let an = src[s0..j].to_ascii_lowercase();
+                let mut av = String::new();
+                if j < b.len() && b[j] == b'=' {
+                    j += 1;
+                    if j < b.len() && (b[j] == b'"' || b[j] == b'\'') {
+                        let q = b[j];
+                        let st = j + 1;
+                        let en = b[st..].iter().position(|&c| c == q).map(|x| st + x).unwrap_or(b.len());
+                        av = crate::html::decode_entities(&src[st..en]);
+                        j = (en + 1).min(b.len());
+                    } else {
+                        let st = j;
+                        while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'>' {
+                            j += 1;
+                        }
+                        av = crate::html::decode_entities(&src[st..j]);
+                    }
+                }
+                if !an.is_empty() {
+                    attrs.push((an, av));
+                } else if j == s0 {
+                    j += 1;
+                }
+            }
+            i = j;
+            if matches!(name.as_str(), "li" | "p" | "option" | "td" | "th" | "tr" | "dt" | "dd") && stack.last().is_some_and(|(t, _)| *t == name) {
+                stack.pop();
+            }
+            let kids: KidList = Rc::new(RefCell::new(Vec::new()));
+            let mut fields: Vec<(String, Value)> = alloc::vec![(String::from("__tag"), Value::str(&name))];
+            let mut other: Vec<(String, Value)> = Vec::new();
+            let mut id = String::new();
+            let mut cls = String::new();
+            for (k, v) in attrs {
+                match k.as_str() {
+                    "id" => id = v,
+                    "class" => cls = v,
+                    _ => other.push((k, Value::str(&v))),
+                }
+            }
+            fields.push((String::from("className"), Value::str(&cls)));
+            fields.push((String::from("id"), Value::str(&id)));
+            if !other.is_empty() {
+                fields.push((String::from("__attrs"), Value::Obj(Rc::new(RefCell::new(other)))));
+            }
+            if matches!(name.as_str(), "script" | "style" | "textarea" | "title") && !self_close {
+                let close = alloc::format!("</{}", name);
+                let low = src[i..].to_ascii_lowercase();
+                let e = low.find(&close).map(|x| i + x).unwrap_or(b.len());
+                fields.push((String::from("innerHTML"), Value::str(&src[i..e])));
+                fields.push((String::from("__kids"), Value::Arr(kids)));
+                push(&mut root, &stack, Value::Obj(Rc::new(RefCell::new(fields))));
+                i = src[e..].find('>').map(|x| e + x + 1).unwrap_or(b.len());
+                continue;
+            }
+            fields.push((String::from("__kids"), Value::Arr(kids.clone())));
+            push(&mut root, &stack, Value::Obj(Rc::new(RefCell::new(fields))));
+            if !self_close && !crate::html::is_void(&name) && stack.len() < 256 {
+                stack.push((name, kids));
+            }
+        } else {
+            let e = src[i..].find('<').map(|x| i + x).unwrap_or(b.len());
+            let t = crate::html::decode_entities(&src[i..e]);
+            if !t.is_empty() {
+                push(&mut root, &stack, text_node(&t));
+            }
+            i = e;
+        }
+    }
+    root
+}
+
+/// Shadow uslublarini xost tegiga cheklaş: `.a {}` → `teg .a {}`, `:host` → `teg`.
+pub fn scope_css(css: &str, tag: &str) -> String {
+    let mut out = String::new();
+    let mut rest = css;
+    while let Some(open) = rest.find('{') {
+        let sel = rest[..open].trim();
+        let mut depth = 0;
+        let mut close = rest.len();
+        for (k, c) in rest[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = open + k;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let body = &rest[open + 1..close.min(rest.len())];
+        if sel.starts_with('@') {
+            if sel.starts_with("@media") || sel.starts_with("@supports") {
+                out.push_str(&format!("{}{{{}}}", sel, scope_css(body, tag)));
+            } else {
+                out.push_str(&format!("{}{{{}}}", sel, body));
+            }
+        } else {
+            let parts: Vec<String> = sel
+                .split(',')
+                .map(|p| {
+                    let p = p.trim();
+                    if let Some(r) = p.strip_prefix(":host(") {
+                        let (inner, after) = r.split_once(')').unwrap_or((r, ""));
+                        format!("{}{}{}", tag, inner, after)
+                    } else if let Some(r) = p.strip_prefix(":host") {
+                        format!("{}{}", tag, r)
+                    } else if let Some(r) = p.strip_prefix("::slotted(") {
+                        format!("{} {}", tag, r.trim_end_matches(')'))
+                    } else {
+                        format!("{} {}", tag, p)
+                    }
+                })
+                .collect();
+            out.push_str(&format!("{}{{{}}}", parts.join(","), body));
+        }
+        rest = rest.get(close + 1..).unwrap_or("");
+    }
+    out
+}
+
+/// <slot name=x> → slot="x" li yorug' bolalar; nomsiz <slot> → qolganlari (yoki zaxira tarkib).
+fn fill_slots(html: &str, light: &[(String, String)], ltext: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    let mut used = alloc::vec![false; light.len()];
+    let mut default_at: Option<usize> = None;
+    let mut default_fallback = String::new();
+    while let Some(a) = rest.find("<slot") {
+        out.push_str(&rest[..a]);
+        let after = &rest[a..];
+        let te = after.find('>').unwrap_or(after.len());
+        let tag = &after[..te];
+        let name = tag
+            .split("name=")
+            .nth(1)
+            .map(|v| v.trim_start_matches(['"', '\'']).split(['"', '\'', ' ', '>', '/']).next().unwrap_or("").to_string())
+            .unwrap_or_default();
+        let (fallback, next) = if tag.ends_with('/') {
+            ("", after.get(te + 1..).unwrap_or(""))
+        } else {
+            let inner = after.get(te + 1..).unwrap_or("");
+            match inner.find("</slot>") {
+                Some(e) => (&inner[..e], &inner[e + 7..]),
+                None => ("", inner),
+            }
+        };
+        if name.is_empty() {
+            default_at = Some(out.len());
+            default_fallback = String::from(fallback);
+        } else {
+            let mut got = false;
+            for (k, (s, h)) in light.iter().enumerate() {
+                if *s == name {
+                    out.push_str(h);
+                    used[k] = true;
+                    got = true;
+                }
+            }
+            if !got {
+                out.push_str(fallback);
+            }
+        }
+        rest = next;
+    }
+    out.push_str(rest);
+    if let Some(at) = default_at {
+        let mut fill = String::new();
+        for (k, (s, h)) in light.iter().enumerate() {
+            if !used[k] && s.is_empty() {
+                fill.push_str(h);
+            }
+        }
+        if fill.is_empty() {
+            // xostning qolgan tarkibi (matn ham): nomli slot ga tegişli bolalarsiz
+            let mut t = String::from(ltext);
+            for (s, h) in light.iter() {
+                if !s.is_empty() {
+                    if let Some(p) = t.find(h.as_str()) {
+                        t.replace_range(p..p + h.len(), "");
+                    }
+                }
+            }
+            fill = if t.trim().is_empty() { default_fallback } else { t };
+        }
+        out.insert_str(at, &fill);
+    }
+    out
+}
+
 /// Haqiqiy <body> elementi (yaşirin body dan keyin ochilgan teg — bolalar unga tegişli).
 fn body_el(doc: &Doc) -> Option<usize> {
     let mut best = None;
@@ -2172,6 +2472,19 @@ pub struct Engine {
     hover_el: usize,
     mobs: Vec<MObs>,
     gobs: Vec<GObs>,
+    /// customElements: (teg nomi, sinf)
+    ce_defs: Vec<(String, Value)>,
+    /// Elementlarning JS obyektlari (expando xossalar, custom element nusxalari)
+    expando: alloc::collections::BTreeMap<usize, Value>,
+    /// attachShadow: xost → ShadowRoot obyekti
+    shadows: alloc::collections::BTreeMap<usize, Value>,
+    /// <template>.content keşi
+    tmpl_cache: alloc::collections::BTreeMap<usize, Value>,
+    /// Qöşilgan shadow uslublari (takrorlanmasin)
+    shadow_css: Vec<String>,
+    ce_scanned: usize,
+    no_redirect: bool,
+    ce_waits: Vec<(String, Rc<RefCell<Prom>>)>,
     ws: Vec<WsSlot>,
     /// window.scrollTo / scrollIntoView sörovi (CSS px) — GUI bajaradi
     pub scroll_req: Option<f32>,
@@ -2216,7 +2529,7 @@ impl Engine {
         for f in ["requestAnimationFrame", "cancelAnimationFrame"] {
             g.borrow_mut().vars.push((String::from(f), Value::Native(f, Box::new(Value::Undef))));
         }
-        for h in ["performance", "XMLHttpRequest", "WebSocket", "MutationObserver", "ResizeObserver", "IntersectionObserver"] {
+        for h in ["performance", "XMLHttpRequest", "WebSocket", "MutationObserver", "ResizeObserver", "IntersectionObserver", "customElements", "ShadowRoot", "DocumentFragment", "HTMLTemplateElement"] {
             g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
         }
         for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm", "structuredClone", "atob", "btoa", "queueMicrotask"] {
@@ -2241,6 +2554,14 @@ impl Engine {
             hover_el: usize::MAX,
             mobs: Vec::new(),
             gobs: Vec::new(),
+            ce_defs: Vec::new(),
+            expando: alloc::collections::BTreeMap::new(),
+            shadows: alloc::collections::BTreeMap::new(),
+            tmpl_cache: alloc::collections::BTreeMap::new(),
+            shadow_css: Vec::new(),
+            ce_scanned: 0,
+            no_redirect: false,
+            ce_waits: Vec::new(),
             ws: Vec::new(),
             scroll_req: None,
             url: String::new(),
@@ -2355,6 +2676,9 @@ impl Engine {
         }
         if self.mobs.iter().any(|m| !m.records.is_empty()) {
             self.deliver_mutations(doc);
+        }
+        if !self.ce_defs.is_empty() && doc.elems.len() > self.ce_scanned {
+            let _ = self.ce_upgrade_all(doc);
         }
     }
 
@@ -3139,6 +3463,14 @@ impl Engine {
                 ls.borrow_mut().push(Value::Arr(Rc::new(RefCell::new(alloc::vec![arg(0), arg(1), arg(2)]))));
                 Value::Undef
             }
+            "vel.clone" if obj_field(o, "__html").is_none() && arg(0).truthy() => clone_vel(this),
+            "vel.clone" if obj_field(o, "__html").is_none() && obj_field(o, "__tag").is_some() => {
+                let c = clone_vel(this);
+                if let Value::Obj(x) = &c {
+                    x.borrow_mut().retain(|(k, _)| k != "__kids");
+                }
+                c
+            }
             "vel.clone" => {
                 let mut binds = Vec::new();
                 let h = self.obj_html(this, &mut binds, doc);
@@ -3343,6 +3675,12 @@ impl Engine {
                 return Err(Ctl::Throw(Value::str("HierarchyRequestError: tugunni bu yerga qöşib bölmaydi")));
             }
             self.mutated("childList", parent, &[Value::Elem(i)], &[], None, None, doc);
+            if !self.expando.is_empty() && doc.connected(i) {
+                let ks: Vec<usize> = self.expando.keys().copied().filter(|&k| k == i || doc.within(k as u16, i as u16)).collect();
+                for k in ks {
+                    self.ce_callback(k, "connectedCallback", Vec::new(), doc);
+                }
+            }
             return Ok(());
         }
         self.mutated("childList", parent, &[node.clone()], &[], None, None, doc);
@@ -3354,6 +3692,7 @@ impl Engine {
         let range = doc.insert_html(parent, before, &html);
         // yaratilgan obyektlarni yangi elementlarga bog'laş
         let mut moves: Vec<(usize, usize)> = Vec::new(); // (köçiriladigan, belgi elementi)
+        let mut ce_new: Vec<usize> = Vec::new();
         for k in range {
             let Some(e) = doc.elems.get_mut(k) else { continue };
             if let Some(p) = e.attrs.iter().position(|(n, _)| n == "data-zv") {
@@ -3361,9 +3700,18 @@ impl Engine {
                 e.attrs.remove(p);
                 if let Some((_, Value::Obj(o))) = binds.iter().find(|(m, _)| *m == mark) {
                     let o = o.clone();
-                    // xossalar endi hujjat elementida yaşaydi
-                    o.borrow_mut().retain(|(n, _)| matches!(n.as_str(), "__tag" | "__ls" | "onclick" | "onsubmit" | "oninput" | "onchange" | "onkeydown" | "onkeyup"));
+                    let is_ce = own(&o, "\u{0}ce").is_some();
+                    // xossalar endi hujjat elementida yaşaydi (custom element nusxasida — sinf maydonlari qoladi)
+                    if is_ce {
+                        o.borrow_mut().retain(|(n, _)| !is_dom_key(n) && !matches!(n.as_str(), "__kids" | "__attrs"));
+                    } else {
+                        o.borrow_mut().retain(|(n, _)| matches!(n.as_str(), "__tag" | "__ls" | "onclick" | "onsubmit" | "oninput" | "onchange" | "onkeydown" | "onkeyup"));
+                    }
                     o.borrow_mut().push((String::from("__el"), Value::Num(k as f64)));
+                    if is_ce {
+                        self.expando.insert(k, Value::Obj(o.clone()));
+                        ce_new.push(k);
+                    }
                     let ls = obj_field(&o, "__ls");
                     if let Some(Value::Arr(ls)) = ls {
                         for item in ls.borrow().iter() {
@@ -3389,20 +3737,40 @@ impl Engine {
             doc.attach(src, par, Some(mark));
             doc.detach(mark);
         }
+        for k in ce_new {
+            let Some(Value::Obj(o)) = self.expando.get(&k).cloned() else { continue };
+            let cls = own(&o, "\u{0}cls");
+            if let Some(cls) = cls {
+                o.borrow_mut().retain(|(n, _)| n != "\u{0}cls");
+                self.ce_construct(k, &cls, &Value::Obj(o.clone()), doc);
+            }
+            if doc.connected(k) {
+                self.ce_callback(k, "connectedCallback", Vec::new(), doc);
+            }
+        }
         Ok(())
     }
 
     /// Atributni özgartiriş + MutationObserver yozuvi.
     fn set_attr_obs(&mut self, doc: &mut Doc, el: usize, name: &str, val: Option<&str>) {
-        let old = if self.mobs.is_empty() { None } else { doc.get_attr(el, name) };
+        let ce = self.expando.contains_key(&el);
+        let old = if self.mobs.is_empty() && !ce { None } else { doc.get_attr(el, name) };
         doc.set_attr(el, name, val);
-        self.mutated("attributes", el, &[], &[], Some(&name.to_ascii_lowercase()), old, doc);
+        self.mutated("attributes", el, &[], &[], Some(&name.to_ascii_lowercase()), old.clone(), doc);
+        if ce {
+            self.ce_attr_changed(el, &name.to_ascii_lowercase(), old, val.map(String::from), doc);
+        }
     }
 
     /// Elementni uziş + otasi uçun childList yozuvi.
     fn detach_obs(&mut self, doc: &mut Doc, el: usize) {
         let p = doc.elems.get(el).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
+        let was = doc.connected(el);
+        let ks: Vec<usize> = if was { self.expando.keys().copied().filter(|&k| k == el || doc.within(k as u16, el as u16)).collect() } else { Vec::new() };
         doc.detach(el);
+        for k in ks {
+            self.ce_callback(k, "disconnectedCallback", Vec::new(), doc);
+        }
         if p != crate::html::NO_EL && p != crate::html::DETACHED {
             self.mutated("childList", p as usize, &[], &[Value::Elem(el)], None, None, doc);
         }
@@ -3454,6 +3822,161 @@ impl Engine {
             Value::Obj(o) => vel_bound(o).or_else(|| if o.borrow().first().is_some_and(|(k, _)| k == "\u{0}et") { Some(Rc::as_ptr(o) as *const u8 as usize) } else { None }),
             v => as_el(v),
         }
+    }
+
+    // ---------------- Custom elements, shadow DOM, template ----------------
+
+    /// get + getter (get X()) qöllab.
+    fn get_acc(&mut self, obj: &Value, key: &str, doc: &mut Doc) -> R {
+        let v = self.get(obj, key, doc)?;
+        if matches!(v, Value::Undef) {
+            if let Some(g) = find_acc(obj, "\u{0}get:", key) {
+                return self.call(&g, Vec::new(), obj.clone(), doc);
+            }
+        }
+        Ok(v)
+    }
+
+    /// Aniqlangan teglarga ega yangi (hali yangilanmagan) elementlar → sinf nusxasi.
+    fn ce_upgrade_all(&mut self, doc: &mut Doc) -> Result<(), Ctl> {
+        let start = self.ce_scanned;
+        self.ce_scanned = doc.elems.len();
+        for k in start..doc.elems.len() {
+            let tag = doc.elems[k].tag.clone();
+            if !tag.contains('-') || !doc.connected(k) {
+                continue;
+            }
+            if self.expando.get(&k).is_some_and(|x| matches!(x, Value::Obj(o) if own(o, "\u{0}ce").is_some())) {
+                continue;
+            }
+            let Some((_, cls)) = self.ce_defs.iter().find(|(n, _)| *n == tag).cloned() else { continue };
+            self.ce_upgrade(k, &cls, doc)?;
+        }
+        Ok(())
+    }
+
+    fn ce_upgrade(&mut self, k: usize, cls: &Value, doc: &mut Doc) -> Result<(), Ctl> {
+        let proto = self.get(cls, "prototype", doc)?;
+        let tag = doc.elems.get(k).map(|e| e.tag.clone()).unwrap_or_default();
+        let o = Value::Obj(Rc::new(RefCell::new(alloc::vec![
+            (String::from("__tag"), Value::str(&tag)),
+            (String::from("\u{0}ce"), Value::Bool(true)),
+            (String::from("__el"), Value::Num(k as f64)),
+            (String::from(K_PROTO), proto),
+        ])));
+        // oldingi expando xossalari saqlanadi
+        if let Some(Value::Obj(old)) = self.expando.get(&k).cloned() {
+            if let Value::Obj(n) = &o {
+                for (a, b) in old.borrow().iter() {
+                    n.borrow_mut().push((a.clone(), b.clone()));
+                }
+            }
+        }
+        self.expando.insert(k, o.clone());
+        self.ce_construct(k, cls, &o, doc);
+        self.ce_callback(k, "connectedCallback", Vec::new(), doc);
+        Ok(())
+    }
+
+    /// Konstruktor + boşlang'iç kuzatiladigan atributlar.
+    fn ce_construct(&mut self, k: usize, cls: &Value, o: &Value, doc: &mut Doc) {
+        if let Err(Ctl::Throw(v)) = self.construct(cls, Vec::new(), o, doc) {
+            self.errors += 1;
+            self.log.push(format!("Xato: <{}>: {}", doc.elems.get(k).map(|e| e.tag.clone()).unwrap_or_default(), v.to_string()));
+        }
+        let observed = self.get_acc(cls, "observedAttributes", doc).unwrap_or(Value::Undef);
+        if let Value::Arr(names) = observed {
+            for n in names.borrow().clone() {
+                let n = n.to_string().to_ascii_lowercase();
+                if let Some(v) = doc.get_attr(k, &n) {
+                    self.ce_callback(k, "attributeChangedCallback", alloc::vec![Value::str(&n), Value::Null, Value::str(&v)], doc);
+                }
+            }
+        }
+    }
+
+    /// Custom element hayot sikli çaqiruvi (bölsa).
+    fn ce_callback(&mut self, k: usize, name: &str, args: Vec<Value>, doc: &mut Doc) {
+        let Some(inst) = self.expando.get(&k).cloned() else { return };
+        if !matches!(&inst, Value::Obj(o) if own(o, "\u{0}ce").is_some()) {
+            return;
+        }
+        self.no_redirect = true;
+        let f = self.get(&inst, name, doc).unwrap_or(Value::Undef);
+        self.no_redirect = false;
+        if matches!(f, Value::Func(..) | Value::Native(..)) {
+            if let Err(Ctl::Throw(v)) = self.call(&f, args, inst, doc) {
+                self.errors += 1;
+                self.log.push(format!("Xato: {}: {}", name, v.to_string()));
+            }
+        }
+    }
+
+    /// Atribut özgardi: attributeChangedCallback (observedAttributes da bölsa).
+    fn ce_attr_changed(&mut self, k: usize, name: &str, old: Option<String>, new: Option<String>, doc: &mut Doc) {
+        let tag = doc.elems.get(k).map(|e| e.tag.clone()).unwrap_or_default();
+        let Some((_, cls)) = self.ce_defs.iter().find(|(n, _)| *n == tag).cloned() else { return };
+        let observed = self.get_acc(&cls, "observedAttributes", doc).unwrap_or(Value::Undef);
+        let Value::Arr(names) = observed else { return };
+        if !names.borrow().iter().any(|n| n.to_string().eq_ignore_ascii_case(name)) {
+            return;
+        }
+        let v = |x: Option<String>| x.map(|s| Value::str(&s)).unwrap_or(Value::Null);
+        self.ce_callback(k, "attributeChangedCallback", alloc::vec![Value::str(name), v(old), v(new)], doc);
+    }
+
+    fn vel_or_clone(&mut self, v: &Value, doc: &mut Doc) -> Value {
+        match as_el(v) {
+            Some(i) => html_to_vel(&doc.html_of(i, true)).into_iter().next().unwrap_or(Value::Null),
+            None => v.clone(),
+        }
+    }
+
+    /// shadowRoot.innerHTML = … — uslublar xostga cheklanadi, <slot> lar yorug' DOM bilan to'ldiriladi.
+    fn shadow_set(&mut self, h: usize, html: &str, doc: &mut Doc) -> Result<(), Ctl> {
+        let tag = doc.elems.get(h).map(|e| e.tag.clone()).unwrap_or_default();
+        let Some(Value::Obj(sr)) = self.shadows.get(&h).cloned() else { return Ok(()) };
+        let mut rest = String::new();
+        let mut css = String::new();
+        let mut src = html;
+        while let Some(a) = src.find("<style") {
+            rest.push_str(&src[..a]);
+            let after = &src[a..];
+            let body_start = after.find('>').map(|x| x + 1).unwrap_or(after.len());
+            let end = after.find("</style>").unwrap_or(after.len());
+            css.push_str(&after[body_start.min(end)..end]);
+            css.push('\n');
+            src = after.get(end + 8..).unwrap_or("");
+        }
+        rest.push_str(src);
+        if !css.trim().is_empty() {
+            let scoped = scope_css(&css, &tag);
+            if !self.shadow_css.contains(&scoped) {
+                self.shadow_css.push(scoped.clone());
+                doc.rules.extend(crate::css::parse_sheet(&scoped));
+            }
+        }
+        let light: Vec<(String, String)> = match own(&sr, "\u{0}light") {
+            Some(Value::Arr(a)) => a
+                .borrow()
+                .iter()
+                .filter_map(|x| if let Value::Arr(p) = x { let p = p.borrow(); Some((p.first()?.to_string(), p.get(1)?.to_string())) } else { None })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let ltext = own(&sr, "\u{0}ltext").map(|v| v.to_string()).unwrap_or_default();
+        let composed = fill_slots(&rest, &light, &ltext);
+        let has_text = doc.blocks.iter().any(|b| !b.hidden && doc.within(b.el, h as u16) && b.spans.iter().any(|sp| !sp.text.trim().is_empty()));
+        if has_text {
+            doc.set_content(h, &composed, true);
+        } else {
+            for k in doc.kids(h) {
+                doc.detach(k);
+            }
+            doc.insert_html(h, None, &composed);
+        }
+        self.mutated("childList", h, &[], &[], None, None, doc);
+        Ok(())
     }
 
     // ---------------- Web API: XHR, WebSocket, kuzatuvçilar ----------------
@@ -4369,10 +4892,34 @@ impl Engine {
             return self.call(&trap, alloc::vec![t, key_val(key), obj.clone()], h, doc);
         }
         if let Value::Obj(o) = obj {
-            if let Some(i) = vel_bound(o) {
+            if let Some(i) = vel_bound(o).filter(|_| !self.no_redirect) {
+                // custom element nusxasi: avval sinf metodlari / öz xossalari
+                if own(o, "\u{0}ce").is_some() && key != "__el" && !is_dom_key(key) {
+                    self.no_redirect = true;
+                    let r = self.get(obj, key, doc);
+                    self.no_redirect = false;
+                    let r = r?;
+                    if !matches!(r, Value::Undef) {
+                        return Ok(r);
+                    }
+                }
                 return self.get(&Value::Elem(i), key, doc);
             }
-            if let Some(v) = self.vel_get(obj, o, key, doc) {
+            let sh = o.borrow().first().filter(|(k, _)| k == "\u{0}shadow").map(|(_, v)| v.num() as usize);
+            if let Some(h) = sh {
+                return Ok(match key {
+                    "host" => Value::Elem(h),
+                    "mode" => own(o, "mode").unwrap_or(Value::str("open")),
+                    "nodeType" => Value::Num(11.0),
+                    "nodeName" => Value::str("#document-fragment"),
+                    "getElementById" => Value::Native("shadow.byId", Box::new(obj.clone())),
+                    "adoptedStyleSheets" => Value::Arr(Rc::new(RefCell::new(Vec::new()))),
+                    "activeElement" => Value::Null,
+                    _ => self.get(&Value::Elem(h), key, doc)?,
+                });
+            }
+            let skip_vel = self.no_redirect && own(o, "\u{0}ce").is_some();
+            if let Some(v) = if skip_vel { None } else { self.vel_get(obj, o, key, doc) } {
                 return Ok(v);
             }
             let first = o.borrow().first().map(|(k, _)| k.clone());
@@ -4607,6 +5154,11 @@ impl Engine {
                 ("document", "getElementsByClassName") => Value::Native("doc.byClass", Box::new(Value::Undef)),
                 ("document", "getElementsByTagName") => Value::Native("doc.byTag", Box::new(Value::Undef)),
                 ("document", "createElement") | ("document", "createElementNS") => Value::Native(if key == "createElementNS" { "doc.createNS" } else { "doc.create" }, Box::new(Value::Undef)),
+                ("customElements", "define") => Value::Native("ce.define", Box::new(Value::Undef)),
+                ("customElements", "get") => Value::Native("ce.get", Box::new(Value::Undef)),
+                ("customElements", "whenDefined") => Value::Native("ce.whenDefined", Box::new(Value::Undef)),
+                ("customElements", "upgrade") => Value::Native("ce.upgrade", Box::new(Value::Undef)),
+                ("document", "importNode") => Value::Native("doc.importNode", Box::new(Value::Undef)),
                 ("document", "createTextNode") => Value::Native("doc.createText", Box::new(Value::Undef)),
                 ("document", "createDocumentFragment") => Value::Native("doc.createFrag", Box::new(Value::Undef)),
                 ("document", "head") => doc.elems.iter().position(|e| e.tag == "head").map(Value::Elem).unwrap_or(Value::Null),
@@ -4808,7 +5360,30 @@ impl Engine {
                 }
                 "value" => Value::str(&doc.input_of(*i).map(|k| doc.inputs[k].value.clone()).unwrap_or_default()),
                 "checked" => Value::Bool(doc.input_of(*i).is_some_and(|k| doc.inputs[k].checked)),
-                _ => Value::Undef,
+                "content" if doc.elems.get(*i).is_some_and(|e| e.tag == "template") => {
+                    if let Some(c) = self.tmpl_cache.get(i) {
+                        return Ok(c.clone());
+                    }
+                    let html = doc.tmpl.iter().find(|(e, _)| *e as usize == *i).map(|(_, h)| h.clone()).unwrap_or_default();
+                    let f = Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("__frag"), Value::Bool(true)), (String::from("__kids"), Value::Arr(Rc::new(RefCell::new(html_to_vel(&html)))))])));
+                    self.tmpl_cache.insert(*i, f.clone());
+                    f
+                }
+                "shadowRoot" => match self.shadows.get(i) {
+                    Some(Value::Obj(o)) if own(o, "mode").is_none_or(|m| m.to_string() != "closed") => Value::Obj(o.clone()),
+                    _ => Value::Null,
+                },
+                "attachShadow" => Value::Native("el.attachShadow", Box::new(obj.clone())),
+                "assignedSlot" => Value::Null,
+                _ => match self.expando.get(i).cloned() {
+                    Some(x) => {
+                        self.no_redirect = true;
+                        let r = self.get_acc(&x, key, doc);
+                        self.no_redirect = false;
+                        r?
+                    }
+                    None => Value::Undef,
+                },
             },
             _ => Value::Undef,
         })
@@ -4822,8 +5397,31 @@ impl Engine {
             return Ok(());
         }
         if let Value::Obj(o) = obj {
-            if let Some(i) = vel_bound(o) {
+            if let Some(i) = vel_bound(o).filter(|_| !self.no_redirect) {
+                if own(o, "\u{0}ce").is_some() && !is_dom_key(key) {
+                    self.no_redirect = true;
+                    let r = self.put(obj, key, v, doc);
+                    self.no_redirect = false;
+                    return r;
+                }
                 return self.put(&Value::Elem(i), key, v, doc);
+            }
+            let sh = o.borrow().first().filter(|(k, _)| k == "\u{0}shadow").map(|(_, v)| v.num() as usize);
+            if let Some(h) = sh {
+                if key == "innerHTML" {
+                    return self.shadow_set(h, &v.to_string(), doc);
+                }
+                return self.put(&Value::Elem(h), key, v, doc);
+            }
+            // bog'lanmagan element: innerHTML / textContent — bolalar daraxti
+            let kind = o.borrow().first().map(|(k, _)| k.clone()).unwrap_or_default();
+            let tag = obj_field(o, "__tag").map(|t| t.to_string()).unwrap_or_default();
+            if (kind == "__tag" || kind == "__frag") && matches!(key, "innerHTML" | "textContent" | "innerText") && !self.no_redirect && !matches!(tag.as_str(), "script" | "style" | "textarea" | "title") {
+                let t = v.to_string();
+                let kids = if key == "innerHTML" { html_to_vel(&t) } else if t.is_empty() { Vec::new() } else { alloc::vec![text_node(&t)] };
+                o.borrow_mut().retain(|(n, _)| !matches!(n.as_str(), "innerHTML" | "textContent" | "innerText" | "__kids"));
+                o.borrow_mut().push((String::from("__kids"), Value::Arr(Rc::new(RefCell::new(kids)))));
+                return Ok(());
             }
             let first = o.borrow().first().map(|(k, v)| (k.clone(), v.clone()));
             match first {
@@ -4865,6 +5463,9 @@ impl Engine {
                 "textContent" | "innerText" | "innerHTML" => {
                     doc.set_content(*i, &v.to_string(), key == "innerHTML");
                     self.mutated("childList", *i, &[], &[], None, None, doc);
+                    if key == "innerHTML" && !self.ce_defs.is_empty() {
+                        self.ce_upgrade_all(doc)?;
+                    }
                 }
                 "className" => {
                     let old = doc.get_attr(*i, "class");
@@ -4908,6 +5509,13 @@ impl Engine {
                         doc.insert_html(p as usize, Some(*i), &v.to_string());
                         self.detach_obs(doc, *i);
                     }
+                }
+                k if !is_dom_key(k) => {
+                    let x = self.expando.entry(*i).or_insert_with(|| Value::Obj(Rc::new(RefCell::new(Vec::new())))).clone();
+                    self.no_redirect = true;
+                    let r = self.put(&x, k, v, doc);
+                    self.no_redirect = false;
+                    r?;
                 }
                 _ => {}
             },
@@ -6045,7 +6653,7 @@ impl Engine {
                         proto.borrow_mut().push((String::from(K_PROTO), pp));
                         c.push((String::from(K_PROTO), p.clone()));
                     }
-                    Value::Func(..) | Value::Native(..) | Value::Null => {}
+                    Value::Func(..) | Value::Native(..) | Value::Null | Value::Host(_) => {}
                     _ => return Err(err("extends: sinf (class) emas")),
                 }
                 c.push((String::from(K_SUPER), p));
@@ -6112,6 +6720,7 @@ impl Engine {
                 Ok(())
             }
             Value::Null => Ok(()),
+            Value::Host(_) => Ok(()),
             _ => Err(err("new: sinf yoki funksiya emas")),
         }
     }
@@ -7275,13 +7884,99 @@ impl Engine {
                 }
             }
             n if n.starts_with("vel.") => return self.vel_native(n, &this, &a, doc),
-            "doc.create" => Value::Obj(Rc::new(RefCell::new(alloc::vec![
-                (String::from("__tag"), Value::str(&arg(0).to_string().to_ascii_lowercase())),
-                (String::from("textContent"), Value::str("")),
-                (String::from("innerHTML"), Value::str("")),
-                (String::from("className"), Value::str("")),
-                (String::from("id"), Value::str("")),
-            ]))),
+            "doc.create" => {
+                let tag = arg(0).to_string().to_ascii_lowercase();
+                let o = Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                    (String::from("__tag"), Value::str(&tag)),
+                    (String::from("className"), Value::str("")),
+                    (String::from("id"), Value::str("")),
+                ])));
+                // custom element: prototip hozir, konstruktor — hujjatga qöşilganda
+                if let Some((_, cls)) = self.ce_defs.iter().find(|(n, _)| *n == tag).cloned() {
+                    let proto = self.get(&cls, "prototype", doc)?;
+                    if let Value::Obj(x) = &o {
+                        x.borrow_mut().push((String::from("\u{0}ce"), Value::Bool(true)));
+                        x.borrow_mut().push((String::from("\u{0}cls"), cls));
+                        x.borrow_mut().push((String::from(K_PROTO), proto));
+                    }
+                }
+                o
+            }
+            "doc.importNode" => {
+                let v = self.vel_or_clone(&arg(0), doc);
+                clone_vel(&v)
+            }
+            "ce.upgrade" => {
+                self.ce_scanned = 0;
+                self.ce_upgrade_all(doc)?;
+                Value::Undef
+            }
+            "ce.define" => {
+                let name = arg(0).to_string().to_ascii_lowercase();
+                if !name.contains('-') {
+                    return Err(err("SyntaxError: custom element nomida '-' bölişi kerak"));
+                }
+                if self.ce_defs.iter().any(|(n, _)| *n == name) {
+                    return Err(err(&format!("NotSupportedError: '{}' allaqaçon aniqlangan", name)));
+                }
+                self.ce_defs.push((name.clone(), arg(1)));
+                self.ce_scanned = 0;
+                self.ce_upgrade_all(doc)?;
+                // kutayotgan whenDefined lar
+                let w = core::mem::take(&mut self.ce_waits);
+                for (n, p) in w {
+                    if n == name {
+                        self.resolve(&p, arg(1));
+                    } else {
+                        self.ce_waits.push((n, p));
+                    }
+                }
+                Value::Undef
+            }
+            "ce.get" => {
+                let name = arg(0).to_string().to_ascii_lowercase();
+                self.ce_defs.iter().find(|(n, _)| *n == name).map(|(_, c)| c.clone()).unwrap_or(Value::Undef)
+            }
+            "ce.whenDefined" => {
+                let name = arg(0).to_string().to_ascii_lowercase();
+                let p = new_prom();
+                match self.ce_defs.iter().find(|(n, _)| *n == name).cloned() {
+                    Some((_, c)) => self.resolve(&p, c),
+                    None => self.ce_waits.push((name, p.clone())),
+                }
+                Value::Promise(p)
+            }
+            "el.attachShadow" => {
+                let Some(h) = as_el(&this) else { return Ok(Value::Null) };
+                if self.shadows.contains_key(&h) {
+                    return Err(err("NotSupportedError: shadow root allaqaçon bor"));
+                }
+                let mode = match arg(0) {
+                    Value::Obj(o) => own(&o, "mode").map(|v| v.to_string()).unwrap_or_else(|| String::from("open")),
+                    _ => String::from("open"),
+                };
+                // yorug' DOM (slot lar uçun): bolalar (slot nomi, outerHTML) va matn
+                let mut light: Vec<Value> = Vec::new();
+                for k in doc.kids(h) {
+                    let slot = doc.get_attr(k, "slot").unwrap_or_default();
+                    light.push(Value::Arr(Rc::new(RefCell::new(alloc::vec![Value::str(&slot), Value::str(&doc.html_of(k, true))]))));
+                }
+                let text = doc.html_of(h, false);
+                let sr = Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                    (String::from("\u{0}shadow"), Value::Num(h as f64)),
+                    (String::from("mode"), Value::str(&mode)),
+                    (String::from("\u{0}light"), Value::Arr(Rc::new(RefCell::new(light)))),
+                    (String::from("\u{0}ltext"), Value::str(&text)),
+                ])));
+                self.shadows.insert(h, sr.clone());
+                sr
+            }
+            "shadow.byId" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Null) };
+                let h = own(o, "\u{0}shadow").map(|v| v.num() as usize).unwrap_or(0);
+                let id = arg(0).to_string();
+                (0..doc.elems.len()).find(|&k| k != h && doc.elems[k].id == id && doc.within(k as u16, h as u16)).map(Value::Elem).unwrap_or(Value::Null)
+            }
             "el.append" => {
                 let Some(target) = as_el(&this) else { return Ok(Value::Undef) };
                 for x in a.iter() {
@@ -7315,6 +8010,9 @@ impl Engine {
                         }
                     }
                     _ => doc.append_into(me, &html),
+                }
+                if !self.ce_defs.is_empty() {
+                    self.ce_upgrade_all(doc)?;
                 }
                 Value::Undef
             }

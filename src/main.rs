@@ -823,6 +823,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] Web API: requestAnimationFrame, performance, XMLHttpRequest, MutationObserver, ResizeObserver, IntersectionObserver, getBoundingClientRect, WebSocket ({} sinov)", n),
         Err(e) => panic!("Web API tekşiruvi yiqildi: {}", e),
     }
+    match webtest::self_test_components() {
+        Ok(n) => println!("  [ok] Veb komponentlar: <template>.content, customElements (define, hayot sikli, observedAttributes), shadow DOM, slot lar, cheklangan uslublar ({} sinov)", n),
+        Err(e) => panic!("Veb komponentlar tekşiruvi yiqildi: {}", e),
+    }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
         Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),
