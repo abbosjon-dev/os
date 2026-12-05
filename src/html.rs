@@ -250,6 +250,10 @@ pub struct ElInfo {
 pub enum Script {
     Inline(String),
     Src(String),
+    /// <script type="module"> — ichki matn
+    ModInline(String),
+    /// <script type="module" src=…>
+    ModSrc(String),
 }
 
 pub struct Doc {
@@ -2892,9 +2896,16 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 let low = src[i..].to_ascii_lowercase();
                 let e = low.find(&close).map(|j| i + j).unwrap_or(b.len());
                 if name == "script" {
-                    match attr(t, "src") {
-                        Some(u) => p.doc.scripts.push(Script::Src(u)),
-                        None => p.doc.scripts.push(Script::Inline(String::from(&src[i..e]))),
+                    let ty = attr(t, "type").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
+                    let module = ty == "module";
+                    let js = module || ty.is_empty() || ty.contains("javascript") || ty.contains("ecmascript") || ty == "text/babel-disabled";
+                    if js && attr(t, "nomodule").is_none() {
+                        match (attr(t, "src"), module) {
+                            (Some(u), false) => p.doc.scripts.push(Script::Src(u)),
+                            (None, false) => p.doc.scripts.push(Script::Inline(String::from(&src[i..e]))),
+                            (Some(u), true) => p.doc.scripts.push(Script::ModSrc(u)),
+                            (None, true) => p.doc.scripts.push(Script::ModInline(String::from(&src[i..e]))),
+                        }
                     }
                 }
                 p.note_child(&name, t);

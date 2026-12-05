@@ -121,3 +121,39 @@ pub fn self_test_js() -> Result<usize, String> {
     }
     Ok(n)
 }
+
+/// JS modullari: import / export, qayta eksport, dinamik import(), import.meta.
+pub fn self_test_modules() -> Result<usize, String> {
+    let mods: &[(&str, &str)] = &[
+        ("http://t.uz/app/math.js", "export const PI = 3; export function kv(x) { return x * x; } export default function qoş(a, b) { return a + b; } let ichki = 7; export { ichki as yaşirin };"),
+        ("http://t.uz/app/lib/util.js", "import { kv } from '../math.js'; export class Nuqta { constructor(x) { this.x = x; } uzun() { return kv(this.x); } } export let hisob = 0; export const { a, b: [c] } = { a: 1, b: [2] };"),
+        ("http://t.uz/app/hammasi.js", "export * from './math.js'; export * as u from './lib/util.js'; export { default as qoşiş } from './math.js';"),
+        ("http://t.uz/app/a.js", "import { b } from './b.js'; export const a = 'A'; export function ab() { return a + b(); }"),
+        ("http://t.uz/app/b.js", "import { a } from './a.js'; export function b() { return 'B' + a; }"),
+        ("http://t.uz/app/meta.js", "export const u = import.meta.url;"),
+        ("http://t.uz/app/side.js", "globalThis.__yon = (globalThis.__yon || 0) + 1; export default 42;"),
+    ];
+    let cases: &[(&str, &str)] = &[
+        ("import qoş, { PI, kv } from './math.js'; __r = qoş(PI, kv(2));", "7"),
+        ("import * as m from './math.js'; __r = m.PI + m.yaşirin + m.default(1, 1) + typeof m.ichki;", "12undefined"),
+        ("import { Nuqta, a, c } from './lib/util.js'; __r = new Nuqta(5).uzun() + a + c;", "28"),
+        ("import { kv, u, qoşiş } from './hammasi.js'; __r = kv(3) + u.a + qoşiş(1, 2);", "13"),
+        ("import { ab } from './a.js'; __r = ab();", "ABA"),
+        ("import { u } from './meta.js'; __r = u;", "http://t.uz/app/meta.js"),
+        ("import './side.js'; import x from './side.js'; __r = __yon + ':' + x;", "1:42"),
+        ("__r = 0; import('./math.js').then(m => { __r = m.kv(9); });", "81"),
+        ("__r = ''; import('./yöq.js').catch(e => { __r = 'xato'; });", "xato"),
+        ("import { kv as kvadrat } from './math.js'; export const z = kvadrat(4); __r = z;", "16"),
+        ("import d from 'data:text/javascript,export default 5*5'; __r = d;", "25"),
+        ("__r = import.meta.url;", "http://t.uz/app/index.html"),
+    ];
+    let mut n = 0;
+    for &(code, want) in cases {
+        let got = crate::js::test_modules(mods, code).map_err(|e| alloc::format!("{} → {}", code, e))?;
+        if got != want {
+            return Err(alloc::format!("{} → {} (kutilgan {})", code, got, want));
+        }
+        n += 1;
+    }
+    Ok(n)
+}

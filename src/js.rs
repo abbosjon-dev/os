@@ -312,6 +312,11 @@ enum Stmt {
     BreakL(Rc<str>),
     ContL(Rc<str>),
     Label(Rc<str>, Box<Stmt>),
+    Import(Rc<str>, Vec<(String, String)>),               // manba, (import nomi | "*" | "default", mahalliy nom)
+    Export(Box<Stmt>),                                    // export const / function / class …
+    ExportNames(Vec<(String, String)>, Option<Rc<str>>),  // export { a, b as c } [from …]; ("*", nom) — export * [as nom]
+    ExportDefault(Expr),
+    ExportDefaultDecl(Box<Stmt>, String),                 // export default function f / class A
     Fun(String, Rc<FDef>),
     Try(Vec<Stmt>, Option<(String, Vec<Stmt>)>, Vec<Stmt>),
     Throw(Expr),
@@ -365,6 +370,18 @@ fn key_val(k: &str) -> Value {
         return Value::Sym(Rc::new((String::from(k), if r.starts_with('#') { String::new() } else { format!("Symbol.{}", r) })));
     }
     Value::str(k)
+}
+
+/// Namunadagi bog'lanadigan nomlar (export const {a, b} = …).
+fn pat_names(p: &Expr, out: &mut Vec<String>) {
+    match p {
+        Expr::Id(n) => out.push(n.clone()),
+        Expr::Assign(_, t, _) => pat_names(t, out),
+        Expr::Spread(t) => pat_names(t, out),
+        Expr::Arr(v) => v.iter().for_each(|x| pat_names(x, out)),
+        Expr::Obj(v) => v.iter().for_each(|(_, x)| pat_names(x, out)),
+        _ => {}
+    }
 }
 
 /// Taniqli belgilar (Symbol.iterator …) obyekt kalitlari.
@@ -615,6 +632,125 @@ impl Parser {
         self.i += 1;
         Ok(v)
     }
+    fn module_src(&mut self) -> PR<Rc<str>> {
+        match self.next() {
+            Tok::Str(s) => Ok(Rc::from(s.as_str())),
+            t => Err(format!("modul manbasi (satr) kutilgan edi, {:?} keldi", t)),
+        }
+    }
+    /// { a, b as c } — (asl, yangi) juftlari.
+    fn name_list(&mut self) -> PR<Vec<(String, String)>> {
+        self.expect("{")?;
+        let mut v = Vec::new();
+        while !self.eat("}") {
+            let a = match self.next() {
+                Tok::Id(s) | Tok::Str(s) => s,
+                t => return Err(format!("import/export nomi: {:?}", t)),
+            };
+            let b = if self.is_id("as") {
+                self.i += 1;
+                match self.next() {
+                    Tok::Id(s) | Tok::Str(s) => s,
+                    t => return Err(format!("as dan keyin nom: {:?}", t)),
+                }
+            } else {
+                a.clone()
+            };
+            v.push((a, b));
+            if !self.eat(",") {
+                self.expect("}")?;
+                break;
+            }
+        }
+        Ok(v)
+    }
+    fn import_stmt(&mut self) -> PR<Stmt> {
+        // import 'm';
+        if let Tok::Str(_) = self.peek() {
+            let src = self.module_src()?;
+            self.semi();
+            return Ok(Stmt::Import(src, Vec::new()));
+        }
+        let mut names = Vec::new();
+        if let Tok::Id(d) = self.peek().clone() {
+            if d != "from" {
+                self.i += 1;
+                names.push((String::from("default"), d));
+                self.eat(",");
+            }
+        }
+        if self.eat("*") {
+            if !self.is_id("as") {
+                return Err(String::from("import * dan keyin 'as' kutilgan"));
+            }
+            self.i += 1;
+            names.push((String::from("*"), self.ident()?));
+        } else if self.is("{") {
+            names.extend(self.name_list()?);
+        }
+        if !self.is_id("from") {
+            return Err(String::from("import: 'from' kutilgan"));
+        }
+        self.i += 1;
+        let src = self.module_src()?;
+        self.semi();
+        Ok(Stmt::Import(src, names))
+    }
+    fn export_stmt(&mut self) -> PR<Stmt> {
+        if self.is_id("default") {
+            self.i += 1;
+            // export default function f() {} / class A {} — nom ham bog'lanadi
+            if (self.is_id("function") || self.is_id("class") || self.is_id("async")) && matches!(self.peek2(), Tok::Id(_) | Tok::P("*")) {
+                let save = self.i;
+                let st = self.stmt()?;
+                match &st {
+                    Stmt::Fun(n, _) => {
+                        let n = n.clone();
+                        return Ok(Stmt::ExportDefaultDecl(Box::new(st), n));
+                    }
+                    Stmt::Var(v) if v.len() == 1 => {
+                        if let Expr::Id(n) = &v[0].0 {
+                            let n = n.clone();
+                            return Ok(Stmt::ExportDefaultDecl(Box::new(st), n));
+                        }
+                    }
+                    _ => {}
+                }
+                self.i = save;
+            }
+            let e = self.assign()?;
+            self.semi();
+            return Ok(Stmt::ExportDefault(e));
+        }
+        if self.eat("*") {
+            let alias = if self.is_id("as") {
+                self.i += 1;
+                self.ident()?
+            } else {
+                String::new()
+            };
+            if !self.is_id("from") {
+                return Err(String::from("export *: 'from' kutilgan"));
+            }
+            self.i += 1;
+            let src = self.module_src()?;
+            self.semi();
+            return Ok(Stmt::ExportNames(alloc::vec![(String::from("*"), alias)], Some(src)));
+        }
+        if self.is("{") {
+            let names = self.name_list()?;
+            let from = if self.is_id("from") {
+                self.i += 1;
+                Some(self.module_src()?)
+            } else {
+                None
+            };
+            self.semi();
+            return Ok(Stmt::ExportNames(names, from));
+        }
+        let st = self.stmt()?;
+        Ok(Stmt::Export(Box::new(st)))
+    }
     fn var_decl(&mut self) -> PR<Stmt> {
         self.i += 1; // let/const/var
         let mut v = Vec::new();
@@ -775,6 +911,14 @@ impl Parser {
                 return Ok(Stmt::Label(Rc::from(k.as_str()), Box::new(self.stmt()?)));
             }
             match k.as_str() {
+                "import" if !matches!(self.peek2(), Tok::P("(") | Tok::P(".")) => {
+                    self.i += 1;
+                    return self.import_stmt();
+                }
+                "export" => {
+                    self.i += 1;
+                    return self.export_stmt();
+                }
                 "let" | "const" | "var" => {
                     let s = self.var_decl()?;
                     self.semi();
@@ -1326,6 +1470,10 @@ impl Parser {
                     f.is_gen.set(g);
                     Expr::Fun(f)
                 }
+                "import" if self.is(".") && matches!(self.peek2(), Tok::Id(m) if m == "meta") => {
+                    self.i += 2;
+                    Expr::Id(String::from("import.meta"))
+                }
                 _ => Expr::Id(k),
             }),
             t => Err(format!("kutilmagan: {:?}", t)),
@@ -1783,6 +1931,15 @@ pub struct Engine {
     gens: Vec<Rc<GenSt>>,
     /// Oxirgi tugagan iteratorning return qiymati (yield* natijasi)
     last_ret: Option<Value>,
+    /// Oldindan yuklangan modul matnlari: (to'liq manzil, kod)
+    pub mod_src: Vec<(String, String)>,
+    /// Bajarilgan modullar: (manzil, eksport obyekti)
+    modules: Vec<(String, Value)>,
+    /// Bajarilayotgan modullar: (manzil, eksport obyekti, kutilayotgan eksportlar (mahalliy, nomi))
+    mod_stack: Vec<(String, Value, Vec<(String, String)>)>,
+    /// Aylanma importlar: tugallanmagan moduldan olingan nomlar — u tugagaç yangilanadi
+    /// (muhit, mahalliy nom, modul manzili, eksport nomi)
+    mod_fix: Vec<(Env, String, String, String)>,
 }
 
 const MAX_STEPS: u32 = 3_000_000;
@@ -1793,6 +1950,8 @@ impl Engine {
         for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol", "BigInt", "Reflect", "Intl", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"] {
             g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
         }
+        g.borrow_mut().vars.push((String::from("globalThis"), Value::Host("window")));
+        g.borrow_mut().vars.push((String::from("self"), Value::Host("window")));
         g.borrow_mut().vars.push((String::from("Promise"), Value::Host("Promise")));
         g.borrow_mut().vars.push((String::from("URLSearchParams"), Value::Host("URLSearchParams")));
         for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm", "structuredClone", "atob", "btoa", "queueMicrotask"] {
@@ -1819,6 +1978,10 @@ impl Engine {
             label: None,
             gens: Vec::new(),
             last_ret: None,
+            mod_src: Vec::new(),
+            modules: Vec::new(),
+            mod_stack: Vec::new(),
+            mod_fix: Vec::new(),
         }
     }
 
@@ -2092,6 +2255,10 @@ impl Engine {
     fn exec_block(&mut self, stmts: &[Stmt], env: &Env, doc: &mut Doc) -> R {
         // Funksiya deklaratsiyalari oldindan (hoisting)
         for s in stmts {
+            let s = match s {
+                Stmt::Export(x) | Stmt::ExportDefaultDecl(x, _) => &**x,
+                s => s,
+            };
             if let Stmt::Fun(n, f) = s {
                 env.borrow_mut().vars.push((n.clone(), Value::Func(f.clone(), env.clone())));
             }
@@ -2164,6 +2331,36 @@ impl Engine {
             }
             Stmt::Break => return Err(Ctl::Brk),
             Stmt::Cont => return Err(Ctl::Cont),
+            Stmt::Import(src, names) => self.exec_import(src, names, env, doc)?,
+            Stmt::Export(st) => {
+                self.exec(st, env, doc)?;
+                let mut ns: Vec<String> = Vec::new();
+                match &**st {
+                    Stmt::Fun(n, _) => ns.push(n.clone()),
+                    Stmt::Var(v) => {
+                        for (p, _) in v {
+                            pat_names(p, &mut ns);
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(m) = self.mod_stack.last_mut() {
+                    m.2.extend(ns.into_iter().map(|n| (n.clone(), n)));
+                }
+            }
+            Stmt::ExportNames(names, from) => self.exec_export_names(names, from.as_deref(), env, doc)?,
+            Stmt::ExportDefaultDecl(st, n) => {
+                self.exec(st, env, doc)?;
+                if let Some(m) = self.mod_stack.last_mut() {
+                    m.2.push((n.clone(), String::from("default")));
+                }
+            }
+            Stmt::ExportDefault(e) => {
+                let v = self.eval(e, env, doc)?;
+                if let Some(ex) = self.mod_stack.last().map(|m| m.1.clone()) {
+                    self.put(&ex, "default", v, doc)?;
+                }
+            }
             Stmt::BreakL(l) => return Err(Ctl::BrkL(l.clone())),
             Stmt::ContL(l) => return Err(Ctl::ContL(l.clone())),
             Stmt::Label(l, st) => {
@@ -2188,6 +2385,152 @@ impl Engine {
         Ok(Value::Undef)
     }
 
+
+    // ---------------- Modullar ----------------
+
+    /// Modul manzili: nisbiy yöl joriy modul (yoki sahifa) manziliga nisbatan.
+    fn mod_url(&self, spec: &str) -> String {
+        if spec.starts_with("data:") || spec.contains("://") {
+            return String::from(spec);
+        }
+        let base = self.mod_stack.last().map(|m| m.0.clone()).unwrap_or_else(|| self.url.clone());
+        crate::net::http::join(&base, spec)
+    }
+
+    /// Modulni yuklab bajarish (keşlanadi); natija — eksport obyekti (nomlar maydoni).
+    fn load_module(&mut self, url: &str, doc: &mut Doc) -> R {
+        if let Some((_, ex)) = self.modules.iter().find(|(u, _)| u == url) {
+            return Ok(ex.clone());
+        }
+        let code = if let Some((_, c)) = self.mod_src.iter().find(|(u, _)| u == url) {
+            c.clone()
+        } else if let Some(rest) = url.strip_prefix("data:") {
+            let (meta, data) = rest.split_once(',').unwrap_or((rest, ""));
+            if meta.ends_with(";base64") {
+                String::from_utf8_lossy(&crate::jsx::b64_decode(data).unwrap_or_default()).into_owned()
+            } else {
+                url_decode(data)
+            }
+        } else if let Some(h) = self.fetch_hook {
+            match h("GET", url, None) {
+                Ok((st, _, body)) if st < 400 => body,
+                Ok((st, _, _)) => return Err(err(&format!("Modul yuklanmadi: {} (HTTP {})", url, st))),
+                Err(e) => return Err(err(&format!("Modul yuklanmadi: {} ({})", url, e))),
+            }
+        } else {
+            return Err(err(&format!("Modul topilmadi: {}", url)));
+        };
+        self.exec_module(&code, url, doc)
+    }
+
+    /// Modul matnini alohida muhitda bajarish.
+    fn exec_module(&mut self, code: &str, url: &str, doc: &mut Doc) -> R {
+        if self.mod_stack.len() > 32 {
+            return Err(err("Modullar juda çuqur ichma-ich"));
+        }
+        let prog = lex(code).and_then(|t| Parser { t, i: 0 }.program()).map_err(|e| err(&format!("Modul {}: sintaksis xatosi: {}", url, e)))?;
+        let ex = Value::Obj(Rc::new(RefCell::new(Vec::new())));
+        // aylanma importlar uçun: bajarilişdan oldin keşga
+        self.modules.push((String::from(url), ex.clone()));
+        let env = new_env(Some(self.globals.clone()));
+        self.mod_stack.push((String::from(url), ex.clone(), Vec::new()));
+        let r = self.exec_block(&prog, &env, doc);
+        let pend = self.mod_stack.pop().map(|m| m.2).unwrap_or_default();
+        match r {
+            Ok(_) | Err(Ctl::Ret(_)) => {}
+            Err(e) => return Err(e),
+        }
+        for (local, name) in pend {
+            let v = self.lookup(&env, &local).unwrap_or(Value::Undef);
+            self.put(&ex, &name, v, doc)?;
+        }
+        // shu modulni tugallanmasdan import qilganlarni yangilaş (jonli bog'lanişlar ö'rniga)
+        let fixes: Vec<(Env, String, String)> = {
+            let mut out = Vec::new();
+            self.mod_fix.retain(|(e, l, u, n)| {
+                if u == url {
+                    out.push((e.clone(), l.clone(), n.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
+            out
+        };
+        for (e, local, name) in fixes {
+            let v = if name == "*" { ex.clone() } else { self.get(&ex, &name, doc)? };
+            if let Some(slot) = e.borrow_mut().vars.iter_mut().rev().find(|(k, _)| *k == local) {
+                slot.1 = v;
+            }
+        }
+        Ok(ex)
+    }
+
+    fn exec_import(&mut self, src: &str, names: &[(String, String)], env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+        let url = self.mod_url(src);
+        let ex = self.load_module(&url, doc)?;
+        let pending = self.mod_stack.iter().any(|m| m.0 == url);
+        for (imp, local) in names {
+            let v = if imp == "*" { ex.clone() } else { self.get(&ex, imp, doc)? };
+            env.borrow_mut().vars.push((local.clone(), v));
+            if pending && imp != "*" {
+                self.mod_fix.push((env.clone(), local.clone(), url.clone(), imp.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_export_names(&mut self, names: &[(String, String)], from: Option<&str>, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+        let Some(ex) = self.mod_stack.last().map(|m| m.1.clone()) else { return Ok(()) };
+        match from {
+            Some(src) => {
+                let url = self.mod_url(src);
+                let other = self.load_module(&url, doc)?;
+                for (a, b) in names {
+                    if a == "*" {
+                        if b.is_empty() {
+                            if let Value::Obj(o) = &other {
+                                let items: Vec<(String, Value)> = o.borrow().iter().filter(|(k, _)| k != "default" && !hidden(k)).cloned().collect();
+                                for (k, v) in items {
+                                    self.put(&ex, &k, v, doc)?;
+                                }
+                            }
+                        } else {
+                            self.put(&ex, b, other.clone(), doc)?;
+                        }
+                    } else {
+                        let v = self.get(&other, a, doc)?;
+                        self.put(&ex, b, v, doc)?;
+                    }
+                }
+            }
+            None => {
+                let _ = env;
+                if let Some(m) = self.mod_stack.last_mut() {
+                    m.2.extend(names.iter().cloned());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// <script type="module"> ni bajarish (manzil — sahifa manzili yoki src).
+    pub fn run_module(&mut self, code: &str, url: &str, doc: &mut Doc, now: u64) -> Result<(), String> {
+        self.steps = 0;
+        self.now = now;
+        let r = self.exec_module(code, url, doc);
+        self.drain(doc);
+        match r {
+            Ok(_) => Ok(()),
+            Err(Ctl::Throw(v)) => {
+                self.errors += 1;
+                let m = format!("Xato: {}", v.to_string());
+                self.log.push(m.clone());
+                Err(m)
+            }
+            Err(_) => Ok(()),
+        }
+    }
 
     // ---------------- Generatorlar va iteratorlar ----------------
 
@@ -3123,6 +3466,12 @@ impl Engine {
             Expr::Id(n) => match self.lookup(env, n) {
                 Some(v) => v,
                 None if n == "this" || n == "arguments" => Value::Undef,
+                None if n == "import.meta" => {
+                    let u = self.mod_stack.last().map(|m| m.0.clone()).unwrap_or_else(|| self.url.clone());
+                    let o = Value::Obj(Rc::new(RefCell::new(Vec::new())));
+                    self.put(&o, "url", Value::str(&u), doc)?;
+                    o
+                }
                 None => return Err(undefined_err(n)),
             },
             Expr::Arr(items) => Value::Arr(Rc::new(RefCell::new(self.eval_list(items, env, doc)?))),
@@ -3216,6 +3565,21 @@ impl Engine {
         Ok({
                 let (f, this) = match callee {
                     Expr::Id(n) if n == "super" => return self.super_call(args, env, doc),
+                    Expr::Id(n) if n == "import" && self.lookup(env, "import").is_none() => {
+                        // dinamik import(): yeçilgan/rad etilgan Promise
+                        let spec = match args.first() {
+                            Some(a) => self.eval(a, env, doc)?.to_string(),
+                            None => String::new(),
+                        };
+                        let url = self.mod_url(&spec);
+                        let p = new_prom();
+                        match self.load_module(&url, doc) {
+                            Ok(ns) => self.resolve(&p, ns),
+                            Err(Ctl::Throw(v)) => self.settle(&p, false, v),
+                            Err(c) => return Err(c),
+                        }
+                        return Ok(Value::Promise(p));
+                    }
                     Expr::Mem(o, k) if matches!(&**o, Expr::Id(n) if n == "super") => self.super_method(k, env, doc)?,
                     Expr::Mem(o, k) => {
                         let ov = self.eval(o, env, doc)?;
@@ -5996,6 +6360,19 @@ pub fn test_eval(code: &str) -> Result<String, String> {
     let mut e = e;
     e.drain(&mut doc);
     Ok(last.to_string())
+}
+
+/// Modul testi: `mods` — (manzil, kod) oldindan yuklangan; `main` modul sifatida
+/// bajariladi, natija — global `__r` qiymati.
+pub fn test_modules(mods: &[(&str, &str)], main: &str) -> Result<String, String> {
+    let mut e = Engine::new();
+    e.url = String::from("http://t.uz/app/index.html");
+    let mut doc = Doc::empty();
+    for (u, c) in mods {
+        e.mod_src.push((String::from(*u), String::from(*c)));
+    }
+    e.run_module(main, "http://t.uz/app/index.html", &mut doc, 0)?;
+    Ok(e.lookup(&e.globals.clone(), "__r").unwrap_or(Value::Undef).to_string())
 }
 
 pub fn self_test() -> Result<usize, String> {

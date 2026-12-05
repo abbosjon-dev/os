@@ -11155,6 +11155,16 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
                         }
                     }
                 }
+                // Modullar: "\u{1}module:<manzil>\n<kod>" — import lar bajariliş paytida yuklanadi
+                crate::html::Script::ModInline(c) => scripts.push(alloc::format!("\u{1}module:{}\n{}", final_url, c)),
+                crate::html::Script::ModSrc(u) => {
+                    let full = crate::net::http::join(&final_url, u);
+                    if let Ok((d, _, _)) = web_bytes(&full, None) {
+                        if d.len() < 1024 * 1024 {
+                            scripts.push(alloc::format!("\u{1}module:{}\n{}", full, String::from_utf8_lossy(&d)));
+                        }
+                    }
+                }
             }
         }
         // Rasmlar
@@ -11361,8 +11371,13 @@ fn apply_web_ex(w: &mut Web, res: WebRes, quiet: bool) {
             h.remove(0);
         }
     }
-    for s in &res.scripts {
+    // Oddiy skriptlar avval, modullar (defer kabi) — keyin
+    for s in res.scripts.iter().filter(|s| !s.starts_with("\u{1}module:")) {
         let _ = eng.run(s, &mut w.doc, now);
+    }
+    for s in res.scripts.iter().filter_map(|s| s.strip_prefix("\u{1}module:")) {
+        let (u, code) = s.split_once('\n').unwrap_or((s, ""));
+        let _ = eng.run_module(code, u, &mut w.doc, now);
     }
     for a in eng.alerts.drain(..) {
         if !quiet {

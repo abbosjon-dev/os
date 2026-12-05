@@ -807,6 +807,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] JS tili va kutubxonasi: yorliqlar, Symbol, generatorlar, for await, BigInt, Proxy/Reflect, typed arrays, DataView, TextEncoder, Intl ({} sinov)", n),
         Err(e) => panic!("JS tili tekşiruvi yiqildi: {}", e),
     }
+    match webtest::self_test_modules() {
+        Ok(n) => println!("  [ok] JS modullari: import/export, default, nomlar maydoni, qayta eksport, aylanma import, data: URL, dinamik import(), import.meta ({} sinov)", n),
+        Err(e) => panic!("JS modullari tekşiruvi yiqildi: {}", e),
+    }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
         Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),

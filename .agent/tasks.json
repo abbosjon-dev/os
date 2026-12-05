@@ -745,7 +745,7 @@
       "batch": 18,
       "title": "JS modullar: <script type=module>, import/export (nomli, default, *), dinamik import()",
       "detail": "zamin://web7.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T99",
