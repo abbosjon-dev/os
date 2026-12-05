@@ -277,6 +277,7 @@ enum Expr {
     New(Box<Expr>, Vec<Expr>),
     Spread(Box<Expr>),
     Await(Box<Expr>),
+    Yield(Option<Box<Expr>>, bool), // (qiymat, yield* — delegatsiya)
     Class(Rc<ClassDef>),
     Re(Rc<str>, Rc<str>),
 }
@@ -290,11 +291,15 @@ enum Stmt {
     DoWhile(Box<Stmt>, Expr),
     For(Option<Box<Stmt>>, Option<Expr>, Option<Expr>, Box<Stmt>),
     ForOf(Expr, Expr, Box<Stmt>, bool), // true — of, false — in
+    ForAwait(Expr, Expr, Box<Stmt>),    // for await (x of …)
     Switch(Expr, Vec<(Option<Expr>, Vec<Stmt>)>),
     Block(Vec<Stmt>),
     Ret(Option<Expr>),
     Break,
     Cont,
+    BreakL(Rc<str>),
+    ContL(Rc<str>),
+    Label(Rc<str>, Box<Stmt>),
     Fun(String, Rc<FDef>),
     Try(Vec<Stmt>, Option<(String, Vec<Stmt>)>, Vec<Stmt>),
     Throw(Expr),
@@ -307,6 +312,7 @@ pub struct FDef {
     expr: Option<Expr>, // strelkali funksiya: qisqa tana
     is_async: core::cell::Cell<bool>,
     arrow: bool, // strelkali: o'z this/arguments i yöq
+    is_gen: core::cell::Cell<bool>, // function* — generator
 }
 
 /// class ta'rifi (tahlilçi natijasi).
@@ -331,6 +337,20 @@ const K_MAP: &str = "\u{0}map";
 const K_SET: &str = "\u{0}set";
 const K_MK: &str = "\u{0}mk";
 const K_MV: &str = "\u{0}mv";
+
+/// Taniqli belgilar (Symbol.iterator …) obyekt kalitlari.
+const SYM_ITER: &str = "\u{0}@iterator";
+const SYM_AITER: &str = "\u{0}@asyncIterator";
+
+/// class / obyekt hisoblangan kaliti tahlil paytida ma'lum bölsa: 'satr' yoki Symbol.nom.
+fn static_key(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Str(s) => Some(String::from(&**s)),
+        Expr::Num(n) => Some(num_str(*n)),
+        Expr::Mem(o, n) if matches!(&**o, Expr::Id(x) if x == "Symbol") => Some(format!("\u{0}@{}", n)),
+        _ => None,
+    }
+}
 
 fn hidden(k: &str) -> bool {
     k.starts_with('\u{0}')
@@ -644,18 +664,25 @@ impl Parser {
                 self.i += 1;
             }
             let mut asy = false;
-            if self.is_id("async") && after_kw(self) {
+            if self.is_id("async") && (after_kw(self) || matches!(self.peek2(), Tok::P("*"))) {
                 self.i += 1;
                 asy = true;
             }
+            let isg = self.eat("*");
             let key = match self.next() {
                 Tok::Id(s) | Tok::Str(s) => s,
                 Tok::Num(n) => num_str(n),
+                Tok::P("[") => {
+                    let k = self.assign()?;
+                    self.expect("]")?;
+                    static_key(&k).ok_or_else(|| String::from("class: hisoblangan kalit faqat satr yoki Symbol.* bölişi mumkin"))?
+                }
                 t => return Err(format!("class a'zosi: {:?}", t)),
             };
             if self.is("(") {
                 let f = self.fn_rest()?;
                 f.is_async.set(asy);
+                f.is_gen.set(isg);
                 if key == "constructor" && !is_static {
                     ctor = Some(f);
                 } else {
@@ -672,7 +699,7 @@ impl Parser {
             if body.is_empty() {
                 None
             } else {
-                Some(Rc::new(FDef { params: Vec::new(), body, expr: None, is_async: core::cell::Cell::new(false), arrow: false }))
+                Some(Rc::new(FDef { params: Vec::new(), body, expr: None, is_async: core::cell::Cell::new(false), arrow: false, is_gen: core::cell::Cell::new(false) }))
             }
         };
         Ok(Expr::Class(Rc::new(ClassDef { name, parent, ctor, methods, init: mk(fields), sinit: mk(sfields) })))
@@ -713,23 +740,32 @@ impl Parser {
             return Ok(Stmt::Empty);
         }
         if let Tok::Id(k) = self.peek().clone() {
+            // yorliq: `tashqi: for (…) …`
+            if matches!(self.peek2(), Tok::P(":")) && !matches!(k.as_str(), "default" | "case") {
+                self.i += 2;
+                return Ok(Stmt::Label(Rc::from(k.as_str()), Box::new(self.stmt()?)));
+            }
             match k.as_str() {
                 "let" | "const" | "var" => {
                     let s = self.var_decl()?;
                     self.semi();
                     return Ok(s);
                 }
-                "function" if matches!(self.peek2(), Tok::Id(_)) => {
+                "function" if matches!(self.peek2(), Tok::Id(_) | Tok::P("*")) => {
                     self.i += 1;
+                    let g = self.eat("*");
                     let n = self.ident()?;
                     let f = self.fn_rest()?;
+                    f.is_gen.set(g);
                     return Ok(Stmt::Fun(n, f));
                 }
                 "async" if matches!(self.peek2(), Tok::Id(k) if k == "function") => {
                     self.i += 2;
+                    let g = self.eat("*");
                     let n = self.ident()?;
                     let f = self.fn_rest()?;
                     f.is_async.set(true);
+                    f.is_gen.set(g);
                     return Ok(Stmt::Fun(n, f));
                 }
                 "switch" => {
@@ -779,6 +815,10 @@ impl Parser {
                 }
                 "for" => {
                     self.i += 1;
+                    let aw = self.is_id("await");
+                    if aw {
+                        self.i += 1;
+                    }
                     self.expect("(")?;
                     // for (let x of / in …)
                     let save = self.i;
@@ -791,6 +831,9 @@ impl Parser {
                             self.i += 2;
                             let it = self.expr()?;
                             self.expect(")")?;
+                            if aw {
+                                return Ok(Stmt::ForAwait(Expr::Id(n), it, Box::new(self.stmt()?)));
+                            }
                             return Ok(Stmt::ForOf(Expr::Id(n), it, Box::new(self.stmt()?), of));
                         }
                     } else if self.is("[") || self.is("{") {
@@ -801,6 +844,9 @@ impl Parser {
                                 self.i += 1;
                                 let it = self.expr()?;
                                 self.expect(")")?;
+                                if aw {
+                                    return Ok(Stmt::ForAwait(p, it, Box::new(self.stmt()?)));
+                                }
                                 return Ok(Stmt::ForOf(p, it, Box::new(self.stmt()?), of));
                             }
                         }
@@ -826,15 +872,22 @@ impl Parser {
                     self.semi();
                     return Ok(Stmt::Ret(e));
                 }
-                "break" => {
+                "break" | "continue" => {
                     self.i += 1;
+                    let lab = match (self.peek().clone(), self.peek2()) {
+                        (Tok::Id(l), Tok::P(";") | Tok::P("}") | Tok::Eof) => {
+                            self.i += 1;
+                            Some(Rc::<str>::from(l.as_str()))
+                        }
+                        _ => None,
+                    };
                     self.semi();
-                    return Ok(Stmt::Break);
-                }
-                "continue" => {
-                    self.i += 1;
-                    self.semi();
-                    return Ok(Stmt::Cont);
+                    return Ok(match (k.as_str(), lab) {
+                        ("break", None) => Stmt::Break,
+                        ("break", Some(l)) => Stmt::BreakL(l),
+                        (_, None) => Stmt::Cont,
+                        (_, Some(l)) => Stmt::ContL(l),
+                    });
                 }
                 "throw" => {
                     self.i += 1;
@@ -876,7 +929,7 @@ impl Parser {
         self.expect("(")?;
         let params = self.params()?;
         let body = self.block()?;
-        Ok(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false), arrow: false }))
+        Ok(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false), arrow: false, is_gen: core::cell::Cell::new(false) }))
     }
     fn expr(&mut self) -> PR<Expr> {
         let e = self.assign()?;
@@ -927,13 +980,20 @@ impl Parser {
         self.expect("=>")?;
         if self.is("{") {
             let body = self.block()?;
-            Ok(Expr::Fun(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false), arrow: true })))
+            Ok(Expr::Fun(Rc::new(FDef { params, body, expr: None, is_async: core::cell::Cell::new(false), arrow: true, is_gen: core::cell::Cell::new(false) })))
         } else {
             let e = self.assign()?;
-            Ok(Expr::Fun(Rc::new(FDef { params, body: Vec::new(), expr: Some(e), is_async: core::cell::Cell::new(false), arrow: true })))
+            Ok(Expr::Fun(Rc::new(FDef { params, body: Vec::new(), expr: Some(e), is_async: core::cell::Cell::new(false), arrow: true, is_gen: core::cell::Cell::new(false) })))
         }
     }
     fn assign(&mut self) -> PR<Expr> {
+        if self.is_id("yield") {
+            self.i += 1;
+            let deleg = self.eat("*");
+            let none = matches!(self.peek(), Tok::P(")") | Tok::P("]") | Tok::P("}") | Tok::P(",") | Tok::P(";") | Tok::P(":") | Tok::Eof);
+            let v = if none { None } else { Some(Box::new(self.assign()?)) };
+            return Ok(Expr::Yield(v, deleg));
+        }
         if self.is_id("async") && !matches!(self.peek2(), Tok::Id(k) if k == "function") {
             let save = self.i;
             self.i += 1;
@@ -1163,6 +1223,24 @@ impl Parser {
                         acc = if self.is_id("get") { "\u{0}get:" } else { "\u{0}set:" };
                         self.i += 1;
                     }
+                    let mut asy = false;
+                    if self.is_id("async") && matches!(self.peek2(), Tok::Id(_) | Tok::Str(_) | Tok::P("*") | Tok::P("[")) {
+                        self.i += 1;
+                        asy = true;
+                    }
+                    let isg = self.eat("*");
+                    if self.eat("[") {
+                        let k = self.assign()?;
+                        self.expect("]")?;
+                        let f = self.fn_rest()?;
+                        f.is_gen.set(isg);
+                        f.is_async.set(asy);
+                        v.push((String::from(OBJ_COMPUTED), Expr::Arr(alloc::vec![k, Expr::Fun(f)])));
+                        if !self.eat(",") {
+                            break;
+                        }
+                        continue;
+                    }
                     let key = match self.next() {
                         Tok::Id(s) | Tok::Str(s) => s,
                         Tok::Num(n) => num_str(n),
@@ -1170,6 +1248,8 @@ impl Parser {
                     };
                     if self.is("(") {
                         let f = self.fn_rest()?;
+                        f.is_gen.set(isg);
+                        f.is_async.set(asy);
                         v.push((format!("{}{}", acc, key), Expr::Fun(f)));
                     } else if self.eat(":") {
                         v.push((key, self.assign()?));
@@ -1195,19 +1275,24 @@ impl Parser {
                 "NaN" => Expr::Num(f64::NAN),
                 "Infinity" => Expr::Num(f64::INFINITY),
                 "function" => {
+                    let g = self.eat("*");
                     if matches!(self.peek(), Tok::Id(_)) {
                         self.i += 1;
                     }
-                    Expr::Fun(self.fn_rest()?)
+                    let f = self.fn_rest()?;
+                    f.is_gen.set(g);
+                    Expr::Fun(f)
                 }
                 "class" => self.class_def()?,
                 "async" if self.is_id("function") => {
                     self.i += 1;
+                    let g = self.eat("*");
                     if matches!(self.peek(), Tok::Id(_)) {
                         self.i += 1;
                     }
                     let f = self.fn_rest()?;
                     f.is_async.set(true);
+                    f.is_gen.set(g);
                     Expr::Fun(f)
                 }
                 _ => Expr::Id(k),
@@ -1279,6 +1364,52 @@ pub enum Value {
     Style(usize),
     Date(f64),
     Promise(Rc<RefCell<Prom>>),
+    Gen(Rc<GenSt>),
+    Sym(Rc<(String, String)>), // (obyekt kaliti, tavsif)
+}
+
+/// Generator holati: korutina, kirish / çiqiş qiymatlari.
+pub struct GenSt {
+    co: core::cell::Cell<*mut crate::coro::Coro>,
+    own: RefCell<Option<alloc::boxed::Box<crate::coro::Coro>>>,
+    def: Rc<FDef>,
+    env: Env,
+    eng: core::cell::Cell<*mut Engine>,
+    doc: core::cell::Cell<*mut Doc>,
+    mode: core::cell::Cell<u8>, // 0 — next, 1 — throw, 2 — return
+    sent: RefCell<Value>,
+    out: RefCell<GenOut>,
+    finished: core::cell::Cell<bool>,
+    running: core::cell::Cell<bool>,
+    is_async: bool,
+}
+
+enum GenOut {
+    None,
+    Yield(Value),
+    Ret(Value),
+    Throw(Value),
+}
+
+/// Iterator natija obyekti: {value, done}.
+fn iter_res(v: Value, done: bool) -> Value {
+    Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("value"), v), (String::from("done"), Value::Bool(done))])))
+}
+
+static SYM_SEQ: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
+
+/// Yangi noyob belgi (Symbol('tavsif')).
+fn new_sym(desc: &str) -> Value {
+    let n = SYM_SEQ.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    Value::Sym(Rc::new((format!("\u{0}@#{}", n), String::from(desc))))
+}
+
+/// Obyekt xossasi kaliti: belgilar — yaşirin kalit, qolganlar — satr.
+fn key_of(v: &Value) -> String {
+    match v {
+        Value::Sym(s) => s.0.clone(),
+        v => v.to_string(),
+    }
 }
 
 /// Promise holati va kutayotgan davomlar (then).
@@ -1368,6 +1499,8 @@ impl Value {
             Value::Style(_) => String::from("[object CSSStyleDeclaration]"),
             Value::Date(d) => date_str(*d, 0),
             Value::Promise(_) => String::from("[object Promise]"),
+            Value::Gen(_) => String::from("[object Generator]"),
+            Value::Sym(s) => format!("Symbol({})", s.1),
         }
     }
     fn type_of(&self) -> &'static str {
@@ -1379,6 +1512,7 @@ impl Value {
             Value::Str(_) => "string",
             Value::Func(..) | Value::Native(..) => "function",
             Value::Obj(_) if is_class(self) => "function",
+            Value::Sym(_) => "symbol",
             _ => "object",
         }
     }
@@ -1418,10 +1552,24 @@ enum Ctl {
     Ret(Value),
     Brk,
     Cont,
+    BrkL(Rc<str>),
+    ContL(Rc<str>),
     Throw(Value),
 }
 
 type R = Result<Value, Ctl>;
+
+/// Sikl tanasi natijasi: Ok(true) — sikldan çiqiş, Ok(false) — davom; yorliqli break/continue
+/// shu siklga tegişli bölsa (my) — işlanadi, aks holda yuqoriga uzatiladi.
+fn loop_ctl(r: Result<Value, Ctl>, my: &Option<Rc<str>>) -> Result<bool, Ctl> {
+    match r {
+        Ok(_) | Err(Ctl::Cont) => Ok(false),
+        Err(Ctl::Brk) => Ok(true),
+        Err(Ctl::ContL(l)) if my.as_ref() == Some(&l) => Ok(false),
+        Err(Ctl::BrkL(l)) if my.as_ref() == Some(&l) => Ok(true),
+        Err(e) => Err(e),
+    }
+}
 
 fn err(msg: &str) -> Ctl {
     Ctl::Throw(Value::str(msg))
@@ -1458,6 +1606,12 @@ pub struct Engine {
     pub fetch_hook: Option<fn(&str, &str, Option<&str>) -> Result<(u16, String, String), String>>,
     /// <canvas> 2D kontekstlari: (canvas raqami, kontekst obyekti)
     ctxs: Vec<(usize, Value)>,
+    /// Yorliqli sikl: keyingi boşlanadigan sikl shu yorliqni oladi
+    label: Option<Rc<str>>,
+    /// Hozir bajarilayotgan generatorlar (ichma-ich next() çaqiruvlari)
+    gens: Vec<Rc<GenSt>>,
+    /// Oxirgi tugagan iteratorning return qiymati (yield* natijasi)
+    last_ret: Option<Value>,
 }
 
 const MAX_STEPS: u32 = 3_000_000;
@@ -1465,7 +1619,7 @@ const MAX_STEPS: u32 = 3_000_000;
 impl Engine {
     pub fn new() -> Engine {
         let g = new_env(None);
-        for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage"] {
+        for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol"] {
             g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
         }
         g.borrow_mut().vars.push((String::from("Promise"), Value::Host("Promise")));
@@ -1491,6 +1645,9 @@ impl Engine {
             url: String::new(),
             fetch_hook: None,
             ctxs: Vec::new(),
+            label: None,
+            gens: Vec::new(),
+            last_ret: None,
         }
     }
 
@@ -1800,26 +1957,29 @@ impl Engine {
                 }
             }
             Stmt::While(c, body) => {
+                let my = self.label.take();
                 while self.eval(c, env, doc)?.truthy() {
-                    match self.exec(body, env, doc) {
-                        Err(Ctl::Brk) => break,
-                        Err(Ctl::Cont) | Ok(_) => {}
-                        Err(e) => return Err(e),
+                    let r = self.exec(body, env, doc);
+                    if loop_ctl(r, &my)? {
+                        break;
                     }
                 }
             }
-            Stmt::DoWhile(body, c) => loop {
-                match self.exec(body, env, doc) {
-                    Err(Ctl::Brk) => break,
-                    Err(Ctl::Cont) | Ok(_) => {}
-                    Err(e) => return Err(e),
+            Stmt::DoWhile(body, c) => {
+                let my = self.label.take();
+                loop {
+                    let r = self.exec(body, env, doc);
+                    if loop_ctl(r, &my)? {
+                        break;
+                    }
+                    if !self.eval(c, env, doc)?.truthy() {
+                        break;
+                    }
                 }
-                if !self.eval(c, env, doc)?.truthy() {
-                    break;
-                }
-            },
+            }
             Stmt::For(init, cond, upd, body) => self.exec_for(init.as_deref(), cond.as_ref(), upd.as_ref(), body, env, doc)?,
             Stmt::ForOf(n, it, body, of) => self.exec_for_of(n, it, body, *of, env, doc)?,
+            Stmt::ForAwait(n, it, body) => self.exec_for_await(n, it, body, env, doc)?,
             Stmt::Block(b) => {
                 let e2 = new_env(Some(env.clone()));
                 self.exec_block(b, &e2, doc)?;
@@ -1833,6 +1993,19 @@ impl Engine {
             }
             Stmt::Break => return Err(Ctl::Brk),
             Stmt::Cont => return Err(Ctl::Cont),
+            Stmt::BreakL(l) => return Err(Ctl::BrkL(l.clone())),
+            Stmt::ContL(l) => return Err(Ctl::ContL(l.clone())),
+            Stmt::Label(l, st) => {
+                let is_loop = matches!(**st, Stmt::While(..) | Stmt::DoWhile(..) | Stmt::For(..) | Stmt::ForOf(..));
+                if is_loop {
+                    self.label = Some(l.clone());
+                }
+                match self.exec(st, env, doc) {
+                    Err(Ctl::BrkL(x)) if x == *l => {}
+                    Err(e) => return Err(e),
+                    Ok(_) => {}
+                }
+            }
             Stmt::Fun(..) | Stmt::Empty => {}
             Stmt::Throw(e) => {
                 let v = self.eval(e, env, doc)?;
@@ -1844,9 +2017,216 @@ impl Engine {
         Ok(Value::Undef)
     }
 
+
+    // ---------------- Generatorlar va iteratorlar ----------------
+
+    /// Generatorni davom ettiriş: mode 0 — next(v), 1 — throw(v), 2 — return(v).
+    /// Natija: (qiymat, tugadimi).
+    fn gen_resume(&mut self, g: &Rc<GenSt>, mode: u8, val: Value, doc: &mut Doc) -> Result<(Value, bool), Ctl> {
+        if g.running.get() {
+            return Err(err("Generator allaqaçon bajarilmoqda"));
+        }
+        if g.finished.get() {
+            return match mode {
+                1 => Err(Ctl::Throw(val)),
+                2 => Ok((val, true)),
+                _ => Ok((Value::Undef, true)),
+            };
+        }
+        let me: *mut Engine = self;
+        let dp: *mut Doc = doc;
+        if g.co.get().is_null() {
+            // hali boşlanmagan: return / throw — darhol tugaydi
+            if mode != 0 {
+                g.finished.set(true);
+                return if mode == 1 { Err(Ctl::Throw(val)) } else { Ok((val, true)) };
+            }
+            let gp: *const GenSt = &**g;
+            let co = crate::coro::Coro::new(alloc::boxed::Box::new(move || unsafe {
+                let g = &*gp;
+                let eng = &mut *g.eng.get();
+                let doc = &mut *g.doc.get();
+                let r = eng.exec_block(&g.def.body, &g.env, doc);
+                *g.out.borrow_mut() = match r {
+                    Ok(_) => GenOut::Ret(Value::Undef),
+                    Err(Ctl::Ret(v)) => GenOut::Ret(v),
+                    Err(Ctl::Throw(x)) => GenOut::Throw(x),
+                    Err(_) => GenOut::Ret(Value::Undef),
+                };
+            }))
+            .ok_or_else(|| err("Generator: xotira yetmadi"))?;
+            let mut co = co;
+            g.co.set(&mut *co);
+            *g.own.borrow_mut() = Some(co);
+            g.eng.set(me);
+            g.doc.set(dp);
+        } else if g.eng.get() != me || g.doc.get() != dp {
+            // to'xtagan generator kadrlari eski muhit manzillariga bog'langan
+            g.finished.set(true);
+            return Err(err("Generator boşqa muhitda davom ettirilmaydi"));
+        }
+        g.mode.set(mode);
+        *g.sent.borrow_mut() = val;
+        g.running.set(true);
+        self.gens.push(g.clone());
+        unsafe { (*g.co.get()).resume() };
+        self.gens.pop();
+        g.running.set(false);
+        let out = core::mem::replace(&mut *g.out.borrow_mut(), GenOut::None);
+        match out {
+            GenOut::Yield(v) => Ok((v, false)),
+            GenOut::Ret(v) => {
+                g.finished.set(true);
+                *g.own.borrow_mut() = None;
+                g.co.set(core::ptr::null_mut());
+                Ok((v, true))
+            }
+            GenOut::Throw(x) => {
+                g.finished.set(true);
+                *g.own.borrow_mut() = None;
+                g.co.set(core::ptr::null_mut());
+                Err(Ctl::Throw(x))
+            }
+            GenOut::None => {
+                g.finished.set(true);
+                Ok((Value::Undef, true))
+            }
+        }
+    }
+
+    /// Generator içida to'xtaş: qiymatni çaqiruvçiga berib, keyingi next() ni kutiş.
+    fn gen_suspend(&mut self, v: Value) -> R {
+        let Some(g) = self.gens.last().cloned() else { return Err(err("yield faqat generator içida")) };
+        *g.out.borrow_mut() = GenOut::Yield(v);
+        let co = g.co.get();
+        unsafe { (*co).suspend() };
+        let sent = core::mem::replace(&mut *g.sent.borrow_mut(), Value::Undef);
+        match g.mode.get() {
+            0 => Ok(sent),
+            1 => Err(Ctl::Throw(sent)),
+            _ => Err(Ctl::Ret(sent)),
+        }
+    }
+
+    #[inline(never)]
+    fn eval_yield(&mut self, v: Option<&Expr>, deleg: bool, env: &Env, doc: &mut Doc) -> R {
+        let val = match v {
+            Some(e) => self.eval(e, env, doc)?,
+            None => Value::Undef,
+        };
+        let is_async = self.gens.last().map(|g| g.is_async).unwrap_or(false);
+        if !deleg {
+            let val = if is_async { self.await_val(val, doc)? } else { val };
+            return self.gen_suspend(val);
+        }
+        // yield* — ichki iteratorni oxirigaça uzatiş
+        let it = self.get_iter(&val, doc)?;
+        let mut sent = Value::Undef;
+        loop {
+            let r = self.iter_step(&it, sent, doc)?;
+            match r {
+                None => return Ok(self.last_ret.take().unwrap_or(Value::Undef)),
+                Some(x) => {
+                    sent = self.gen_suspend(x)?;
+                }
+            }
+        }
+    }
+
+    /// Iterator oliş: generator — özi; [Symbol.iterator]() bor obyekt — uning natijasi;
+    /// massiv / satr / Map / Set — tayyor elementlar ustida iterator.
+    fn get_iter(&mut self, v: &Value, doc: &mut Doc) -> R {
+        if let Value::Gen(_) = v {
+            return Ok(v.clone());
+        }
+        if let Value::Obj(_) = v {
+            if coll_parts(v).is_none() {
+                let f = self.get(v, SYM_ITER, doc)?;
+                if !matches!(f, Value::Undef) {
+                    return self.call(&f, Vec::new(), v.clone(), doc);
+                }
+                let f = self.get(v, SYM_AITER, doc)?;
+                if !matches!(f, Value::Undef) {
+                    return self.call(&f, Vec::new(), v.clone(), doc);
+                }
+                // allaqaçon iterator (next metodi bor)
+                if !matches!(self.get(v, "next", doc)?, Value::Undef) {
+                    return Ok(v.clone());
+                }
+            }
+        }
+        let items = self.iter_vals(v, doc)?.ok_or_else(|| err(&format!("{} — iteratsiya qilinmaydi", v.to_string())))?;
+        let arr = Value::Arr(Rc::new(RefCell::new(items)));
+        self.native("arr.iter", arr, Vec::new(), doc)
+    }
+
+    /// Iteratordan keyingi qiymat (None — tugadi; return qiymati last_ret da).
+    fn iter_step(&mut self, it: &Value, sent: Value, doc: &mut Doc) -> Result<Option<Value>, Ctl> {
+        if let Value::Gen(g) = it {
+            if !g.is_async {
+                let (v, done) = self.gen_resume(g, 0, sent, doc)?;
+                if done {
+                    self.last_ret = Some(v);
+                    return Ok(None);
+                }
+                return Ok(Some(v));
+            }
+        }
+        let f = self.get(it, "next", doc)?;
+        let r = self.call(&f, alloc::vec![sent], it.clone(), doc)?;
+        let r = self.await_val(r, doc)?;
+        let done = self.get(&r, "done", doc)?.truthy();
+        let v = self.get(&r, "value", doc)?;
+        if done {
+            self.last_ret = Some(v);
+            return Ok(None);
+        }
+        Ok(Some(v))
+    }
+
+    /// Iteratorni erta yopiş (break / xato): return() bölsa çaqiriladi.
+    fn iter_close(&mut self, it: &Value, doc: &mut Doc) {
+        if let Value::Gen(g) = it {
+            let _ = self.gen_resume(g, 2, Value::Undef, doc);
+            return;
+        }
+        if let Ok(f) = self.get(it, "return", doc) {
+            if !matches!(f, Value::Undef) {
+                let _ = self.call(&f, Vec::new(), it.clone(), doc);
+            }
+        }
+    }
+
+    /// Iteratsiya qilinadigan qiymatning barça elementlari (spread, Array.from, destrukturlaş).
+    fn iter_vals(&mut self, v: &Value, doc: &mut Doc) -> Result<Option<Vec<Value>>, Ctl> {
+        match v {
+            Value::Arr(a) => return Ok(Some(a.borrow().clone())),
+            Value::Str(s) => return Ok(Some(s.chars().map(|c| Value::str(&c.to_string())).collect())),
+            Value::Obj(_) if coll_parts(v).is_some() => return Ok(iter_items(v)),
+            Value::Gen(_) => {}
+            Value::Obj(_) => {
+                let f = self.get(v, SYM_ITER, doc)?;
+                if matches!(f, Value::Undef) {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
+        }
+        let it = self.get_iter(v, doc)?;
+        let mut out = Vec::new();
+        while let Some(x) = self.iter_step(&it, Value::Undef, doc)? {
+            out.push(x);
+            if out.len() > 1_000_000 {
+                return Err(err("Iterator juda uzun (1 000 000 dan ortiq)"));
+            }
+        }
+        Ok(Some(out))
+    }
+
     // --- exec yordamçilari: sikllar va try alohida, `exec` ramkasi kiçik qolsin (rekursiya).
     #[inline(never)]
     fn exec_for(&mut self, init: Option<&Stmt>, cond: Option<&Expr>, upd: Option<&Expr>, body: &Stmt, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+            let my = self.label.take();
             let fe = new_env(Some(env.clone()));
             if let Some(i) = init {
                 self.exec(i, &fe, doc)?;
@@ -1859,10 +2239,9 @@ impl Engine {
                 }
                 // har aylanişda yangi muhit (yopilmalar uçun let semantikasi)
                 let it = new_env(Some(fe.clone()));
-                match self.exec(body, &it, doc) {
-                    Err(Ctl::Brk) => break,
-                    Err(Ctl::Cont) | Ok(_) => {}
-                    Err(e) => return Err(e),
+                let r = self.exec(body, &it, doc);
+                if loop_ctl(r, &my)? {
+                    break;
                 }
                 if let Some(u) = upd {
                     self.eval(u, &fe, doc)?;
@@ -1873,7 +2252,33 @@ impl Engine {
 
     #[inline(never)]
     fn exec_for_of(&mut self, n: &Expr, it: &Expr, body: &Stmt, of: bool, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+            let my = self.label.take();
             let coll = self.eval(it, env, doc)?;
+            let lazy = of && (matches!(coll, Value::Gen(_)) || (matches!(coll, Value::Obj(_)) && coll_parts(&coll).is_none() && !matches!(self.get(&coll, SYM_ITER, doc)?, Value::Undef)));
+            if lazy {
+                let iter = self.get_iter(&coll, doc)?;
+                loop {
+                    let v = match self.iter_step(&iter, Value::Undef, doc)? {
+                        Some(v) => v,
+                        None => break,
+                    };
+                    let e2 = new_env(Some(env.clone()));
+                    self.bind(n, v, &e2, doc, true)?;
+                    let r = self.exec(body, &e2, doc);
+                    match loop_ctl(r, &my) {
+                        Ok(false) => {}
+                        Ok(true) => {
+                            self.iter_close(&iter, doc);
+                            break;
+                        }
+                        Err(e) => {
+                            self.iter_close(&iter, doc);
+                            return Err(e);
+                        }
+                    }
+                }
+                return Ok(());
+            }
             let items: Vec<Value> = match (&coll, of) {
                 (Value::Obj(_), true) if coll_parts(&coll).is_some() => iter_items(&coll).unwrap_or_default(),
                 (Value::Arr(a), true) => a.borrow().clone(),
@@ -1886,12 +2291,50 @@ impl Engine {
             for v in items {
                 let e2 = new_env(Some(env.clone()));
                 self.bind(n, v, &e2, doc, true)?;
-                match self.exec(body, &e2, doc) {
-                    Err(Ctl::Brk) => break,
-                    Err(Ctl::Cont) | Ok(_) => {}
-                    Err(e) => return Err(e),
+                let r = self.exec(body, &e2, doc);
+                if loop_ctl(r, &my)? {
+                    break;
                 }
             }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn exec_for_await(&mut self, n: &Expr, it: &Expr, body: &Stmt, env: &Env, doc: &mut Doc) -> Result<(), Ctl> {
+        let my = self.label.take();
+        let coll = self.eval(it, env, doc)?;
+        let iter = self.get_iter(&coll, doc)?;
+        loop {
+            // async generator next() — Promise; iter_step uni kutadi
+            let v = match &iter {
+                Value::Gen(g) if g.is_async => {
+                    let (v, d) = self.gen_resume(g, 0, Value::Undef, doc)?;
+                    if d {
+                        break;
+                    }
+                    v
+                }
+                _ => match self.iter_step(&iter, Value::Undef, doc)? {
+                    Some(v) => v,
+                    None => break,
+                },
+            };
+            let v = self.await_val(v, doc)?;
+            let e2 = new_env(Some(env.clone()));
+            self.bind(n, v, &e2, doc, true)?;
+            let r = self.exec(body, &e2, doc);
+            match loop_ctl(r, &my) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.iter_close(&iter, doc);
+                    break;
+                }
+                Err(e) => {
+                    self.iter_close(&iter, doc);
+                    return Err(e);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1944,7 +2387,7 @@ impl Engine {
                     Value::Arr(a) => a.borrow().clone(),
                     Value::Str(s) => s.chars().map(|c| Value::str(&c.to_string())).collect(),
                     Value::Undef | Value::Null => return Err(err("Destrukturlaş: qiymat yöq (undefined)")),
-                    _ => Vec::new(),
+                    o => self.iter_vals(o, doc)?.unwrap_or_default(),
                 };
                 for (k, item) in items.iter().enumerate() {
                     if let Expr::Spread(rest) = item {
@@ -1975,7 +2418,7 @@ impl Engine {
                     }
                     let (key, pat) = if k == OBJ_COMPUTED {
                         match pat {
-                            Expr::Arr(kv) if kv.len() == 2 => (self.eval(&kv[0], env, doc)?.to_string(), &kv[1]),
+                            Expr::Arr(kv) if kv.len() == 2 => (key_of(&self.eval(&kv[0], env, doc)?), &kv[1]),
                             _ => return Err(err("notöğri namuna")),
                         }
                     } else {
@@ -2036,13 +2479,29 @@ impl Engine {
                         p => self.bind(p, args.get(k).cloned().unwrap_or(Value::Undef), &e, doc, true)?,
                     }
                 }
+                if def.is_gen.get() {
+                    return Ok(Value::Gen(Rc::new(GenSt {
+                        co: core::cell::Cell::new(core::ptr::null_mut()),
+                        own: RefCell::new(None),
+                        def: def.clone(),
+                        env: e,
+                        eng: core::cell::Cell::new(core::ptr::null_mut()),
+                        doc: core::cell::Cell::new(core::ptr::null_mut()),
+                        mode: core::cell::Cell::new(0),
+                        sent: RefCell::new(Value::Undef),
+                        out: RefCell::new(GenOut::None),
+                        finished: core::cell::Cell::new(false),
+                        running: core::cell::Cell::new(false),
+                        is_async: def.is_async.get(),
+                    })));
+                }
                 let r = if let Some(x) = &def.expr {
                     self.eval(x, &e, doc)
                 } else {
                     match self.exec_block(&def.body, &e, doc) {
                         Ok(_) => Ok(Value::Undef),
                         Err(Ctl::Ret(v)) => Ok(v),
-                        Err(Ctl::Brk) | Err(Ctl::Cont) => Ok(Value::Undef),
+                        Err(Ctl::Brk) | Err(Ctl::Cont) | Err(Ctl::BrkL(_)) | Err(Ctl::ContL(_)) => Ok(Value::Undef),
                         Err(e) => Err(e),
                     }
                 };
@@ -2068,6 +2527,7 @@ impl Engine {
                     "Array" => Value::Arr(Rc::new(RefCell::new(args))),
                     "Object" => Value::Obj(Rc::new(RefCell::new(Vec::new()))),
                     "Date" => Value::str(&date_str(self.now_unix_ms(), 0)),
+                    "Symbol" => new_sym(&if args.is_empty() { String::new() } else { a0.to_string() }),
                     _ => return Err(err(&format!("{} — funksiya emas", h))),
                 })
             }
@@ -2077,6 +2537,22 @@ impl Engine {
 
     fn get(&mut self, obj: &Value, key: &str, doc: &Doc) -> R {
         let nat = |n: &'static str, v: &Value| Value::Native(n, Box::new(v.clone()));
+        match (obj, key) {
+            (Value::Gen(_), "next") => return Ok(nat("gen.next", obj)),
+            (Value::Gen(_), "return") => return Ok(nat("gen.return", obj)),
+            (Value::Gen(_), "throw") => return Ok(nat("gen.throw", obj)),
+            (Value::Gen(_), SYM_ITER | SYM_AITER) => return Ok(nat("gen.self", obj)),
+            (Value::Gen(_), "toString") => return Ok(nat("any.toString", obj)),
+            (Value::Gen(_), _) => return Ok(Value::Undef),
+            (Value::Sym(s), "description") => return Ok(Value::str(&s.1)),
+            (Value::Sym(_), "toString") => return Ok(nat("any.toString", obj)),
+            (Value::Sym(_), _) => return Ok(Value::Undef),
+            (Value::Host("Symbol"), "for") => return Ok(nat("sym.for", obj)),
+            (Value::Host("Symbol"), "keyFor") => return Ok(nat("sym.keyFor", obj)),
+            (Value::Host("Symbol"), k) => return Ok(Value::Sym(Rc::new((format!("\u{0}@{}", k), format!("Symbol.{}", k))))),
+            (Value::Arr(_) | Value::Str(_), SYM_ITER) => return Ok(nat("arr.iter", obj)),
+            _ => {}
+        }
         Ok(match obj {
             Value::Obj(o) => {
                 if let Some(v) = o.borrow().iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()) {
@@ -2395,6 +2871,7 @@ impl Engine {
             Expr::Arr(items) => Value::Arr(Rc::new(RefCell::new(self.eval_list(items, env, doc)?))),
             Expr::Spread(x) => self.eval(x, env, doc)?,
             Expr::Await(x) => return self.eval_await(x, env, doc),
+            Expr::Yield(v, deleg) => return self.eval_yield(v.as_deref(), *deleg, env, doc),
             Expr::Obj(props) => return self.eval_obj(props, env, doc),
             Expr::Fun(f) => Value::Func(f.clone(), env.clone()),
             Expr::Un(op, x) => return self.eval_un(op, x, env, doc),
@@ -2463,7 +2940,7 @@ impl Engine {
     fn eval_idx(&mut self, o: &Expr, k: &Expr, env: &Env, doc: &mut Doc) -> R {
         Ok({
                 let ov = self.eval(o, env, doc)?;
-                let kv = self.eval(k, env, doc)?.to_string();
+                let kv = key_of(&self.eval(k, env, doc)?);
                 let v = self.get(&ov, &kv, doc)?;
                 if matches!(v, Value::Undef) {
                     if let Some(g) = find_acc(&ov, "\u{0}get:", &kv) {
@@ -2487,7 +2964,7 @@ impl Engine {
                     }
                     Expr::Idx(o, k) => {
                         let ov = self.eval(o, env, doc)?;
-                        let kv = self.eval(k, env, doc)?.to_string();
+                        let kv = key_of(&self.eval(k, env, doc)?);
                         (self.get(&ov, &kv, doc)?, ov)
                     }
                     c => (self.eval(c, env, doc)?, Value::Undef),
@@ -2519,8 +2996,13 @@ impl Engine {
 
     #[inline(never)]
     fn eval_await(&mut self, x: &Expr, env: &Env, doc: &mut Doc) -> R {
+        let v = self.eval(x, env, doc)?;
+        self.await_val(v, doc)
+    }
+
+    /// Qiymatni kutiş: Promise bölsa — yeçilgunça (mikrovazifalar, fetch, taymerlar joyida).
+    fn await_val(&mut self, v: Value, doc: &mut Doc) -> R {
         Ok({
-                let v = self.eval(x, env, doc)?;
                 let Value::Promise(p) = &v else { return Ok(v) };
                 // Kutiş: fetch so'rovlarini va taymerlarni joyida bajarib, promise yeçilgunça
                 let deadline = crate::timer::uptime_ms() + 20_000;
@@ -2568,7 +3050,7 @@ impl Engine {
                         }
                     } else if k == OBJ_COMPUTED {
                         if let Expr::Arr(kv) = x {
-                            let key = self.eval(&kv[0], env, doc)?.to_string();
+                            let key = key_of(&self.eval(&kv[0], env, doc)?);
                             let val = self.eval(&kv[1], env, doc)?;
                             put_kv(&mut v, key, val);
                         }
@@ -2690,7 +3172,10 @@ impl Engine {
                         let c = new_coll(is_map);
                         let init = match av.first() {
                             Some(Value::Arr(a)) => a.borrow().clone(),
-                            Some(v) => iter_items(v).unwrap_or_default(),
+                            Some(v) => {
+                                let v = v.clone();
+                                self.iter_vals(&v, doc)?.unwrap_or_default()
+                            }
                             None => Vec::new(),
                         };
                         for x in init {
@@ -2737,7 +3222,7 @@ impl Engine {
                 Expr::Spread(inner) => match self.eval(inner, env, doc)? {
                     Value::Arr(a) => v.extend(a.borrow().iter().cloned()),
                     Value::Str(s) => v.extend(s.chars().map(|c| Value::str(&c.to_string()))),
-                    o => match iter_items(&o) {
+                    o => match self.iter_vals(&o, doc)? {
                         Some(items) => v.extend(items),
                         None => v.push(o),
                     },
@@ -3071,7 +3556,7 @@ impl Engine {
             }
             Expr::Idx(o, k) => {
                 let ov = self.eval(o, env, doc)?;
-                let kv = self.eval(k, env, doc)?.to_string();
+                let kv = key_of(&self.eval(k, env, doc)?);
                 self.put_acc(&ov, &kv, v, doc)
             }
             Expr::Arr(_) | Expr::Obj(_) => self.bind(target, v, env, doc, false),
@@ -3258,6 +3743,62 @@ impl Engine {
                 Value::str(&format!("{:.*}", d, this.num()))
             }
             "any.toString" => Value::str(&this.to_string()),
+            "gen.next" | "gen.return" | "gen.throw" => {
+                let Value::Gen(g) = &this else { return Ok(Value::Undef) };
+                let mode = match name {
+                    "gen.next" => 0,
+                    "gen.throw" => 1,
+                    _ => 2,
+                };
+                let is_async = g.is_async;
+                let r = self.gen_resume(g, mode, arg(0), doc);
+                if is_async {
+                    let p = new_prom();
+                    match r {
+                        Ok((v, d)) => self.resolve(&p, iter_res(v, d)),
+                        Err(Ctl::Throw(x)) => self.settle(&p, false, x),
+                        Err(e) => return Err(e),
+                    }
+                    return Ok(Value::Promise(p));
+                }
+                let (v, d) = r?;
+                iter_res(v, d)
+            }
+            "gen.self" => this.clone(),
+            "arr.iter" => {
+                // massiv / satr iteratori: elementlar oldindan olinadi
+                let items = self.iter_vals(&this, doc)?.unwrap_or_default();
+                let o = Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("\u{0}items"), new_arr(items)), (String::from("\u{0}pos"), Value::Num(0.0))])));
+                if let Value::Obj(oo) = &o {
+                    oo.borrow_mut().push((String::from("next"), Value::Native("arr.iter.next", Box::new(o.clone()))));
+                }
+                o
+            }
+            "arr.iter.next" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                let pos = own(o, "\u{0}pos").map(|v| v.num() as usize).unwrap_or(0);
+                let it = match own(o, "\u{0}items") {
+                    Some(Value::Arr(a)) => a.borrow().get(pos).cloned(),
+                    _ => None,
+                };
+                match it {
+                    Some(v) => {
+                        if let Some(slot) = o.borrow_mut().iter_mut().find(|(k, _)| k == "\u{0}pos") {
+                            slot.1 = Value::Num((pos + 1) as f64);
+                        }
+                        iter_res(v, false)
+                    }
+                    None => iter_res(Value::Undef, true),
+                }
+            }
+            "sym.for" => {
+                let d = arg(0).to_string();
+                Value::Sym(Rc::new((format!("\u{0}@for:{}", d), d)))
+            }
+            "sym.keyFor" => match arg(0) {
+                Value::Sym(s) if s.0.starts_with("\u{0}@for:") => Value::str(&s.1),
+                _ => Value::Undef,
+            },
             "json.stringify" => Value::str(&json(&arg(0), 0)),
             "obj.keys" | "obj.values" | "obj.entries" => match arg(0) {
                 Value::Obj(o) => new_arr(o.borrow().iter().filter(|(k, _)| !hidden(k)).map(|(k, v)| match name {
@@ -3271,6 +3812,20 @@ impl Engine {
             "obj.has" => Value::Bool(matches!(&this, Value::Obj(o) if o.borrow().iter().any(|(k, _)| *k == arg(0).to_string()))),
             "arr.isArray" => Value::Bool(matches!(arg(0), Value::Arr(_))),
             "arr.from" => match arg(0) {
+                c @ Value::Gen(_) => {
+                    let items = self.iter_vals(&c, doc)?.unwrap_or_default();
+                    let f = arg(1);
+                    if matches!(f, Value::Undef) {
+                        new_arr(items)
+                    } else {
+                        let mut v = Vec::new();
+                        for (i, x) in items.into_iter().enumerate() {
+                            v.push(self.call(&f, alloc::vec![x, Value::Num(i as f64)], Value::Undef, doc)?);
+                        }
+                        new_arr(v)
+                    }
+                }
+                c @ Value::Obj(_) if coll_parts(&c).is_none() && !matches!(self.get(&c, SYM_ITER, doc)?, Value::Undef) => new_arr(self.iter_vals(&c, doc)?.unwrap_or_default()),
                 Value::Arr(x) => new_arr(x.borrow().clone()),
                 c if coll_parts(&c).is_some() => new_arr(iter_items(&c).unwrap_or_default()),
                 Value::Str(s) => new_arr(s.chars().map(|c| Value::str(&c.to_string())).collect()),
@@ -3630,6 +4185,11 @@ fn member_err(ov: &Value, k: &str) -> Ctl {
 fn stack_left() -> usize {
     let sp: usize;
     unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+    // generator korutinasi: stek pastki çegarasi aniq ma'lum
+    let lo = crate::coro::STACK_LO.load(core::sync::atomic::Ordering::Relaxed);
+    if lo != 0 && sp > lo && sp <= lo + crate::coro::STACK {
+        return (sp - lo).saturating_sub(0x1000);
+    }
     (sp & 0xffff).saturating_sub(0x1000)
 }
 
@@ -3883,6 +4443,8 @@ fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
         (Value::Elem(x), Value::Elem(y)) => x == y,
         (Value::Host(x), Value::Host(y)) => x == y,
+        (Value::Sym(x), Value::Sym(y)) => x.0 == y.0,
+        (Value::Gen(x), Value::Gen(y)) => Rc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -4342,6 +4904,47 @@ pub fn self_test_canvas() -> Result<usize, String> {
     Ok(n)
 }
 
+/// Sinovlar uçun: kodni bajarib, oxirgi ifoda qiymatini satr qilib qaytaradi.
+pub fn test_eval(code: &str) -> Result<String, String> {
+    let mut e = Engine::new();
+    let mut doc = Doc::empty();
+    // oxirgi ifoda qiymatini oliş uçun: __r = (…)
+    let prog = lex(code).and_then(|t| Parser { t, i: 0 }.program())?;
+    let g = e.globals.clone();
+    let mut last = Value::Undef;
+    for f in &prog {
+        if let Stmt::Fun(nm, d) = f {
+            g.borrow_mut().vars.push((nm.clone(), Value::Func(d.clone(), g.clone())));
+        }
+    }
+    for s in &prog {
+        match s {
+            Stmt::Expr(x) => {
+                last = e.eval(x, &g, &mut doc).map_err(|c| match c {
+                    Ctl::Throw(v) => format!("bajarilmadi: {} ({})", code, v.to_string()),
+                    _ => format!("bajarilmadi: {}", code),
+                })?
+            }
+            Stmt::Try(..) => {
+                // try ichidagi oxirgi ifoda: catch blokidagini olamiz
+                if let Stmt::Try(_, Some((nm, cb)), _) = s {
+                    let env = new_env(Some(g.clone()));
+                    env.borrow_mut().vars.push((nm.clone(), Value::str("xato")));
+                    if let Some(Stmt::Expr(x)) = cb.last() {
+                        last = e.eval(x, &env, &mut doc).map_err(|_| format!("bajarilmadi: {}", code))?;
+                    }
+                }
+            }
+            s => {
+                e.exec(s, &g, &mut doc).map_err(|_| format!("bajarilmadi: {}", code))?;
+            }
+        }
+    }
+    let mut e = e;
+    e.drain(&mut doc);
+    Ok(last.to_string())
+}
+
 pub fn self_test() -> Result<usize, String> {
     let cases: &[(&str, &str)] = &[
         ("let [a, b = 5, ...r] = [1, undefined, 3, 4]; a + b + r.length", "8"),
@@ -4387,41 +4990,7 @@ pub fn self_test() -> Result<usize, String> {
     ];
     let mut n = 0;
     for &(code, want) in cases {
-        let mut e = Engine::new();
-        let mut doc = Doc::empty();
-        // oxirgi ifoda qiymatini oliş uçun: __r = (…)
-        let prog = lex(code).and_then(|t| Parser { t, i: 0 }.program())?;
-        let g = e.globals.clone();
-        let mut last = Value::Undef;
-        for f in &prog {
-            if let Stmt::Fun(nm, d) = f {
-                g.borrow_mut().vars.push((nm.clone(), Value::Func(d.clone(), g.clone())));
-            }
-        }
-        for s in &prog {
-            match s {
-                Stmt::Expr(x) => {
-                    last = e.eval(x, &g, &mut doc).map_err(|c| match c {
-                        Ctl::Throw(v) => format!("bajarilmadi: {} ({})", code, v.to_string()),
-                        _ => format!("bajarilmadi: {}", code),
-                    })?
-                }
-                Stmt::Try(..) => {
-                    // try ichidagi oxirgi ifoda: catch blokidagini olamiz
-                    if let Stmt::Try(_, Some((nm, cb)), _) = s {
-                        let env = new_env(Some(g.clone()));
-                        env.borrow_mut().vars.push((nm.clone(), Value::str("xato")));
-                        if let Some(Stmt::Expr(x)) = cb.last() {
-                            last = e.eval(x, &env, &mut doc).map_err(|_| format!("bajarilmadi: {}", code))?;
-                        }
-                    }
-                }
-                s => {
-                    e.exec(s, &g, &mut doc).map_err(|_| format!("bajarilmadi: {}", code))?;
-                }
-            }
-        }
-        let got = last.to_string();
+        let got = test_eval(code)?;
         if got != want {
             return Err(format!("{} → {} (kutilgan {})", code, got, want));
         }

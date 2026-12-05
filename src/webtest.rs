@@ -43,3 +43,45 @@ pub fn self_test_css() -> Result<usize, String> {
     ok(its.iter().any(|i| i.0.ends_with('…')), "line-clamp uç nuqta")?;
     Ok(n)
 }
+
+/// JS tili: yorliqlar, Symbol, iterator protokoli, generatorlar.
+pub fn self_test_js() -> Result<usize, String> {
+    let cases: &[(&str, &str)] = &[
+        // yorliqli break / continue
+        ("let s = ''; tashqi: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { if (j == 1) continue tashqi; if (i == 2) break tashqi; s += i + '' + j; } } s", "0010"),
+        ("let n = 0; a: while (true) { do { n++; if (n > 4) break a; } while (true); } n", "5"),
+        ("let r = ''; blok: { r += 'a'; if (r) break blok; r += 'b'; } r", "a"),
+        // Symbol
+        ("const s = Symbol('id'); const o = {[s]: 7, x: 1}; typeof s + o[s] + Object.keys(o).length + s.description + String(s)", "symbol71idSymbol(id)"),
+        ("Symbol('a') === Symbol('a') ? 'h' : 'y'", "y"),
+        ("Symbol.for('k') === Symbol.for('k') ? Symbol.keyFor(Symbol.for('k')) : 'y'", "k"),
+        // iterator protokoli
+        ("const it = { [Symbol.iterator]() { let i = 0; return { next: () => i < 3 ? {value: i++, done: false} : {value: undefined, done: true} }; } }; [...it].join('') + Array.from(it).length", "0123"),
+        ("class Oraliq { constructor(a, b) { this.a = a; this.b = b; } *[Symbol.iterator]() { for (let i = this.a; i <= this.b; i++) yield i; } } let s = 0; for (const x of new Oraliq(1, 4)) s += x; s + ':' + [...new Oraliq(5, 7)]", "10:5,6,7"),
+        ("const [a, b, ...c] = new Set([1, 2, 3, 4]); a + b + c.length", "5"),
+        // generatorlar
+        ("function* g() { yield 1; yield 2; return 3; } const it = g(); const a = it.next(); const b = it.next(); const c = it.next(); const d = it.next(); '' + a.value + a.done + b.value + c.value + c.done + d.value + d.done", "1false23trueundefinedtrue"),
+        ("function* fib() { let [a, b] = [0, 1]; while (true) { yield a; [a, b] = [b, a + b]; } } const r = []; for (const x of fib()) { if (x > 50) break; r.push(x); } r.join(',')", "0,1,1,2,3,5,8,13,21,34"),
+        ("function* hisob() { let jami = 0; while (true) { const x = yield jami; jami += x; } } const h = hisob(); h.next(); h.next(5); h.next(10); h.next(1).value", "16"),
+        ("function* ichki() { yield 'a'; yield 'b'; return 'R'; } function* tashqi() { const r = yield* ichki(); yield r; yield* [1, 2]; } [...tashqi()].join('')", "abR12"),
+        ("function* g() { try { yield 1; yield 2; } finally { log.push('yopildi'); } } var log = []; for (const x of g()) { break; } log.join()", "yopildi"),
+        ("function* g() { try { yield 1; } catch (e) { yield 'ushlandi:' + e; } } const it = g(); it.next(); it.throw('X').value", "ushlandi:X"),
+        ("function* g() { yield 1; yield 2; } const it = g(); it.next(); const r = it.return(9); r.value + '' + r.done + it.next().done", "9truetrue"),
+        ("const o = { *qadam(n) { for (let i = 0; i < n; i++) yield i * i; } }; [...o.qadam(4)].join(' ')", "0 1 4 9"),
+        ("function* ids() { let i = 0; while (true) yield ++i; } const g = ids(); g.next().value + g.next().value + g.next().value + ':' + (g[Symbol.iterator]() === g)", "6:true"),
+        ("function* rek(n) { if (n > 0) { yield n; yield* rek(n - 1); } } [...rek(5)].join('')", "54321"),
+        ("const g = (function* () { yield* 'ab'; })(); Array.from(g, x => x.toUpperCase()).join('')", "AB"),
+        // async generator va for await
+        ("async function* ag() { yield 1; yield await Promise.resolve(2); yield 3; } let s = 0; async function f() { for await (const x of ag()) s += x; return s; } let r = 0; f().then(v => { r = v; }); s", "6"),
+        ("async function f() { let t = ''; for await (const x of [Promise.resolve('a'), 'b']) t += x; return t; } let o = ''; f().then(v => { o = v; }); typeof f", "function"),
+    ];
+    let mut n = 0;
+    for &(code, want) in cases {
+        let got = crate::js::test_eval(code)?;
+        if got != want {
+            return Err(alloc::format!("{} → {} (kutilgan {})", code, got, want));
+        }
+        n += 1;
+    }
+    Ok(n)
+}

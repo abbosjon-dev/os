@@ -717,14 +717,14 @@
       "batch": 18,
       "title": "JS tili 1: yorliqli break/continue, Symbol (Symbol.iterator, description, well-known), iterator protokoli (for..of, spread, destrukturlaş — foydalanuvçi iteratorlari)",
       "detail": "self-test.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T95",
       "batch": 18,
       "title": "JS tili 2: generatorlar (function*, yield, yield*, return/throw), async generatorlar, for await — AArch64 korutina steklari",
       "detail": "self-test.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T96",

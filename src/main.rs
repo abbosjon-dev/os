@@ -12,6 +12,7 @@ mod accounts;
 mod acpi;
 mod audio;
 mod config;
+mod coro;
 mod cpuid;
 mod crypto;
 mod drivers;
@@ -795,6 +796,10 @@ fn self_tests() {
     match webtest::self_test_css() {
         Ok(n) => println!("  [ok] CSS qoldiqlari: @layer tartibi, ::first-line, perspective ({} sinov)", n),
         Err(e) => panic!("CSS qoldiqlari tekşiruvi yiqildi: {}", e),
+    }
+    match webtest::self_test_js() {
+        Ok(n) => println!("  [ok] JS tili: yorliqlar, Symbol, iterator protokoli, generatorlar (function*, yield*, return/throw), async generator, for await ({} sinov)", n),
+        Err(e) => panic!("JS tili tekşiruvi yiqildi: {}", e),
     }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
