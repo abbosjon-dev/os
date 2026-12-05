@@ -488,6 +488,26 @@ fn strip_zv(h: &str) -> String {
     out
 }
 
+/// Haqiqiy <body> elementi (yaşirin body dan keyin ochilgan teg — bolalar unga tegişli).
+fn body_el(doc: &Doc) -> Option<usize> {
+    let mut best = None;
+    for (k, e) in doc.elems.iter().enumerate() {
+        if e.tag == "body" && e.parent != crate::html::DETACHED {
+            if doc.elems.iter().any(|x| x.parent as usize == k) || best.is_none() {
+                best = Some(k);
+            }
+        }
+    }
+    best
+}
+
+fn obj_field_v(v: &Value, k: &str) -> Option<Value> {
+    match v {
+        Value::Obj(o) => obj_field(o, k),
+        _ => None,
+    }
+}
+
 fn obj_field(o: &Rc<RefCell<Vec<(String, Value)>>>, k: &str) -> Option<Value> {
     o.borrow().iter().find(|(x, _)| x == k).map(|(_, v)| v.clone())
 }
@@ -2019,6 +2039,94 @@ pub struct Timer {
     every: Option<u64>,
     f: Value,
     id: u32,
+    args: Vec<Value>,
+    raf: bool, // requestAnimationFrame — argument: vaqt belgisi
+}
+
+/// Oxirgi çizilgan kadr geometriyasi (CSS px): elementlar qutilari, körinish ölçami, aylantiriş.
+pub struct Geom {
+    pub items: Vec<(u16, f32, f32, f32, f32)>,
+    pub vw: f32,
+    pub vh: f32,
+    pub scroll: f32,
+}
+pub static GEOM: crate::sync::SpinLock<Geom> = crate::sync::SpinLock::new(Geom { items: Vec::new(), vw: 0.0, vh: 0.0, scroll: 0.0 });
+
+/// GUI: kadr çizilgandan keyin geometriyani yangilaş.
+pub fn set_geom(items: Vec<(u16, f32, f32, f32, f32)>, vw: f32, vh: f32, scroll: f32) {
+    let mut g = GEOM.lock();
+    g.items = items;
+    g.vw = vw;
+    g.vh = vh;
+    g.scroll = scroll;
+}
+
+/// Element qutisi (sahifa koordinatalarida): uning va avlodlarining qatorlari birlaşmasi.
+fn el_rect(doc: &Doc, el: usize) -> Option<(f32, f32, f32, f32)> {
+    let g = GEOM.lock();
+    let mut r: Option<(f32, f32, f32, f32)> = None;
+    for &(e, x, y, w, h) in g.items.iter() {
+        if e as usize == el || doc.within(e, el as u16) {
+            r = Some(match r {
+                None => (x, y, x + w, y + h),
+                Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x + w), d.max(y + h)),
+            });
+        }
+    }
+    r.map(|(a, b, c, d)| (a, b, c - a, d - b))
+}
+
+fn rect_obj(x: f32, y: f32, w: f32, h: f32) -> Value {
+    let n = |v: f32| Value::Num(v as f64);
+    Value::Obj(Rc::new(RefCell::new(alloc::vec![
+        (String::from("x"), n(x)),
+        (String::from("y"), n(y)),
+        (String::from("width"), n(w)),
+        (String::from("height"), n(h)),
+        (String::from("top"), n(y)),
+        (String::from("left"), n(x)),
+        (String::from("right"), n(x + w)),
+        (String::from("bottom"), n(y + h)),
+    ])))
+}
+
+/// MutationObserver kuzatuvi: (nişon, childList, attributes, characterData, subtree, attributeFilter, attributeOldValue)
+struct MoTarget {
+    el: usize,
+    child: bool,
+    attrs: bool,
+    chars: bool,
+    subtree: bool,
+    filter: Vec<String>,
+    old: bool,
+}
+
+struct MObs {
+    obj: Value,
+    cb: Value,
+    targets: Vec<MoTarget>,
+    records: Vec<Value>,
+}
+
+/// ResizeObserver / IntersectionObserver: (obyekt, callback, nişonlar va oxirgi holat)
+struct GObs {
+    obj: Value,
+    cb: Value,
+    inter: bool,
+    thresholds: Vec<f32>,
+    margin: f32,
+    targets: Vec<(usize, f32, f32)>, // (element, oxirgi kenglik/nisbat, oxirgi balandlik/bosqiç)
+}
+
+/// WebSocket ulanişi (JS obyekti bilan).
+struct WsSlot {
+    obj: Value,
+    url: String,
+    protocols: String,
+    conn: Option<crate::net::ws::Ws>,
+    out: Vec<(bool, Vec<u8>)>, // (matnmi, mazmun)
+    state: u8,                 // 0 ulanmoqda, 1 oçiq, 2 yopilmoqda, 3 yopiq
+    close_req: Option<(u16, String)>,
 }
 
 /// Hodisa nişoni: element raqami, hujjat, oyna yoki EventTarget obyekti (ko'rsatkiç).
@@ -2062,6 +2170,11 @@ pub struct Engine {
     focus_snap: Option<(usize, String)>,
     /// Siçqonça ostidagi element (mouseover / mouseout)
     hover_el: usize,
+    mobs: Vec<MObs>,
+    gobs: Vec<GObs>,
+    ws: Vec<WsSlot>,
+    /// window.scrollTo / scrollIntoView sörovi (CSS px) — GUI bajaradi
+    pub scroll_req: Option<f32>,
     /// Joriy sahifa manzili (location uçun)
     pub url: String,
     /// await uçun: fetch ni joyida (sinxron) bajariş — GUI beradi
@@ -2100,6 +2213,12 @@ impl Engine {
         g.borrow_mut().vars.push((String::from("self"), Value::Host("window")));
         g.borrow_mut().vars.push((String::from("Promise"), Value::Host("Promise")));
         g.borrow_mut().vars.push((String::from("URLSearchParams"), Value::Host("URLSearchParams")));
+        for f in ["requestAnimationFrame", "cancelAnimationFrame"] {
+            g.borrow_mut().vars.push((String::from(f), Value::Native(f, Box::new(Value::Undef))));
+        }
+        for h in ["performance", "XMLHttpRequest", "WebSocket", "MutationObserver", "ResizeObserver", "IntersectionObserver"] {
+            g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
+        }
         for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm", "structuredClone", "atob", "btoa", "queueMicrotask"] {
             g.borrow_mut().vars.push((String::from(f), Value::Native(f, Box::new(Value::Undef))));
         }
@@ -2120,6 +2239,10 @@ impl Engine {
             prevented: false,
             focus_snap: None,
             hover_el: usize::MAX,
+            mobs: Vec::new(),
+            gobs: Vec::new(),
+            ws: Vec::new(),
+            scroll_req: None,
             url: String::new(),
             fetch_hook: None,
             ctxs: Vec::new(),
@@ -2163,6 +2286,7 @@ impl Engine {
         while k < self.timers.len() {
             if self.timers[k].at <= now {
                 let f = self.timers[k].f.clone();
+                let args = if self.timers[k].raf { alloc::vec![Value::Num(now as f64)] } else { self.timers[k].args.clone() };
                 match self.timers[k].every {
                     Some(iv) => {
                         self.timers[k].at = now + iv.max(16);
@@ -2174,7 +2298,7 @@ impl Engine {
                 }
                 self.steps = 0;
                 self.now = now;
-                self.call_top(&f, Vec::new(), doc);
+                self.call_top(&f, args, doc);
                 ran = true;
             } else {
                 k += 1;
@@ -2228,6 +2352,9 @@ impl Engine {
             } else {
                 self.settle(&next, ok, v);
             }
+        }
+        if self.mobs.iter().any(|m| !m.records.is_empty()) {
+            self.deliver_mutations(doc);
         }
     }
 
@@ -3215,8 +3342,10 @@ impl Engine {
             if !doc.attach(i, parent, before) {
                 return Err(Ctl::Throw(Value::str("HierarchyRequestError: tugunni bu yerga qöşib bölmaydi")));
             }
+            self.mutated("childList", parent, &[Value::Elem(i)], &[], None, None, doc);
             return Ok(());
         }
+        self.mutated("childList", parent, &[node.clone()], &[], None, None, doc);
         let mut binds = Vec::new();
         let html = self.obj_html(node, &mut binds, doc);
         if html.is_empty() {
@@ -3261,6 +3390,22 @@ impl Engine {
             doc.detach(mark);
         }
         Ok(())
+    }
+
+    /// Atributni özgartiriş + MutationObserver yozuvi.
+    fn set_attr_obs(&mut self, doc: &mut Doc, el: usize, name: &str, val: Option<&str>) {
+        let old = if self.mobs.is_empty() { None } else { doc.get_attr(el, name) };
+        doc.set_attr(el, name, val);
+        self.mutated("attributes", el, &[], &[], Some(&name.to_ascii_lowercase()), old, doc);
+    }
+
+    /// Elementni uziş + otasi uçun childList yozuvi.
+    fn detach_obs(&mut self, doc: &mut Doc, el: usize) {
+        let p = doc.elems.get(el).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
+        doc.detach(el);
+        if p != crate::html::NO_EL && p != crate::html::DETACHED {
+            self.mutated("childList", p as usize, &[], &[Value::Elem(el)], None, None, doc);
+        }
     }
 
     /// Hodisa tinglovçisi (element, tur, funksiya, parametrlar).
@@ -3309,6 +3454,239 @@ impl Engine {
             Value::Obj(o) => vel_bound(o).or_else(|| if o.borrow().first().is_some_and(|(k, _)| k == "\u{0}et") { Some(Rc::as_ptr(o) as *const u8 as usize) } else { None }),
             v => as_el(v),
         }
+    }
+
+    // ---------------- Web API: XHR, WebSocket, kuzatuvçilar ----------------
+
+    /// Obyekt hodisasi: onX xossasi va addEventListener tinglovçilari.
+    fn xhr_event(&mut self, obj: &Value, ty: &str, doc: &mut Doc) -> Result<(), Ctl> {
+        self.obj_event(obj, ty, Vec::new(), doc)
+    }
+
+    fn obj_event(&mut self, obj: &Value, ty: &str, extra: Vec<(String, Value)>, doc: &mut Doc) -> Result<(), Ctl> {
+        let Value::Obj(o) = obj else { return Ok(()) };
+        let mut props = alloc::vec![(String::from("type"), Value::str(ty)), (String::from("bubbles"), Value::Bool(false)), (String::from("cancelable"), Value::Bool(false))];
+        props.extend(extra);
+        let ev = new_event(props, self.now);
+        if let Value::Obj(eo) = &ev {
+            eo.borrow_mut().push((String::from("target"), obj.clone()));
+            eo.borrow_mut().push((String::from("currentTarget"), obj.clone()));
+        }
+        if let Some(f) = own(o, &format!("on{}", ty)) {
+            if matches!(f, Value::Func(..) | Value::Native(..)) {
+                if let Err(Ctl::Throw(v)) = self.call(&f, alloc::vec![ev.clone()], obj.clone(), doc) {
+                    self.errors += 1;
+                    self.log.push(format!("Xato: {}", v.to_string()));
+                }
+            }
+        }
+        let t = Rc::as_ptr(o) as *const u8 as usize;
+        self.run_listeners(t, obj, ty, None, &ev, doc)?;
+        Ok(())
+    }
+
+    /// GUI taymeri: WebSocket ulanişlari (ulaniş, yuboriş, qabul, yopiş). true — nimadir böldi.
+    pub fn net_poll(&mut self, doc: &mut Doc, now: u64) -> bool {
+        if self.ws.is_empty() {
+            return false;
+        }
+        self.now = now;
+        self.steps = 0;
+        let mut any = false;
+        for k in 0..self.ws.len() {
+            let obj = self.ws[k].obj.clone();
+            match self.ws[k].state {
+                0 => {
+                    any = true;
+                    let r = crate::net::ws::connect(&self.ws[k].url, &self.ws[k].protocols);
+                    match r {
+                        Ok(c) => {
+                            let proto = c.protocol.clone();
+                            self.ws[k].conn = Some(c);
+                            self.ws[k].state = 1;
+                            let _ = self.put(&obj, "readyState", Value::Num(1.0), doc);
+                            let _ = self.put(&obj, "protocol", Value::str(&proto), doc);
+                            let _ = self.obj_event(&obj, "open", Vec::new(), doc);
+                        }
+                        Err(e) => {
+                            self.log.push(format!("WebSocket: {}: {}", self.ws[k].url, e));
+                            self.ws[k].state = 3;
+                            let _ = self.put(&obj, "readyState", Value::Num(3.0), doc);
+                            let _ = self.obj_event(&obj, "error", Vec::new(), doc);
+                            let _ = self.obj_event(&obj, "close", alloc::vec![(String::from("code"), Value::Num(1006.0)), (String::from("reason"), Value::str("")), (String::from("wasClean"), Value::Bool(false))], doc);
+                        }
+                    }
+                }
+                1 | 2 => {
+                    let out = core::mem::take(&mut self.ws[k].out);
+                    let close_req = self.ws[k].close_req.take();
+                    let mut msgs = Vec::new();
+                    if let Some(c) = self.ws[k].conn.as_mut() {
+                        for (text, d) in out {
+                            if text {
+                                c.send_text(&String::from_utf8_lossy(&d));
+                            } else {
+                                c.send_bin(&d);
+                            }
+                        }
+                        if let Some((code, reason)) = &close_req {
+                            c.close(*code, reason);
+                            msgs.push(crate::net::ws::Msg::Close(*code, reason.clone()));
+                        } else {
+                            msgs = c.poll();
+                        }
+                    }
+                    let bin_ab = obj_field_v(&obj, "binaryType").is_some_and(|v| v.to_string() == "arraybuffer");
+                    for m in msgs {
+                        any = true;
+                        match m {
+                            crate::net::ws::Msg::Text(t) => {
+                                let _ = self.obj_event(&obj, "message", alloc::vec![(String::from("data"), Value::str(&t)), (String::from("origin"), Value::str(&self.ws[k].url))], doc);
+                            }
+                            crate::net::ws::Msg::Bin(d) => {
+                                let data = if bin_ab { Value::Buf(Rc::new(RefCell::new(d))) } else { Value::Buf(Rc::new(RefCell::new(d))) };
+                                let _ = self.obj_event(&obj, "message", alloc::vec![(String::from("data"), data)], doc);
+                            }
+                            crate::net::ws::Msg::Close(code, reason) => {
+                                self.ws[k].state = 3;
+                                self.ws[k].conn = None;
+                                let _ = self.put(&obj, "readyState", Value::Num(3.0), doc);
+                                let _ = self.obj_event(&obj, "close", alloc::vec![(String::from("code"), Value::Num(code as f64)), (String::from("reason"), Value::str(&reason)), (String::from("wasClean"), Value::Bool(code != 1006))], doc);
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if any {
+            self.drain(doc);
+        }
+        any
+    }
+
+    /// DOM özgarişi — tegişli MutationObserver larga yozuv.
+    fn mutated(&mut self, kind: &str, target: usize, added: &[Value], removed: &[Value], attr: Option<&str>, old: Option<String>, doc: &Doc) {
+        if self.mobs.is_empty() {
+            return;
+        }
+        for m in self.mobs.iter_mut() {
+            let hit = m.targets.iter().find(|t| {
+                (t.el == target || (t.subtree && doc.within(target as u16, t.el as u16)))
+                    && match kind {
+                        "childList" => t.child,
+                        "attributes" => t.attrs && (t.filter.is_empty() || attr.is_some_and(|a| t.filter.iter().any(|f| f == a))),
+                        _ => t.chars,
+                    }
+            });
+            let Some(t) = hit else { continue };
+            let keep_old = t.old;
+            if m.records.len() > 1000 {
+                continue;
+            }
+            let arr = |v: &[Value]| Value::Arr(Rc::new(RefCell::new(v.to_vec())));
+            m.records.push(Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                (String::from("type"), Value::str(kind)),
+                (String::from("target"), Value::Elem(target)),
+                (String::from("addedNodes"), arr(added)),
+                (String::from("removedNodes"), arr(removed)),
+                (String::from("attributeName"), attr.map(Value::str).unwrap_or(Value::Null)),
+                (String::from("oldValue"), if keep_old { old.as_deref().map(Value::str).unwrap_or(Value::Null) } else { Value::Null }),
+                (String::from("previousSibling"), Value::Null),
+                (String::from("nextSibling"), Value::Null),
+            ]))));
+        }
+    }
+
+    /// Yig'ilgan MutationObserver yozuvlarini yetkaziş (mikrovazifalardan keyin).
+    fn deliver_mutations(&mut self, doc: &mut Doc) {
+        for _ in 0..8 {
+            let mut batch = Vec::new();
+            for m in self.mobs.iter_mut() {
+                if !m.records.is_empty() {
+                    batch.push((m.cb.clone(), m.obj.clone(), core::mem::take(&mut m.records)));
+                }
+            }
+            if batch.is_empty() {
+                return;
+            }
+            for (cb, obj, recs) in batch {
+                if let Err(Ctl::Throw(v)) = self.call(&cb, alloc::vec![Value::Arr(Rc::new(RefCell::new(recs))), obj.clone()], obj, doc) {
+                    self.errors += 1;
+                    self.log.push(format!("Xato: {}", v.to_string()));
+                }
+            }
+        }
+    }
+
+    /// GUI kadridan keyin: ResizeObserver (ölçam özgarişi), IntersectionObserver (körinişga kiriş/çiqiş).
+    pub fn geom_tick(&mut self, doc: &mut Doc, now: u64) -> bool {
+        if self.gobs.iter().all(|g| g.targets.is_empty()) {
+            return false;
+        }
+        self.now = now;
+        self.steps = 0;
+        let (vh, sc) = {
+            let g = GEOM.lock();
+            (g.vh, g.scroll)
+        };
+        let mut calls = Vec::new();
+        for g in self.gobs.iter_mut() {
+            let mut entries = Vec::new();
+            for t in g.targets.iter_mut() {
+                let r = if doc.connected(t.0) { el_rect(doc, t.0) } else { None };
+                let (x, y, w, h) = r.unwrap_or((0.0, 0.0, 0.0, 0.0));
+                if g.inter {
+                    let top = sc - g.margin;
+                    let bot = sc + vh + g.margin;
+                    let vis = if r.is_some() { ((y + h).min(bot) - y.max(top)).max(0.0) } else { 0.0 };
+                    let ratio = if h > 0.0 { (vis / h).min(1.0) } else if r.is_some() && y >= top && y <= bot { 1.0 } else { 0.0 };
+                    let inter = r.is_some() && (vis > 0.0 || (h == 0.0 && ratio > 0.0));
+                    let step = g.thresholds.iter().filter(|&&th| if th == 0.0 { inter } else { ratio >= th }).count() as f32;
+                    if t.2 != step || t.1 < 0.0 {
+                        t.1 = ratio;
+                        t.2 = step;
+                        entries.push(Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                            (String::from("target"), Value::Elem(t.0)),
+                            (String::from("isIntersecting"), Value::Bool(inter)),
+                            (String::from("intersectionRatio"), Value::Num(ratio as f64)),
+                            (String::from("boundingClientRect"), rect_obj(x, y - sc, w, h)),
+                            (String::from("intersectionRect"), rect_obj(x, y.max(sc) - sc, w, if inter { (y + h).min(sc + vh) - y.max(sc) } else { 0.0 })),
+                            (String::from("rootBounds"), rect_obj(0.0, 0.0, 0.0, vh)),
+                            (String::from("time"), Value::Num(now as f64)),
+                        ]))));
+                    }
+                } else if t.1 != w || t.2 != h {
+                    t.1 = w;
+                    t.2 = h;
+                    let size = Value::Arr(Rc::new(RefCell::new(alloc::vec![Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                        (String::from("inlineSize"), Value::Num(w as f64)),
+                        (String::from("blockSize"), Value::Num(h as f64)),
+                    ])))])));
+                    entries.push(Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                        (String::from("target"), Value::Elem(t.0)),
+                        (String::from("contentRect"), rect_obj(0.0, 0.0, w, h)),
+                        (String::from("borderBoxSize"), size.clone()),
+                        (String::from("contentBoxSize"), size),
+                    ]))));
+                }
+            }
+            if !entries.is_empty() {
+                calls.push((g.cb.clone(), g.obj.clone(), entries));
+            }
+        }
+        let any = !calls.is_empty();
+        for (cb, obj, entries) in calls {
+            if let Err(Ctl::Throw(v)) = self.call(&cb, alloc::vec![Value::Arr(Rc::new(RefCell::new(entries))), obj.clone()], obj, doc) {
+                self.errors += 1;
+                self.log.push(format!("Xato: {}", v.to_string()));
+            }
+        }
+        if any {
+            self.drain(doc);
+        }
+        any
     }
 
     // ---------------- Modullar ----------------
@@ -3999,6 +4377,25 @@ impl Engine {
             }
             let first = o.borrow().first().map(|(k, _)| k.clone());
             match (first.as_deref(), key) {
+                (Some("\u{0}et"), "open" | "send" | "setRequestHeader" | "abort" | "getResponseHeader" | "getAllResponseHeaders" | "overrideMimeType") if own(o, "\u{0}xhr").is_some() => {
+                    return Ok(nat(match key {
+                        "open" => "xhr.open",
+                        "send" => "xhr.send",
+                        "abort" => "xhr.abort",
+                        "getResponseHeader" => "xhr.header",
+                        "getAllResponseHeaders" => "xhr.headers",
+                        _ => "noop",
+                    }, obj))
+                }
+                (Some("\u{0}et"), "send" | "close") if own(o, "\u{0}ws").is_some() => return Ok(nat(if key == "send" { "ws.send" } else { "ws.close" }, obj)),
+                (Some("\u{0}obs"), "observe" | "unobserve" | "disconnect" | "takeRecords") => {
+                    return Ok(nat(match key {
+                        "observe" => "obs.observe",
+                        "unobserve" => "obs.unobserve",
+                        "disconnect" => "obs.disconnect",
+                        _ => "obs.take",
+                    }, obj))
+                }
                 (Some("\u{0}et"), "addEventListener") => return Ok(nat("et.listen", obj)),
                 (Some("\u{0}et"), "removeEventListener") => return Ok(nat("et.unlisten", obj)),
                 (Some("\u{0}et"), "dispatchEvent") => return Ok(nat("et.dispatch", obj)),
@@ -4213,8 +4610,8 @@ impl Engine {
                 ("document", "createTextNode") => Value::Native("doc.createText", Box::new(Value::Undef)),
                 ("document", "createDocumentFragment") => Value::Native("doc.createFrag", Box::new(Value::Undef)),
                 ("document", "head") => doc.elems.iter().position(|e| e.tag == "head").map(Value::Elem).unwrap_or(Value::Null),
-                ("document", "body") if doc.elems.iter().any(|e| e.tag == "body") => Value::Elem(doc.elems.iter().position(|e| e.tag == "body").unwrap_or(0)),
-                ("document", "documentElement") if doc.elems.iter().any(|e| e.tag == "html") => Value::Elem(doc.elems.iter().position(|e| e.tag == "html").unwrap_or(0)),
+                ("document", "body") if doc.elems.iter().any(|e| e.tag == "body") => Value::Elem(body_el(doc).unwrap_or(0)),
+                ("document", "documentElement") if doc.elems.iter().any(|e| e.tag == "html") => Value::Elem(doc.elems.iter().rposition(|e| e.tag == "html" && e.parent != crate::html::DETACHED).unwrap_or(0)),
                 ("document", "cookie") => Value::str(&crate::net::http::cookies_for(&self.url)),
                 ("localStorage", k) | ("sessionStorage", k) => match k {
                     "getItem" => Value::Native("ls.get", Box::new(Value::Undef)),
@@ -4234,6 +4631,15 @@ impl Engine {
                 ("document", "title") => Value::str(&doc.title),
                 ("document", "body") | ("document", "documentElement") => Value::Host("body"),
                 ("window", "document") => Value::Host("document"),
+                ("performance", "now") => Value::Native("perf.now", Box::new(Value::Undef)),
+                ("performance", "timeOrigin") => Value::Num(self.now_unix_ms() - crate::timer::uptime_ms() as f64),
+                ("performance", "mark") | ("performance", "measure") | ("performance", "clearMarks") => Value::Native("noop", Box::new(Value::Undef)),
+                ("performance", "getEntriesByName") | ("performance", "getEntries") | ("performance", "getEntriesByType") => Value::Native("arr.empty", Box::new(Value::Undef)),
+                ("window", "scrollY") | ("window", "pageYOffset") => Value::Num(GEOM.lock().scroll as f64),
+                ("window", "scrollX") | ("window", "pageXOffset") => Value::Num(0.0),
+                ("window", "scrollTo") | ("window", "scroll") | ("window", "scrollBy") => Value::Native(if key == "scrollBy" { "win.scrollBy" } else { "win.scrollTo" }, Box::new(Value::Undef)),
+                ("window", "requestAnimationFrame") | ("window", "cancelAnimationFrame") | ("window", "performance") => self.lookup(&self.globals.clone(), key).unwrap_or(Value::Undef),
+                ("window", "devicePixelRatio") => Value::Num(1.0),
                 ("window", "innerWidth") => Value::Num(gfx_w() as f64),
                 ("window", "innerHeight") => Value::Num(gfx_h() as f64),
                 ("window", k) => self.lookup(&self.globals.clone(), k).unwrap_or(Value::Undef),
@@ -4319,6 +4725,22 @@ impl Engine {
                 k if k.starts_with("on") && k.len() > 2 && k[2..].chars().all(|c| c.is_ascii_lowercase()) => self.get_prop_handler(*i, &k[2..]),
                 "removeEventListener" => nat("et.unlisten", obj),
                 "dispatchEvent" => nat("et.dispatch", obj),
+                "getBoundingClientRect" => nat("el.rect", obj),
+                "getClientRects" => nat("el.rects", obj),
+                "offsetWidth" | "clientWidth" | "scrollWidth" | "offsetHeight" | "clientHeight" | "scrollHeight" | "offsetTop" | "offsetLeft" => {
+                    let r = el_rect(doc, *i).unwrap_or((0.0, 0.0, 0.0, 0.0));
+                    Value::Num(match key {
+                        "offsetWidth" | "clientWidth" | "scrollWidth" => r.2,
+                        "offsetHeight" | "clientHeight" | "scrollHeight" => r.3,
+                        "offsetTop" => r.1,
+                        _ => r.0,
+                    } as f64)
+                }
+                "scrollTop" | "scrollLeft" => Value::Num(0.0),
+                "offsetParent" => match doc.elems.get(*i).map(|e| e.parent) {
+                    Some(p) if p != crate::html::NO_EL && p != crate::html::DETACHED => Value::Elem(p as usize),
+                    _ => Value::Null,
+                },
                 "removeChild" => nat("el.removeChild", obj),
                 "insertBefore" => nat("el.insertBefore", obj),
                 "replaceChild" => nat("el.replaceChild", obj),
@@ -4373,7 +4795,9 @@ impl Engine {
                 "querySelector" => nat("doc.query", obj),
                 "querySelectorAll" => nat("doc.queryAll", obj),
                 "setAttribute" => nat("el.setAttr", obj),
-                "focus" | "blur" | "click" | "scrollIntoView" => nat("noop", obj),
+                "scrollIntoView" => nat("el.scrollIntoView", obj),
+                "click" => nat("el.click", obj),
+                "focus" | "blur" => nat(if key == "focus" { "el.focus" } else { "el.blur" }, obj),
                 "id" => Value::str(&doc.elems.get(*i).map(|e| e.id.clone()).unwrap_or_default()),
                 "style" => Value::Style(*i),
                 "addEventListener" => nat("el.listen", obj),
@@ -4404,7 +4828,7 @@ impl Engine {
             let first = o.borrow().first().map(|(k, v)| (k.clone(), v.clone()));
             match first {
                 // element.dataset.x = … → data-x atributi
-                Some((k, Value::Num(i))) if k == "\u{0}ds" => doc.set_attr(i as usize, &format!("data-{}", kebab(key)), Some(&v.to_string())),
+                Some((k, Value::Num(i))) if k == "\u{0}ds" => self.set_attr_obs(doc, i as usize, &format!("data-{}", kebab(key)), Some(&v.to_string())),
                 // bog'lanmagan element.dataset
                 Some((k, Value::Obj(_))) if k == "\u{0}dso" => {}
                 Some((k, _)) if k == "__text" && matches!(key, "textContent" | "data" | "nodeValue") => {
@@ -4438,9 +4862,13 @@ impl Engine {
                 }
             }
             Value::Elem(i) => match key {
-                "textContent" | "innerText" => doc.set_content(*i, &v.to_string(), false),
-                "innerHTML" => doc.set_content(*i, &v.to_string(), true),
+                "textContent" | "innerText" | "innerHTML" => {
+                    doc.set_content(*i, &v.to_string(), key == "innerHTML");
+                    self.mutated("childList", *i, &[], &[], None, None, doc);
+                }
                 "className" => {
+                    let old = doc.get_attr(*i, "class");
+                    self.mutated("attributes", *i, &[], &[], Some("class"), old, doc);
                     if let Some(e) = doc.elems.get_mut(*i) {
                         e.classes = v.to_string().split_whitespace().map(String::from).collect();
                     }
@@ -4472,13 +4900,13 @@ impl Engine {
                     }
                 }
                 k if k.starts_with("on") && k.len() > 2 => self.set_prop_handler(*i, &k[2..], v),
-                "id" | "src" | "href" | "title" | "alt" | "name" | "type" | "placeholder" | "lang" | "dir" | "role" | "rel" | "target" => doc.set_attr(*i, key, Some(&v.to_string())),
-                "htmlFor" => doc.set_attr(*i, "for", Some(&v.to_string())),
+                "id" | "src" | "href" | "title" | "alt" | "name" | "type" | "placeholder" | "lang" | "dir" | "role" | "rel" | "target" => self.set_attr_obs(doc, *i, key, Some(&v.to_string())),
+                "htmlFor" => self.set_attr_obs(doc, *i, "for", Some(&v.to_string())),
                 "outerHTML" => {
                     let p = doc.elems.get(*i).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
                     if p != crate::html::NO_EL && p != crate::html::DETACHED {
                         doc.insert_html(p as usize, Some(*i), &v.to_string());
-                        doc.detach(*i);
+                        self.detach_obs(doc, *i);
                     }
                 }
                 _ => {}
@@ -4522,6 +4950,7 @@ impl Engine {
             Expr::Id(n) => match self.lookup(env, n) {
                 Some(v) => v,
                 None if n == "this" || n == "arguments" => Value::Undef,
+                None if matches!(n.as_str(), "scrollY" | "scrollX" | "pageYOffset" | "pageXOffset" | "innerWidth" | "innerHeight" | "devicePixelRatio" | "scrollTo" | "scrollBy" | "onload" | "onresize") => self.get(&Value::Host("window"), n, doc)?,
                 None if n == "import.meta" => {
                     let u = self.mod_stack.last().map(|m| m.0.clone()).unwrap_or_else(|| self.url.clone());
                     let o = Value::Obj(Rc::new(RefCell::new(Vec::new())));
@@ -4883,6 +5312,91 @@ impl Engine {
                             }
                         }
                         new_event(props, self.now)
+                    }
+                    Expr::Id(n) if n == "XMLHttpRequest" => {
+                        let mk = |k: &str, v: Value| (String::from(k), v);
+                        Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                            mk("\u{0}et", Value::Bool(true)),
+                            mk("\u{0}xhr", Value::Bool(true)),
+                            mk("readyState", Value::Num(0.0)),
+                            mk("status", Value::Num(0.0)),
+                            mk("statusText", Value::str("")),
+                            mk("responseText", Value::str("")),
+                            mk("response", Value::str("")),
+                            mk("responseType", Value::str("")),
+                            mk("responseURL", Value::str("")),
+                            mk("timeout", Value::Num(0.0)),
+                            mk("withCredentials", Value::Bool(false)),
+                            mk("UNSENT", Value::Num(0.0)),
+                            mk("OPENED", Value::Num(1.0)),
+                            mk("HEADERS_RECEIVED", Value::Num(2.0)),
+                            mk("LOADING", Value::Num(3.0)),
+                            mk("DONE", Value::Num(4.0)),
+                            mk("upload", Value::Obj(Rc::new(RefCell::new(alloc::vec![mk("\u{0}et", Value::Bool(true))])))),
+                        ])))
+                    }
+                    Expr::Id(n) if n == "WebSocket" => {
+                        let url = av.first().map(|v| v.to_string()).unwrap_or_default();
+                        let url = if url.starts_with("ws://") || url.starts_with("wss://") {
+                            url
+                        } else {
+                            let j = crate::net::http::join(&self.url, &url);
+                            j.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1)
+                        };
+                        if !(url.starts_with("ws://") || url.starts_with("wss://")) {
+                            return Err(err("SyntaxError: WebSocket manzili ws:// yoki wss:// bölişi kerak"));
+                        }
+                        let protocols = match av.get(1) {
+                            Some(Value::Arr(a)) => a.borrow().iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "),
+                            Some(Value::Str(s)) => String::from(&**s),
+                            _ => String::new(),
+                        };
+                        let mk = |k: &str, v: Value| (String::from(k), v);
+                        let id = self.ws.len();
+                        let o = Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                            mk("\u{0}et", Value::Bool(true)),
+                            mk("\u{0}ws", Value::Num(id as f64)),
+                            mk("url", Value::str(&url)),
+                            mk("readyState", Value::Num(0.0)),
+                            mk("protocol", Value::str("")),
+                            mk("extensions", Value::str("")),
+                            mk("bufferedAmount", Value::Num(0.0)),
+                            mk("binaryType", Value::str("blob")),
+                            mk("CONNECTING", Value::Num(0.0)),
+                            mk("OPEN", Value::Num(1.0)),
+                            mk("CLOSING", Value::Num(2.0)),
+                            mk("CLOSED", Value::Num(3.0)),
+                        ])));
+                        if self.ws.len() < 16 {
+                            self.ws.push(WsSlot { obj: o.clone(), url, protocols, conn: None, out: Vec::new(), state: 0, close_req: None });
+                        }
+                        o
+                    }
+                    Expr::Id(n) if matches!(n.as_str(), "MutationObserver" | "ResizeObserver" | "IntersectionObserver") => {
+                        let cb = av.first().cloned().unwrap_or(Value::Undef);
+                        if !matches!(cb, Value::Func(..) | Value::Native(..)) {
+                            return Err(err(&format!("TypeError: {} funksiya kutadi", n)));
+                        }
+                        let o = Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("\u{0}obs"), Value::str(n))])));
+                        if n == "MutationObserver" {
+                            self.mobs.push(MObs { obj: o.clone(), cb, targets: Vec::new(), records: Vec::new() });
+                        } else {
+                            let opts = av.get(1).cloned().unwrap_or(Value::Undef);
+                            let mut thresholds = alloc::vec![0.0f32];
+                            let mut margin = 0.0;
+                            if let Value::Obj(op) = &opts {
+                                match own(op, "threshold") {
+                                    Some(Value::Arr(a)) => thresholds = a.borrow().iter().map(|v| v.num() as f32).collect(),
+                                    Some(v) => thresholds = alloc::vec![v.num() as f32],
+                                    None => {}
+                                }
+                                if let Some(m) = own(op, "rootMargin") {
+                                    margin = m.to_string().trim().trim_end_matches("px").split_whitespace().next().and_then(|x| x.trim_end_matches("px").parse().ok()).unwrap_or(0.0);
+                                }
+                            }
+                            self.gobs.push(GObs { obj: o.clone(), cb, inter: n == "IntersectionObserver", thresholds, margin, targets: Vec::new() });
+                        }
+                        o
                     }
                     Expr::Id(n) if n == "EventTarget" => Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("\u{0}et"), Value::Bool(true))]))),
                     Expr::Id(n) if n == "TextEncoder" => Value::Obj(Rc::new(RefCell::new(alloc::vec![
@@ -6042,11 +6556,263 @@ impl Engine {
                 let id = self.next_id;
                 self.next_id += 1;
                 if self.timers.len() < 64 {
-                    self.timers.push(Timer { at: self.now + ms, every: if name == "setInterval" { Some(ms) } else { None }, f: arg(0), id });
+                    self.timers.push(Timer { at: self.now + ms, every: if name == "setInterval" { Some(ms) } else { None }, f: arg(0), id, args: a.iter().skip(2).cloned().collect(), raf: false });
                 }
                 Value::Num(id as f64)
             }
-            "clearTimeout" | "clearInterval" => {
+            "requestAnimationFrame" => {
+                let id = self.next_id;
+                self.next_id += 1;
+                if self.timers.len() < 128 {
+                    self.timers.push(Timer { at: self.now + 16, every: None, f: arg(0), id, args: Vec::new(), raf: true });
+                }
+                Value::Num(id as f64)
+            }
+            "perf.now" => Value::Num(crate::timer::uptime_ms() as f64),
+            "arr.empty" => Value::Arr(Rc::new(RefCell::new(Vec::new()))),
+            "win.scrollTo" | "win.scrollBy" => {
+                let y = match arg(0) {
+                    Value::Obj(o) => own(&o, "top").map(|v| v.num()).unwrap_or(0.0),
+                    _ => arg(1).num(),
+                };
+                let y = if y.is_finite() { y as f32 } else { 0.0 };
+                let base = if name == "win.scrollBy" { self.scroll_req.unwrap_or(GEOM.lock().scroll) } else { 0.0 };
+                self.scroll_req = Some((base + y).max(0.0));
+                Value::Undef
+            }
+            "el.rect" | "el.rects" => {
+                let (x, y, w, h) = as_el(&this).and_then(|i| el_rect(doc, i)).unwrap_or((0.0, 0.0, 0.0, 0.0));
+                let sc = GEOM.lock().scroll;
+                let r = rect_obj(x, y - sc, w, h);
+                if name == "el.rects" { Value::Arr(Rc::new(RefCell::new(alloc::vec![r]))) } else { r }
+            }
+            "el.scrollIntoView" => {
+                if let Some((_, y, _, _)) = as_el(&this).and_then(|i| el_rect(doc, i)) {
+                    self.scroll_req = Some(y.max(0.0));
+                }
+                Value::Undef
+            }
+            "el.click" => {
+                if let Some(i) = as_el(&this) {
+                    let tv = Value::Elem(i);
+                    let ev = new_event(alloc::vec![(String::from("type"), Value::str("click")), (String::from("bubbles"), Value::Bool(true)), (String::from("cancelable"), Value::Bool(true)), (String::from("isTrusted"), Value::Bool(false)), (String::from("\u{0}cls"), Value::str("MouseEvent"))], self.now);
+                    self.dispatch(i, &tv, &ev, doc)?;
+                }
+                Value::Undef
+            }
+            "el.focus" | "el.blur" => {
+                if let Some(i) = as_el(&this) {
+                    let now = self.now;
+                    if name == "el.focus" {
+                        if doc.focused as usize != i {
+                            self.focus_change(Some(i), doc, now);
+                        }
+                    } else if doc.focused as usize == i {
+                        self.focus_change(None, doc, now);
+                    }
+                }
+                Value::Undef
+            }
+            "xhr.open" => {
+                if let Value::Obj(o) = &this {
+                    let mut b = o.borrow_mut();
+                    let mut set = |k: &str, v: Value| match b.iter_mut().find(|(x, _)| x == k) {
+                        Some(s) => s.1 = v,
+                        None => b.push((String::from(k), v)),
+                    };
+                    set("\u{0}method", Value::str(&arg(0).to_string().to_ascii_uppercase()));
+                    set("\u{0}url", Value::str(&crate::net::http::join(&self.url, &arg(1).to_string())));
+                    set("\u{0}async", Value::Bool(a.len() < 3 || arg(2).truthy()));
+                    set("readyState", Value::Num(1.0));
+                    set("status", Value::Num(0.0));
+                    set("responseText", Value::str(""));
+                }
+                self.xhr_event(&this, "readystatechange", doc)?;
+                Value::Undef
+            }
+            "xhr.send" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                if own(o, "readyState").map(|v| v.num()) != Some(1.0) {
+                    return Err(err("InvalidStateError: avval open() çaqiring"));
+                }
+                let method = own(o, "\u{0}method").map(|v| v.to_string()).unwrap_or_else(|| String::from("GET"));
+                let url = own(o, "\u{0}url").map(|v| v.to_string()).unwrap_or_default();
+                let body = match arg(0) {
+                    Value::Undef | Value::Null => None,
+                    v => Some(v.to_string()),
+                };
+                let result = match self.fetch_hook {
+                    Some(h) => h(&method, &url, body.as_deref()),
+                    None => Err(String::from("tarmoq yöq")),
+                };
+                let mut b = o.borrow_mut();
+                b.push((String::from("\u{0}result"), Value::Bool(true)));
+                let mut set = |k: &str, v: Value| match b.iter_mut().find(|(x, _)| x == k) {
+                    Some(s) => s.1 = v,
+                    None => b.push((String::from(k), v)),
+                };
+                match result {
+                    Ok((st, text, final_url)) => {
+                        set("\u{0}ok", Value::Bool(true));
+                        set("\u{0}st", Value::Num(st as f64));
+                        set("\u{0}text", Value::str(&text));
+                        set("responseURL", Value::str(&final_url));
+                    }
+                    Err(e) => {
+                        set("\u{0}ok", Value::Bool(false));
+                        set("\u{0}err", Value::str(&e));
+                    }
+                }
+                drop(b);
+                let is_async = own(o, "\u{0}async").is_none_or(|v| v.truthy());
+                if is_async {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    self.timers.push(Timer { at: self.now, every: None, f: Value::Native("xhr.finish", Box::new(this.clone())), id, args: Vec::new(), raf: false });
+                } else {
+                    self.native("xhr.finish", this.clone(), Vec::new(), doc)?;
+                }
+                Value::Undef
+            }
+            "xhr.finish" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                if own(o, "\u{0}aborted").is_some() {
+                    return Ok(Value::Undef);
+                }
+                let ok = own(o, "\u{0}ok").is_some_and(|v| v.truthy());
+                if ok {
+                    let st = own(o, "\u{0}st").map(|v| v.num()).unwrap_or(200.0);
+                    let text = own(o, "\u{0}text").map(|v| v.to_string()).unwrap_or_default();
+                    let rt = own(o, "responseType").map(|v| v.to_string()).unwrap_or_default();
+                    let resp = match rt.as_str() {
+                        "json" => self.native("json.parse", Value::Undef, alloc::vec![Value::str(&text)], doc).unwrap_or(Value::Null),
+                        "arraybuffer" => Value::Buf(Rc::new(RefCell::new(text.as_bytes().to_vec()))),
+                        _ => Value::str(&text),
+                    };
+                    let stext = match st as u32 {
+                        200 => "OK",
+                        201 => "Created",
+                        204 => "No Content",
+                        301 => "Moved Permanently",
+                        302 => "Found",
+                        304 => "Not Modified",
+                        400 => "Bad Request",
+                        401 => "Unauthorized",
+                        403 => "Forbidden",
+                        404 => "Not Found",
+                        500 => "Internal Server Error",
+                        _ => "",
+                    };
+                    for (k, v) in [("status", Value::Num(st)), ("statusText", Value::str(stext)), ("readyState", Value::Num(4.0)), ("responseText", Value::str(if rt.is_empty() || rt == "text" { &text } else { "" })), ("response", resp)] {
+                        self.put(&this, k, v, doc)?;
+                    }
+                    self.xhr_event(&this, "readystatechange", doc)?;
+                    self.xhr_event(&this, "load", doc)?;
+                } else {
+                    self.put(&this, "readyState", Value::Num(4.0), doc)?;
+                    self.xhr_event(&this, "readystatechange", doc)?;
+                    self.xhr_event(&this, "error", doc)?;
+                }
+                self.xhr_event(&this, "loadend", doc)?;
+                Value::Undef
+            }
+            "xhr.abort" => {
+                if let Value::Obj(o) = &this {
+                    o.borrow_mut().push((String::from("\u{0}aborted"), Value::Bool(true)));
+                }
+                self.put(&this, "readyState", Value::Num(0.0), doc)?;
+                self.xhr_event(&this, "abort", doc)?;
+                Value::Undef
+            }
+            "xhr.header" | "xhr.headers" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Null) };
+                if own(o, "readyState").map(|v| v.num()) != Some(4.0) {
+                    return Ok(if name == "xhr.header" { Value::Null } else { Value::str("") });
+                }
+                let text = own(o, "\u{0}text").map(|v| v.to_string()).unwrap_or_default();
+                let t = text.trim_start();
+                let ct = if t.starts_with('{') || t.starts_with('[') { "application/json" } else if t.starts_with('<') { "text/html; charset=utf-8" } else { "text/plain; charset=utf-8" };
+                if name == "xhr.headers" {
+                    Value::str(&format!("content-type: {}\r\ncontent-length: {}\r\n", ct, text.len()))
+                } else {
+                    match arg(0).to_string().to_ascii_lowercase().as_str() {
+                        "content-type" => Value::str(ct),
+                        "content-length" => Value::str(&format!("{}", text.len())),
+                        _ => Value::Null,
+                    }
+                }
+            }
+            "ws.send" | "ws.close" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                let id = own(o, "\u{0}ws").map(|v| v.num() as usize).unwrap_or(usize::MAX);
+                let Some(slot) = self.ws.get_mut(id) else { return Ok(Value::Undef) };
+                if name == "ws.send" {
+                    if slot.state == 0 {
+                        return Err(err("InvalidStateError: WebSocket hali ulanmagan"));
+                    }
+                    if slot.state == 1 {
+                        let (text, data) = match arg(0) {
+                            Value::Buf(b) => (false, b.borrow().clone()),
+                            Value::TArr(t) => (false, (0..t.len * if t.kind == TK_DV { 1 } else { ta_size(t.kind) }).map(|k| t.buf.borrow().get(t.off + k).copied().unwrap_or(0)).collect()),
+                            v => (true, v.to_string().into_bytes()),
+                        };
+                        slot.out.push((text, data));
+                    }
+                } else if slot.state < 2 {
+                    let code = if matches!(arg(0), Value::Undef) { 1000 } else { arg(0).num() as u16 };
+                    slot.close_req = Some((code, arg(1).to_string().replace("undefined", "")));
+                    slot.state = 2;
+                    let o2 = slot.obj.clone();
+                    self.put(&o2, "readyState", Value::Num(2.0), doc)?;
+                }
+                Value::Undef
+            }
+            "obs.observe" | "obs.unobserve" | "obs.disconnect" | "obs.take" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                let kind = own(o, "\u{0}obs").map(|v| v.to_string()).unwrap_or_default();
+                let el = as_el(&arg(0));
+                if kind == "MutationObserver" {
+                    let Some(m) = self.mobs.iter_mut().find(|m| same_node(&m.obj, &this)) else { return Ok(Value::Undef) };
+                    match name {
+                        "obs.observe" => {
+                            let Some(el) = el else { return Err(err("TypeError: observe() element kutadi")) };
+                            let opt = |k: &str| matches!(&arg(1), Value::Obj(op) if own(op, k).is_some_and(|v| v.truthy()));
+                            let filter: Vec<String> = match &arg(1) {
+                                Value::Obj(op) => match own(op, "attributeFilter") {
+                                    Some(Value::Arr(a)) => a.borrow().iter().map(|v| v.to_string().to_ascii_lowercase()).collect(),
+                                    _ => Vec::new(),
+                                },
+                                _ => Vec::new(),
+                            };
+                            let attrs = opt("attributes") || opt("attributeOldValue") || !filter.is_empty();
+                            m.targets.retain(|t| t.el != el);
+                            m.targets.push(MoTarget { el, child: opt("childList"), attrs, chars: opt("characterData"), subtree: opt("subtree"), filter, old: opt("attributeOldValue") });
+                        }
+                        "obs.disconnect" => {
+                            m.targets.clear();
+                            m.records.clear();
+                        }
+                        "obs.take" => return Ok(Value::Arr(Rc::new(RefCell::new(core::mem::take(&mut m.records))))),
+                        _ => {}
+                    }
+                } else {
+                    let Some(g) = self.gobs.iter_mut().find(|g| same_node(&g.obj, &this)) else { return Ok(Value::Undef) };
+                    match name {
+                        "obs.observe" => {
+                            if let Some(el) = el {
+                                if !g.targets.iter().any(|t| t.0 == el) {
+                                    g.targets.push((el, -1.0, -1.0));
+                                }
+                            }
+                        }
+                        "obs.unobserve" => g.targets.retain(|t| Some(t.0) != el),
+                        "obs.disconnect" => g.targets.clear(),
+                        _ => return Ok(Value::Arr(Rc::new(RefCell::new(Vec::new())))),
+                    }
+                }
+                Value::Undef
+            }
+            "clearTimeout" | "clearInterval" | "cancelAnimationFrame" => {
                 let id = arg(0).num() as u32;
                 self.timers.retain(|t| t.id != id);
                 Value::Undef
@@ -6341,7 +7107,7 @@ impl Engine {
             "doc.createNS" => return self.native("doc.create", Value::Undef, alloc::vec![arg(1)], doc),
             "el.removeChild" => {
                 if let Some(c) = as_el(&arg(0)) {
-                    doc.detach(c);
+                    self.detach_obs(doc, c);
                 }
                 arg(0)
             }
@@ -6362,7 +7128,7 @@ impl Engine {
                         let old = as_el(&arg(1));
                         self.dom_insert(me, old, &arg(0), doc)?;
                         if let Some(o) = old {
-                            doc.detach(o);
+                            self.detach_obs(doc, o);
                         }
                         arg(1)
                     }
@@ -6375,7 +7141,7 @@ impl Engine {
                     }
                     "el.replaceChildren" => {
                         for k in doc.kids(me) {
-                            doc.detach(k);
+                            self.detach_obs(doc, k);
                         }
                         if doc.kids(me).is_empty() {
                             doc.set_content(me, "", false);
@@ -6415,7 +7181,7 @@ impl Engine {
                             self.dom_insert(p, at, x, doc)?;
                         }
                         if name == "el.replaceWith" {
-                            doc.detach(me);
+                            self.detach_obs(doc, me);
                         }
                         Value::Undef
                     }
@@ -6448,7 +7214,7 @@ impl Engine {
             "el.hasAttr" => Value::Bool(as_el(&this).is_some_and(|me| doc.get_attr(me, &arg(0).to_string()).is_some())),
             "el.removeAttr" => {
                 if let Some(me) = as_el(&this) {
-                    doc.set_attr(me, &arg(0).to_string(), None);
+                    self.set_attr_obs(doc, me, &arg(0).to_string(), None);
                 }
                 Value::Undef
             }
@@ -6457,7 +7223,7 @@ impl Engine {
                 let n = arg(0).to_string();
                 let has = doc.get_attr(me, &n).is_some();
                 let want = if a.len() > 1 { arg(1).truthy() } else { !has };
-                doc.set_attr(me, &n, if want { Some("") } else { None });
+                self.set_attr_obs(doc, me, &n, if want { Some("") } else { None });
                 Value::Bool(want)
             }
             "el.attrNames" => Value::Arr(Rc::new(RefCell::new(as_el(&this).map(|me| doc.attr_list(me).into_iter().map(|(n, _)| Value::str(&n)).collect()).unwrap_or_default()))),
@@ -6554,7 +7320,7 @@ impl Engine {
             }
             "el.remove" => {
                 if let Some(i) = as_el(&this) {
-                    doc.detach(i);
+                    self.detach_obs(doc, i);
                 }
                 Value::Undef
             }
@@ -6586,12 +7352,16 @@ impl Engine {
             n if n.starts_with("cv.") => return Ok(canvas_call(n, &this, &a, doc)),
             "el.setAttr" => {
                 if let Some(i) = as_el(&this) {
-                    doc.set_attr(i, &arg(0).to_string(), Some(&arg(1).to_string()));
+                    self.set_attr_obs(doc, i, &arg(0).to_string(), Some(&arg(1).to_string()));
                 }
                 Value::Undef
             }
             "cl.add" | "cl.remove" | "cl.toggle" | "cl.contains" => {
                 let Value::Elem(i) = this else { return Ok(Value::Undef) };
+                if name != "cl.contains" && !self.mobs.is_empty() {
+                    let old = doc.get_attr(i, "class");
+                    self.mutated("attributes", i, &[], &[], Some("class"), old, doc);
+                }
                 let c = arg(0).to_string();
                 let Some(e) = doc.elems.get_mut(i) else { return Ok(Value::Undef) };
                 let has = e.classes.contains(&c);
@@ -7721,6 +8491,47 @@ pub fn test_events(html: &str, setup: &str, acts: &[(&str, &str)], result: &str)
         }),
         _ => Err(String::from("natija ifodasi yöq")),
     }
+}
+
+fn fake_fetch(method: &str, url: &str, body: Option<&str>) -> Result<(u16, String, String), String> {
+    if url.contains("yoq") {
+        return Ok((404, String::from("topilmadi"), String::from(url)));
+    }
+    if url.contains("xato") {
+        return Err(String::from("ulanib bölmadi"));
+    }
+    if url.ends_with(".json") {
+        return Ok((200, String::from("{\"a\":5,\"b\":[1,2]}"), String::from(url)));
+    }
+    Ok((200, format!("{} {}", method, body.unwrap_or("-")), String::from(url)))
+}
+
+/// Web API sinovi: soxta tarmoq, berilgan geometriya, bir necha taymer qadami.
+pub fn test_webapi(html: &str, code: &str, geom: &[(&str, f32, f32, f32, f32)], scroll: f32, result: &str) -> Result<String, String> {
+    let mut doc = crate::html::parse(html);
+    let items: Vec<(u16, f32, f32, f32, f32)> = geom.iter().filter_map(|&(sel, x, y, w, h)| doc.query_all(sel).first().map(|&e| (e as u16, x, y, w, h))).collect();
+    set_geom(items, 800.0, 600.0, scroll);
+    let mut e = Engine::new();
+    e.url = String::from("http://t.uz/app/");
+    e.fetch_hook = Some(fake_fetch);
+    e.run(code, &mut doc, 1000)?;
+    let mut now = 1000;
+    for _ in 0..6 {
+        now += 20;
+        e.tick(&mut doc, now);
+        e.geom_tick(&mut doc, now);
+    }
+    let prog = lex(result).and_then(|t| Parser { t, i: 0 }.program())?;
+    let g = e.globals.clone();
+    let r = match prog.first() {
+        Some(Stmt::Expr(x)) => e.eval(x, &g, &mut doc).map(|v| v.to_string()).map_err(|c| match c {
+            Ctl::Throw(v) => v.to_string(),
+            _ => String::from("?"),
+        }),
+        _ => Err(String::from("natija ifodasi yöq")),
+    };
+    set_geom(Vec::new(), 0.0, 0.0, 0.0);
+    r
 }
 
 /// Modul testi: `mods` — (manzil, kod) oldindan yuklangan; `main` modul sifatida

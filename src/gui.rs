@@ -11689,15 +11689,27 @@ fn web_poll(windows: &mut [Window]) -> bool {
             }
         }
         let Some(id) = win.web.as_ref().and_then(|w| w.loading) else {
+            let mut scroll_to = None;
             if let Some(w) = win.web.as_mut() {
                 if let Some(eng) = w.js.as_mut() {
-                    if eng.tick(&mut w.doc, now) {
+                    let a = eng.tick(&mut w.doc, now);
+                    let b = eng.net_poll(&mut w.doc, now);
+                    let c = eng.geom_tick(&mut w.doc, now);
+                    if a || b || c {
                         changed = true;
                         for a in eng.alerts.drain(..) {
                             notify("Sahifa xabari", &a, 0x2f88ff);
                         }
                     }
+                    scroll_to = eng.scroll_req.take();
                 }
+            }
+            if let Some(y) = scroll_to {
+                let k = ((small() * 11 / 10) as f32 / 16.0).max(0.1);
+                if let Some(w) = win.web.as_mut() {
+                    w.scroll = (y * k) as usize;
+                }
+                changed = true;
             }
             continue;
         };
@@ -13969,6 +13981,12 @@ fn draw_browser(win: &Window) {
     gfx::set_clip(px0, py0, pw, ph);
     let (items, deco, total) = web_layout(web, pw.saturating_sub(u));
     let sc = web.scroll.min(total.saturating_sub(ph));
+    // JS geometriyasi (getBoundingClientRect, kuzatuvçilar): CSS px da
+    if web.js.is_some() {
+        let k = ((small() * 11 / 10) as f32 / 16.0).max(0.1);
+        let g: Vec<(u16, f32, f32, f32, f32)> = items.iter().filter(|i| i.el != NO_EL).map(|i| (i.el, i.x as f32 / k, i.y as f32 / k, i.w as f32 / k, i.h as f32 / k)).collect();
+        crate::js::set_geom(g, pw as f32 / k, ph as f32 / k, sc as f32 / k);
+    }
     // overflow: hidden — element qirqiş sohasi (sahifa px) → ekran, sahifa sohasi bilan kesişma
     let clip_on = |c: Option<(usize, usize, usize, usize)>| match c {
         Some((cx, cy, cw, ch)) => {

@@ -269,3 +269,56 @@ pub fn self_test_events() -> Result<usize, String> {
     }
     Ok(n)
 }
+
+/// Web API: requestAnimationFrame, performance, XMLHttpRequest, MutationObserver,
+/// ResizeObserver, IntersectionObserver, getBoundingClientRect, WebSocket (holat), WS kadrlari.
+pub fn self_test_webapi() -> Result<usize, String> {
+    const HTML: &str = "<body><div id=\"a\" class=\"k\">A</div><div id=\"b\">B</div><ul id=\"l\"><li>1</li></ul></body>";
+    let g: &[(&str, f32, f32, f32, f32)] = &[("#a", 10.0, 20.0, 300.0, 40.0), ("#b", 10.0, 900.0, 200.0, 50.0)];
+    let cases: &[(&str, f32, &str, &str)] = &[
+        ("var t = 0, n = 0; function f(ts) { t = ts; if (++n < 3) requestAnimationFrame(f); } requestAnimationFrame(f);", 0.0, "n + ':' + (t > 1000)", "3:true"),
+        ("var c = 0; const id = requestAnimationFrame(() => c++); cancelAnimationFrame(id);", 0.0, "c", "0"),
+        ("var p = performance.now(); var q = typeof performance.timeOrigin;", 0.0, "(p >= 0) + q", "truenumber"),
+        ("var s = ''; setTimeout((a, b) => s = a + b, 5, 'x', 'y');", 0.0, "s", "xy"),
+        // XHR: asinxron, onload, JSON
+        ("var r = ''; const x = new XMLHttpRequest(); x.open('GET', 'm.json'); x.responseType = 'json'; x.onload = () => r = x.status + ':' + x.response.a + ':' + x.readyState + ':' + x.responseURL; x.send(); r += 'avval';", 0.0, "r", "200:5:4:http://t.uz/app/m.json"),
+        ("var st = []; const x = new XMLHttpRequest(); x.onreadystatechange = () => st.push(x.readyState); x.addEventListener('loadend', () => st.push('e')); x.open('POST', '/api'); x.setRequestHeader('Content-Type', 'text/plain'); x.send('salom');", 0.0, "st.join() + '|' + 1", "1,4,e|1"),
+        ("var r; const x = new XMLHttpRequest(); x.open('POST', '/api', false); x.send('abc'); r = x.responseText + ':' + x.getResponseHeader('Content-Type');", 0.0, "r", "POST abc:text/plain; charset=utf-8"),
+        ("var r = ''; const x = new XMLHttpRequest(); x.open('GET', '/yoq'); x.onload = () => r = x.status + x.statusText; x.send();", 0.0, "r", "404Not Found"),
+        ("var r = ''; const x = new XMLHttpRequest(); x.open('GET', '/xato'); x.onerror = () => r = 'err' + x.status; x.send();", 0.0, "r", "err0"),
+        // MutationObserver
+        ("var log = []; const mo = new MutationObserver((recs, o) => { for (const r of recs) log.push(r.type + ':' + (r.attributeName || r.addedNodes.length + '/' + r.removedNodes.length) + (r.oldValue ? '=' + r.oldValue : '')); }); mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true }); const a = document.getElementById('a'); a.setAttribute('title', 'x'); a.classList.add('m'); document.getElementById('l').appendChild(document.createElement('li')); document.getElementById('b').remove();", 0.0, "log.join()", "attributes:title,attributes:class=k,childList:1/0,childList:0/1"),
+        ("var n = 0; const mo = new MutationObserver(r => n += r.length); mo.observe(document.getElementById('a'), { attributeFilter: ['data-x'] }); const a = document.getElementById('a'); a.setAttribute('title', 'y'); a.dataset.x = '1'; var t = mo.takeRecords().length; mo.disconnect(); a.dataset.x = '2';", 0.0, "n + ':' + t", "0:1"),
+        // geometriya
+        ("var r = document.getElementById('a').getBoundingClientRect();", 0.0, "r.width + ',' + r.height + ',' + r.top + ',' + document.getElementById('a').offsetWidth", "300,40,20,300"),
+        ("var r = document.getElementById('a').getBoundingClientRect();", 15.0, "r.top + ',' + scrollY", "5,15"),
+        // ResizeObserver: boşlang'iç hisobot
+        ("var w = 0; new ResizeObserver(es => { for (const e of es) w = e.contentRect.width + 'x' + e.borderBoxSize[0].blockSize; }).observe(document.getElementById('a'));", 0.0, "w", "300x40"),
+        // IntersectionObserver: a körinadi, b körinmaydi
+        ("var s = ''; const io = new IntersectionObserver(es => { for (const e of es) s += e.target.id + (e.isIntersecting ? '+' : '-') + e.intersectionRatio; }); io.observe(document.getElementById('a')); io.observe(document.getElementById('b'));", 0.0, "s", "a+1b-0"),
+        ("var s = ''; new IntersectionObserver(es => es.forEach(e => s += e.isIntersecting), { threshold: [0, 0.5] }).observe(document.getElementById('b'));", 600.0, "s", "true"),
+        // WebSocket: holat va xatolar (tarmoqsiz)
+        ("var ws = new WebSocket('wss://echo.t.uz/s', ['chat']); var e = ''; try { ws.send('x'); } catch (er) { e = 'ise'; }", 0.0, "ws.readyState + ws.url + e + ws.CLOSED", "0wss://echo.t.uz/sise3"),
+        ("var e = ''; try { new WebSocket('ftp://x'); } catch (er) { e = String(er).slice(0, 11); }", 0.0, "e", "SyntaxError"),
+        ("var w = new WebSocket('/jonli');", 0.0, "w.url", "ws://t.uz/jonli"),
+        // element.click() va focus()
+        ("var n = 0; const a = document.getElementById('a'); a.addEventListener('click', e => n += e.isTrusted ? 10 : 1); a.click();", 0.0, "n", "1"),
+    ];
+    let mut n = 0;
+    let mut errs = String::new();
+    for &(code, scroll, res, want) in cases {
+        match crate::js::test_webapi(HTML, code, g, scroll, res) {
+            Ok(got) if got == want => n += 1,
+            Ok(got) => errs.push_str(&alloc::format!("\n    {} → {} (kutilgan {})", code, got, want)),
+            Err(e) => errs.push_str(&alloc::format!("\n    {} → {}", code, e)),
+        }
+    }
+    match crate::net::ws::self_test() {
+        Ok(k) => n += k,
+        Err(e) => errs.push_str(&alloc::format!("\n    WebSocket kadrlari: {}", e)),
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    Ok(n)
+}

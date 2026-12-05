@@ -14,6 +14,7 @@ pub mod tcp;
 pub mod tls;
 pub mod udp;
 pub mod webstore;
+pub mod ws;
 pub mod x509;
 mod x509_test_cert;
 

@@ -766,7 +766,7 @@
       "batch": 18,
       "title": "Web API: requestAnimationFrame, performance.now, XMLHttpRequest, WebSocket (TCP + HTTP upgrade + freymlar), MutationObserver/ResizeObserver/IntersectionObserver",
       "detail": "self-test.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T102",

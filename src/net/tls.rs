@@ -61,6 +61,10 @@ fn hash(sha: &Sha256) -> [u8; 32] {
 impl Tls {
     /// TCP dan kamida bitta töliq TLS yozuvini öqiydi: (tur, mazmun).
     fn read_record(&mut self) -> Option<(u8, Vec<u8>)> {
+        self.read_record_t(5000)
+    }
+
+    fn read_record_t(&mut self, timeout: u64) -> Option<(u8, Vec<u8>)> {
         loop {
             if self.rx.len() >= 5 {
                 let len = u16::from_be_bytes([self.rx[3], self.rx[4]]) as usize;
@@ -71,7 +75,7 @@ impl Tls {
                     return Some((typ, body));
                 }
             }
-            let chunk = tcp::recv(self.tcp, 8192, 5000);
+            let chunk = tcp::recv(self.tcp, 8192, timeout);
             if chunk.is_empty() {
                 return None;
             }
@@ -310,6 +314,31 @@ pub fn recv(id: usize, max: usize) -> Vec<u8> {
     }
     let n = max.min(t.inbox.len());
     t.inbox.drain(..n).collect()
+}
+
+/// Kutmasdan öqiş (WebSocket uçun): hozir kelgan yozuvlar oçiladi. (maʼlumot, ulaniş yopildimi)
+pub fn try_recv(id: usize, max: usize) -> (Vec<u8>, bool) {
+    let me = crate::task::current_pid();
+    let mut cs = CONNS.lock();
+    let Some(t) = cs.get_mut(id).and_then(|c| c.as_mut()).filter(|t| t.owner == me) else { return (Vec::new(), true) };
+    let mut closed = false;
+    loop {
+        match t.read_record_t(0) {
+            Some((REC_APP, body)) => match t.decrypt(&body) {
+                Some((REC_APP, data)) => t.inbox.extend_from_slice(&data),
+                Some((REC_ALERT, _)) | None => {
+                    closed = true;
+                    break;
+                }
+                Some(_) => {}
+            },
+            Some((REC_CHANGE_CIPHER, _)) => continue,
+            Some(_) => {}
+            None => break,
+        }
+    }
+    let n = max.min(t.inbox.len());
+    (t.inbox.drain(..n).collect(), closed)
 }
 
 pub fn close(id: usize) {
