@@ -421,6 +421,52 @@ fn camel(s: &str) -> String {
     o
 }
 
+/// Eski keyCode qiymati.
+fn key_code(key: &str) -> f64 {
+    match key {
+        "Enter" => 13.0,
+        "Backspace" => 8.0,
+        "Tab" => 9.0,
+        "Escape" => 27.0,
+        " " => 32.0,
+        "ArrowLeft" => 37.0,
+        "ArrowUp" => 38.0,
+        "ArrowRight" => 39.0,
+        "ArrowDown" => 40.0,
+        "Delete" => 46.0,
+        "Home" => 36.0,
+        "End" => 35.0,
+        "PageUp" => 33.0,
+        "PageDown" => 34.0,
+        k => match k.chars().next() {
+            Some(c) if k.chars().count() == 1 && c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32 as f64,
+            _ => 0.0,
+        },
+    }
+}
+
+/// Hodisa obyekti (birinçi kalit — belgi; metodlar get orqali).
+fn new_event(props: Vec<(String, Value)>, now: u64) -> Value {
+    let mut v: Vec<(String, Value)> = alloc::vec![(String::from("\u{0}ev"), Value::Bool(true))];
+    v.extend(props);
+    for (k, d) in [("defaultPrevented", Value::Bool(false)), ("eventPhase", Value::Num(0.0)), ("target", Value::Null), ("currentTarget", Value::Null), ("timeStamp", Value::Num(now as f64)), ("composed", Value::Bool(false))] {
+        if !v.iter().any(|(x, _)| x == k) {
+            v.push((String::from(k), d));
+        }
+    }
+    Value::Obj(Rc::new(RefCell::new(v)))
+}
+
+/// Bir xil funksiyami (removeEventListener uçun).
+fn same_fn(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Func(x, ex), Value::Func(y, ey)) => Rc::ptr_eq(x, y) && Rc::ptr_eq(ex, ey),
+        (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
+        (Value::Native(x, tx), Value::Native(y, ty)) => x == y && same_node(tx, ty),
+        _ => false,
+    }
+}
+
 /// Ikki qiymat — bitta tugunmi (obyekt ko'rsatkiçi yoki element raqami).
 fn same_node(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -1839,7 +1885,7 @@ fn num_str(n: f64) -> String {
 }
 
 impl Value {
-    fn str(s: &str) -> Value {
+    pub fn str(s: &str) -> Value {
         Value::Str(Rc::from(s))
     }
     fn truthy(&self) -> bool {
@@ -1975,11 +2021,31 @@ pub struct Timer {
     id: u32,
 }
 
+/// Hodisa nişoni: element raqami, hujjat, oyna yoki EventTarget obyekti (ko'rsatkiç).
+pub const TGT_DOC: usize = usize::MAX - 1;
+pub const TGT_WIN: usize = usize::MAX;
+
+/// Hodisa tinglovçisi.
+struct Lsn {
+    tgt: usize,
+    ty: String,
+    f: Value,
+    capture: bool,
+    once: bool,
+    prop: bool, // el.onclick = … (bitta, almaştiriladi)
+}
+
+/// Qalqiydigan hodisa turlari.
+fn ev_bubbles(ty: &str) -> bool {
+    !matches!(ty, "focus" | "blur" | "mouseenter" | "mouseleave" | "load" | "unload" | "scroll" | "resize" | "pointerenter" | "pointerleave" | "toggle" | "error" | "abort")
+}
+
 /// Sahifaning JS muhiti (global ozgaruvçilar, taymerlar, hodisa işlovçilari).
 pub struct Engine {
     globals: Env,
     timers: Vec<Timer>,
-    handlers: Vec<(usize, Value)>,
+    /// Hodisa tinglovçilari (element / hujjat / oyna / EventTarget obyektlari)
+    listeners: Vec<Lsn>,
     next_id: u32,
     pub log: Vec<String>,
     pub alerts: Vec<String>,
@@ -1991,8 +2057,11 @@ pub struct Engine {
     /// fetch() sörovlari: (raqam, usul, manzil, tana) — GUI ularni fonda yuklaydi
     pub fetch_out: Vec<(u32, String, String, Option<String>)>,
     fetch_wait: Vec<(u32, Rc<RefCell<Prom>>)>,
-    submit_handlers: Vec<(usize, Value)>,
     prevented: bool,
+    /// Fokusdagi maydon va uning fokus paytidagi qiymati (change hodisasi uçun)
+    focus_snap: Option<(usize, String)>,
+    /// Siçqonça ostidagi element (mouseover / mouseout)
+    hover_el: usize,
     /// Joriy sahifa manzili (location uçun)
     pub url: String,
     /// await uçun: fetch ni joyida (sinxron) bajariş — GUI beradi
@@ -2024,6 +2093,9 @@ impl Engine {
         for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol", "BigInt", "Reflect", "Intl", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"] {
             g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
         }
+        for h in ["Event", "CustomEvent", "KeyboardEvent", "MouseEvent", "PointerEvent", "InputEvent", "FocusEvent", "UIEvent", "WheelEvent", "SubmitEvent", "EventTarget", "Node", "Element", "HTMLElement"] {
+            g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
+        }
         g.borrow_mut().vars.push((String::from("globalThis"), Value::Host("window")));
         g.borrow_mut().vars.push((String::from("self"), Value::Host("window")));
         g.borrow_mut().vars.push((String::from("Promise"), Value::Host("Promise")));
@@ -2034,7 +2106,7 @@ impl Engine {
         Engine {
             globals: g,
             timers: Vec::new(),
-            handlers: Vec::new(),
+            listeners: Vec::new(),
             next_id: 1,
             log: Vec::new(),
             alerts: Vec::new(),
@@ -2044,8 +2116,10 @@ impl Engine {
             micro: Vec::new(),
             fetch_out: Vec::new(),
             fetch_wait: Vec::new(),
-            submit_handlers: Vec::new(),
+
             prevented: false,
+            focus_snap: None,
+            hover_el: usize::MAX,
             url: String::new(),
             fetch_hook: None,
             ctxs: Vec::new(),
@@ -2222,68 +2296,318 @@ impl Engine {
 
     /// Forma yuborilyapti: submit işlovçilari. true — preventDefault() çaqirildi.
     pub fn submit(&mut self, el: usize, doc: &mut Doc, now: u64) -> bool {
-        self.prevented = false;
-        let hs: Vec<Value> = self.submit_handlers.iter().filter(|(e, _)| *e == el).map(|(_, f)| f.clone()).collect();
-        let ev = Value::Obj(Rc::new(RefCell::new(alloc::vec![
-            (String::from("preventDefault"), Value::Native("ev.prevent", Box::new(Value::Undef))),
-            (String::from("target"), Value::Elem(el)),
-        ])));
-        for f in hs {
-            self.steps = 0;
-            self.now = now;
-            self.call_top(&f, alloc::vec![ev.clone()], doc);
-        }
-        self.drain(doc);
-        self.prevented
+        self.fire(el, "submit", &[], doc, now).1
     }
 
-    /// Element bosildi: onclick atributi va addEventListener işlovçilari.
+    /// Element bosildi: mousedown, mouseup, click (qalqiş bilan). true — biror işlovçi işladi.
     pub fn click(&mut self, el: usize, doc: &mut Doc, now: u64) -> bool {
-        // Hodisa qalqişi: element va uning ajdodlari işlovçilari
-        let mut chain = Vec::new();
-        let mut cur = el as u16;
-        while cur != crate::html::NO_EL && chain.len() < 64 {
-            chain.push(cur as usize);
+        self.fire(el, "mousedown", &[("button", Value::Num(0.0))], doc, now);
+        self.fire(el, "mouseup", &[("button", Value::Num(0.0))], doc, now);
+        self.fire(el, "click", &[("button", Value::Num(0.0)), ("detail", Value::Num(1.0))], doc, now).0
+    }
+
+    /// Bosiş: (işlovçi işladimi, preventDefault çaqirildimi).
+    pub fn click_ex(&mut self, el: usize, doc: &mut Doc, now: u64) -> (bool, bool) {
+        self.fire(el, "mousedown", &[("button", Value::Num(0.0))], doc, now);
+        self.fire(el, "mouseup", &[("button", Value::Num(0.0))], doc, now);
+        self.fire(el, "click", &[("button", Value::Num(0.0)), ("detail", Value::Num(1.0))], doc, now)
+    }
+
+    /// Fokus özgardi (maydon elementlari): change (qiymat özgargan bölsa), blur/focusout, focus/focusin.
+    pub fn focus_change(&mut self, new_el: Option<usize>, doc: &mut Doc, now: u64) {
+        let old = self.focus_snap.take();
+        if let Some((o, v)) = &old {
+            if Some(*o) == new_el {
+                self.focus_snap = old.clone();
+                return;
+            }
+            let cur = doc.input_of(*o).map(|k| doc.inputs[k].value.clone()).unwrap_or_default();
+            if cur != *v {
+                self.fire(*o, "change", &[], doc, now);
+            }
+            self.fire(*o, "blur", &[], doc, now);
+            self.fire(*o, "focusout", &[], doc, now);
+        }
+        match new_el {
+            Some(n) => {
+                let v = doc.input_of(n).map(|k| doc.inputs[k].value.clone()).unwrap_or_default();
+                self.focus_snap = Some((n, v));
+                doc.focused = n as u16;
+                self.fire(n, "focus", &[], doc, now);
+                self.fire(n, "focusin", &[], doc, now);
+            }
+            None => doc.focused = crate::html::NO_EL,
+        }
+    }
+
+    /// Siçqonça harakati: mousemove, va element almaşganda mouseout/over, leave/enter.
+    pub fn pointer_move(&mut self, el: usize, x: f64, y: f64, doc: &mut Doc, now: u64) {
+        let pos = [("clientX", Value::Num(x)), ("clientY", Value::Num(y)), ("pageX", Value::Num(x)), ("pageY", Value::Num(y)), ("offsetX", Value::Num(x)), ("offsetY", Value::Num(y))];
+        let old = self.hover_el;
+        if el != old {
+            self.hover_el = el;
+            let rel = |v: usize| if v == usize::MAX { Value::Null } else { Value::Elem(v) };
+            if old != usize::MAX && old < doc.elems.len() {
+                let mut init: Vec<(&str, Value)> = pos.to_vec();
+                init.push(("relatedTarget", rel(el)));
+                self.fire(old, "mouseout", &init, doc, now);
+                // mouseleave: eski zanjirdagi, yangi elementni öz içiga olmaganlar
+                let mut cur = old as u16;
+                while cur != crate::html::NO_EL && cur != crate::html::DETACHED {
+                    if el != usize::MAX && doc.within(el as u16, cur) {
+                        break;
+                    }
+                    self.fire(cur as usize, "mouseleave", &init, doc, now);
+                    cur = doc.elems.get(cur as usize).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
+                }
+            }
+            if el != usize::MAX && el < doc.elems.len() {
+                let mut init: Vec<(&str, Value)> = pos.to_vec();
+                init.push(("relatedTarget", rel(old)));
+                self.fire(el, "mouseover", &init, doc, now);
+                let mut chain = Vec::new();
+                let mut cur = el as u16;
+                while cur != crate::html::NO_EL && cur != crate::html::DETACHED && chain.len() < 64 {
+                    if old != usize::MAX && old < doc.elems.len() && doc.within(old as u16, cur) {
+                        break;
+                    }
+                    chain.push(cur as usize);
+                    cur = doc.elems.get(cur as usize).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
+                }
+                for c in chain.into_iter().rev() {
+                    self.fire(c, "mouseenter", &init, doc, now);
+                }
+            }
+        }
+        if el != usize::MAX && self.wants("mousemove") {
+            self.fire(el, "mousemove", &pos, doc, now);
+        }
+    }
+
+    /// Klaviatura hodisasi (keydown / keyup) — fokusdagi element yoki hujjatga. true — preventDefault.
+    pub fn key_event(&mut self, ty: &str, el: Option<usize>, key: &str, code: &str, shift: bool, ctrl: bool, doc: &mut Doc, now: u64) -> bool {
+        let t = el.unwrap_or(TGT_DOC);
+        let kc = key_code(key);
+        let init = [
+            ("key", Value::str(key)),
+            ("code", Value::str(code)),
+            ("keyCode", Value::Num(kc)),
+            ("which", Value::Num(kc)),
+            ("shiftKey", Value::Bool(shift)),
+            ("ctrlKey", Value::Bool(ctrl)),
+            ("altKey", Value::Bool(false)),
+            ("metaKey", Value::Bool(false)),
+            ("repeat", Value::Bool(false)),
+        ];
+        self.fire(t, ty, &init, doc, now).1
+    }
+
+    /// Şu turdagi tinglovçi umuman bormi (GUI: siçqonça harakatini kuzatiş kerakmi).
+    pub fn wants(&self, ty: &str) -> bool {
+        self.listeners.iter().any(|l| l.ty == ty)
+    }
+
+    /// Hodisa yuboriş: nişon `el` (yoki TGT_DOC / TGT_WIN), qöşimça xossalar bilan.
+    /// Qaytaradi: (biror işlovçi işladimi, preventDefault çaqirildimi).
+    pub fn fire(&mut self, el: usize, ty: &str, init: &[(&str, Value)], doc: &mut Doc, now: u64) -> (bool, bool) {
+        self.steps = 0;
+        self.now = now;
+        let mut props: Vec<(String, Value)> = alloc::vec![
+            (String::from("type"), Value::str(ty)),
+            (String::from("bubbles"), Value::Bool(ev_bubbles(ty))),
+            (String::from("cancelable"), Value::Bool(true)),
+            (String::from("isTrusted"), Value::Bool(true)),
+        ];
+        for (k, v) in init {
+            props.push((String::from(*k), v.clone()));
+        }
+        let cls = match ty {
+            "keydown" | "keyup" | "keypress" => "KeyboardEvent",
+            "click" | "dblclick" | "mousedown" | "mouseup" | "mousemove" | "mouseover" | "mouseout" | "mouseenter" | "mouseleave" | "contextmenu" => "MouseEvent",
+            "input" | "beforeinput" => "InputEvent",
+            "focus" | "blur" | "focusin" | "focusout" => "FocusEvent",
+            "submit" => "SubmitEvent",
+            _ => "Event",
+        };
+        props.push((String::from("\u{0}cls"), Value::str(cls)));
+        let ev = new_event(props, now);
+        let tv = self.tgt_val(el);
+        let ran = match self.dispatch(el, &tv, &ev, doc) {
+            Ok(r) => r,
+            Err(Ctl::Throw(v)) => {
+                self.errors += 1;
+                self.log.push(format!("Xato: {}", v.to_string()));
+                true
+            }
+            Err(_) => true,
+        };
+        self.drain(doc);
+        let prevented = matches!(&ev, Value::Obj(o) if matches!(own(o, "defaultPrevented"), Some(Value::Bool(true))));
+        (ran, prevented)
+    }
+
+    fn tgt_val(&self, t: usize) -> Value {
+        match t {
+            TGT_DOC => Value::Host("document"),
+            TGT_WIN => Value::Host("window"),
+            i => Value::Elem(i),
+        }
+    }
+
+    /// Hodisa yöli: nişon, ajdodlari, hujjat, oyna (EventTarget obyekti — faqat özi).
+    fn ev_path(&self, t: usize, doc: &Doc) -> Vec<usize> {
+        let mut p = alloc::vec![t];
+        if t == TGT_WIN {
+            return p;
+        }
+        if t == TGT_DOC {
+            p.push(TGT_WIN);
+            return p;
+        }
+        if t >= doc.elems.len() {
+            return p; // obyekt
+        }
+        let mut cur = doc.elems.get(t).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
+        while cur != crate::html::NO_EL && cur != crate::html::DETACHED && p.len() < 256 {
+            p.push(cur as usize);
             cur = doc.elems.get(cur as usize).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
         }
-        let mut ran = false;
-        for el in chain {
-            ran |= self.click_one(el, doc, now);
+        if doc.connected(t) {
+            p.push(TGT_DOC);
+            p.push(TGT_WIN);
         }
-        ran
+        p
     }
 
-    fn click_one(&mut self, el: usize, doc: &mut Doc, now: u64) -> bool {
+    /// Ucta faza: capture (yuqoridan), target, bubble (pastdan). true — biror işlovçi işladi.
+    fn dispatch(&mut self, t: usize, tv: &Value, ev: &Value, doc: &mut Doc) -> Result<bool, Ctl> {
+        let Value::Obj(eo) = ev else { return Ok(false) };
+        let ty = own(eo, "type").map(|v| v.to_string()).unwrap_or_default();
+        let bubbles = own(eo, "bubbles").is_some_and(|v| v.truthy());
+        let path = self.ev_path(t, doc);
+        let set = |k: &str, v: Value| {
+            let mut b = eo.borrow_mut();
+            match b.iter_mut().find(|(x, _)| x == k) {
+                Some(s) => s.1 = v,
+                None => b.push((String::from(k), v)),
+            }
+        };
+        set("target", tv.clone());
+        set("srcElement", tv.clone());
+        let pv: Vec<Value> = path.iter().map(|&p| if p == t { tv.clone() } else { self.tgt_val(p) }).collect();
+        set("\u{0}path", Value::Arr(Rc::new(RefCell::new(pv.clone()))));
+        let stopped = |eo: &Rc<RefCell<Vec<(String, Value)>>>| own(eo, "\u{0}stop").is_some_and(|v| v.truthy());
         let mut ran = false;
-        if let Some(code) = doc.elems.get(el).and_then(|e| e.onclick.clone()) {
-            let _ = self.run(&code, doc, now);
-            ran = true;
+        // 1) capture
+        for k in (1..path.len()).rev() {
+            set("eventPhase", Value::Num(1.0));
+            ran |= self.run_listeners(path[k], &pv[k], &ty, Some(true), ev, doc)?;
+            if stopped(eo) {
+                return Ok(ran);
+            }
         }
-        let hs: Vec<Value> = self.handlers.iter().filter(|(e, _)| *e == el).map(|(_, f)| f.clone()).collect();
-        for f in hs {
-            self.steps = 0;
-            self.now = now;
-            self.call_top(&f, alloc::vec![Value::Undef], doc);
-            ran = true;
+        // 2) nişon
+        set("eventPhase", Value::Num(2.0));
+        ran |= self.run_listeners(path[0], &pv[0], &ty, None, ev, doc)?;
+        ran |= self.run_inline(path[0], &ty, ev, doc);
+        // 3) bubble
+        if bubbles {
+            for k in 1..path.len() {
+                if stopped(eo) {
+                    break;
+                }
+                set("eventPhase", Value::Num(3.0));
+                ran |= self.run_listeners(path[k], &pv[k], &ty, Some(false), ev, doc)?;
+                ran |= self.run_inline(path[k], &ty, ev, doc);
+            }
         }
-        if ran {
-            self.drain(doc);
+        set("eventPhase", Value::Num(0.0));
+        set("currentTarget", Value::Null);
+        Ok(ran)
+    }
+
+    fn run_listeners(&mut self, t: usize, tv: &Value, ty: &str, capture: Option<bool>, ev: &Value, doc: &mut Doc) -> Result<bool, Ctl> {
+        let fs: Vec<(Value, bool)> = self.listeners.iter().filter(|l| l.tgt == t && l.ty == ty && capture.is_none_or(|c| c == l.capture)).map(|l| (l.f.clone(), l.once)).collect();
+        if fs.is_empty() {
+            return Ok(false);
         }
-        ran
+        let Value::Obj(eo) = ev else { return Ok(false) };
+        {
+            let mut b = eo.borrow_mut();
+            match b.iter_mut().find(|(x, _)| x == "currentTarget") {
+                Some(s) => s.1 = tv.clone(),
+                None => b.push((String::from("currentTarget"), tv.clone())),
+            }
+        }
+        for (f, once) in fs {
+            if once {
+                self.listeners.retain(|l| !(l.tgt == t && l.ty == ty && l.once && same_fn(&l.f, &f)));
+            }
+            // handleEvent obyektlari ham
+            let r = match &f {
+                Value::Obj(o) if own(o, "handleEvent").is_some() => {
+                    let h = own(o, "handleEvent").unwrap_or(Value::Undef);
+                    self.call(&h, alloc::vec![ev.clone()], f.clone(), doc)
+                }
+                _ => self.call(&f, alloc::vec![ev.clone()], tv.clone(), doc),
+            };
+            match r {
+                Ok(v) => {
+                    // onX = function() { return false } — preventDefault
+                    if matches!(v, Value::Bool(false)) && self.listeners.iter().any(|l| l.prop && same_fn(&l.f, &f)) {
+                        eo.borrow_mut().push((String::from("defaultPrevented"), Value::Bool(true)));
+                    }
+                }
+                Err(Ctl::Throw(v)) => {
+                    self.errors += 1;
+                    self.log.push(format!("Xato: {}", v.to_string()));
+                }
+                Err(e) => return Err(e),
+            }
+            if own(eo, "\u{0}stopi").is_some_and(|v| v.truthy()) {
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    /// HTML atributidagi işlovçi (onclick="…", oninput="…"): `event` va `this` bilan.
+    fn run_inline(&mut self, t: usize, ty: &str, ev: &Value, doc: &mut Doc) -> bool {
+        let Some(info) = doc.elems.get(t) else { return false };
+        let name = format!("on{}", ty);
+        let code = if ty == "click" { info.onclick.clone() } else { None }.or_else(|| info.attrs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone()));
+        let Some(code) = code else { return false };
+        // function(event) { code } — this = element
+        let Ok(prog) = lex(&code).and_then(|tk| Parser { t: tk, i: 0 }.program()) else { return false };
+        let def = Rc::new(FDef { params: alloc::vec![Expr::Id(String::from("event"))], body: prog, expr: None, arrow: false, is_async: core::cell::Cell::new(false), is_gen: core::cell::Cell::new(false) });
+        let f = Value::Func(def, self.globals.clone());
+        match self.call(&f, alloc::vec![ev.clone()], Value::Elem(t), doc) {
+            Ok(Value::Bool(false)) => {
+                if let Value::Obj(eo) = ev {
+                    eo.borrow_mut().push((String::from("defaultPrevented"), Value::Bool(true)));
+                }
+            }
+            Err(Ctl::Throw(v)) => {
+                self.errors += 1;
+                self.log.push(format!("Xato: {}", v.to_string()));
+            }
+            _ => {}
+        }
+        true
     }
 
     pub fn has_handler(&self, el: usize, doc: &Doc) -> bool {
         let mut cur = el as u16;
         let mut n = 0;
-        while cur != crate::html::NO_EL && n < 64 {
+        while cur != crate::html::NO_EL && cur != crate::html::DETACHED && n < 64 {
             let c = cur as usize;
-            if self.handlers.iter().any(|(e, _)| *e == c) || doc.elems.get(c).is_some_and(|e| e.onclick.is_some()) {
+            if self.listeners.iter().any(|l| l.tgt == c && matches!(l.ty.as_str(), "click" | "mousedown" | "mouseup")) || doc.elems.get(c).is_some_and(|e| e.onclick.is_some()) {
                 return true;
             }
             cur = doc.elems.get(c).map(|e| e.parent).unwrap_or(crate::html::NO_EL);
             n += 1;
         }
-        false
+        self.listeners.iter().any(|l| (l.tgt == TGT_DOC || l.tgt == TGT_WIN) && l.ty == "click")
     }
 
     fn call_top(&mut self, f: &Value, args: Vec<Value>, doc: &mut Doc) {
@@ -2940,11 +3264,50 @@ impl Engine {
     }
 
     /// Hodisa tinglovçisi (element, tur, funksiya, parametrlar).
-    fn add_listener(&mut self, i: usize, ty: &str, f: Value, _opts: Value) {
-        match ty {
-            "click" => self.handlers.push((i, f)),
-            "submit" => self.submit_handlers.push((i, f)),
-            _ => {}
+    fn add_listener(&mut self, i: usize, ty: &str, f: Value, opts: Value) {
+        if matches!(f, Value::Undef | Value::Null) {
+            return;
+        }
+        let (capture, once) = match &opts {
+            Value::Obj(o) => (own(o, "capture").is_some_and(|v| v.truthy()), own(o, "once").is_some_and(|v| v.truthy())),
+            v => (v.truthy(), false),
+        };
+        // bir xil (nişon, tur, funksiya, capture) — takrorlanmaydi
+        if self.listeners.iter().any(|l| l.tgt == i && l.ty == ty && l.capture == capture && !l.prop && same_fn(&l.f, &f)) {
+            return;
+        }
+        if self.listeners.len() < 20_000 {
+            self.listeners.push(Lsn { tgt: i, ty: String::from(ty), f, capture, once, prop: false });
+        }
+    }
+
+    fn remove_listener(&mut self, i: usize, ty: &str, f: &Value, opts: &Value) {
+        let capture = match opts {
+            Value::Obj(o) => own(o, "capture").is_some_and(|v| v.truthy()),
+            v => v.truthy(),
+        };
+        self.listeners.retain(|l| !(l.tgt == i && l.ty == ty && l.capture == capture && !l.prop && same_fn(&l.f, f)));
+    }
+
+    /// el.onclick = f (null — olib taşlaş)
+    fn set_prop_handler(&mut self, i: usize, ty: &str, f: Value) {
+        self.listeners.retain(|l| !(l.tgt == i && l.ty == ty && l.prop));
+        if matches!(f, Value::Func(..) | Value::Native(..)) {
+            self.listeners.push(Lsn { tgt: i, ty: String::from(ty), f, capture: false, once: false, prop: true });
+        }
+    }
+
+    fn get_prop_handler(&self, i: usize, ty: &str) -> Value {
+        self.listeners.iter().find(|l| l.tgt == i && l.ty == ty && l.prop).map(|l| l.f.clone()).unwrap_or(Value::Null)
+    }
+
+    /// Qiymatdan hodisa nişoni.
+    fn tgt_of(v: &Value) -> Option<usize> {
+        match v {
+            Value::Host("document") | Value::Host("body") => Some(TGT_DOC),
+            Value::Host("window") => Some(TGT_WIN),
+            Value::Obj(o) => vel_bound(o).or_else(|| if o.borrow().first().is_some_and(|(k, _)| k == "\u{0}et") { Some(Rc::as_ptr(o) as *const u8 as usize) } else { None }),
+            v => as_el(v),
         }
     }
 
@@ -3634,6 +3997,19 @@ impl Engine {
             if let Some(v) = self.vel_get(obj, o, key, doc) {
                 return Ok(v);
             }
+            let first = o.borrow().first().map(|(k, _)| k.clone());
+            match (first.as_deref(), key) {
+                (Some("\u{0}et"), "addEventListener") => return Ok(nat("et.listen", obj)),
+                (Some("\u{0}et"), "removeEventListener") => return Ok(nat("et.unlisten", obj)),
+                (Some("\u{0}et"), "dispatchEvent") => return Ok(nat("et.dispatch", obj)),
+                (Some("\u{0}ev"), "preventDefault") => return Ok(nat("ev.prevent", obj)),
+                (Some("\u{0}ev"), "stopPropagation") => return Ok(nat("ev.stop", obj)),
+                (Some("\u{0}ev"), "stopImmediatePropagation") => return Ok(nat("ev.stopImm", obj)),
+                (Some("\u{0}ev"), "composedPath") => return Ok(nat("ev.path", obj)),
+                (Some("\u{0}ev"), "cancelBubble") => return Ok(Value::Bool(own(o, "\u{0}stop").is_some_and(|v| v.truthy()))),
+                (Some("\u{0}ev"), "returnValue") => return Ok(Value::Bool(!own(o, "defaultPrevented").is_some_and(|v| v.truthy()))),
+                _ => {}
+            }
         }
         match (obj, key) {
             (Value::Gen(_), "next") => return Ok(nat("gen.next", obj)),
@@ -3849,7 +4225,12 @@ impl Engine {
                     key => ls().iter().find(|(o, kk, _)| *o == origin(&self.url) && kk == key).map(|(_, _, v)| Value::str(v)).unwrap_or(Value::Undef),
                 },
                 ("document", "write") | ("document", "writeln") => Value::Native("doc.write", Box::new(Value::Undef)),
-                ("document", "addEventListener") | ("window", "addEventListener") => Value::Native("noop", Box::new(Value::Undef)),
+                ("document", "addEventListener") | ("window", "addEventListener") => Value::Native("et.listen", Box::new(obj.clone())),
+                ("document", "removeEventListener") | ("window", "removeEventListener") => Value::Native("et.unlisten", Box::new(obj.clone())),
+                ("document", "dispatchEvent") | ("window", "dispatchEvent") => Value::Native("et.dispatch", Box::new(obj.clone())),
+                ("document", "readyState") => Value::str("complete"),
+                ("document", "activeElement") => if doc.focused != crate::html::NO_EL { Value::Elem(doc.focused as usize) } else { doc.elems.iter().position(|e| e.tag == "body").map(Value::Elem).unwrap_or(Value::Null) },
+                ("document", k) | ("window", k) if k.starts_with("on") && k.len() > 2 && k[2..].chars().all(|c| c.is_ascii_lowercase()) => self.get_prop_handler(if *h == "window" { TGT_WIN } else { TGT_DOC }, &k[2..]),
                 ("document", "title") => Value::str(&doc.title),
                 ("document", "body") | ("document", "documentElement") => Value::Host("body"),
                 ("window", "document") => Value::Host("document"),
@@ -3935,6 +4316,9 @@ impl Engine {
                     }
                     Value::Obj(Rc::new(RefCell::new(v)))
                 }
+                k if k.starts_with("on") && k.len() > 2 && k[2..].chars().all(|c| c.is_ascii_lowercase()) => self.get_prop_handler(*i, &k[2..]),
+                "removeEventListener" => nat("et.unlisten", obj),
+                "dispatchEvent" => nat("et.dispatch", obj),
                 "removeChild" => nat("el.removeChild", obj),
                 "insertBefore" => nat("el.insertBefore", obj),
                 "replaceChild" => nat("el.replaceChild", obj),
@@ -4087,14 +4471,7 @@ impl Engine {
                         doc.inputs[k].checked = v.truthy();
                     }
                 }
-                "onsubmit" => {
-                    self.submit_handlers.retain(|(e, _)| e != i);
-                    self.submit_handlers.push((*i, v));
-                }
-                "onclick" => {
-                    self.handlers.retain(|(e, _)| e != i);
-                    self.handlers.push((*i, v));
-                }
+                k if k.starts_with("on") && k.len() > 2 => self.set_prop_handler(*i, &k[2..], v),
                 "id" | "src" | "href" | "title" | "alt" | "name" | "type" | "placeholder" | "lang" | "dir" | "role" | "rel" | "target" => doc.set_attr(*i, key, Some(&v.to_string())),
                 "htmlFor" => doc.set_attr(*i, "for", Some(&v.to_string())),
                 "outerHTML" => {
@@ -4121,6 +4498,10 @@ impl Engine {
             Value::Host("document") if key == "title" => doc.title = v.to_string(),
             Value::Host("document") if key == "cookie" => crate::net::http::set_cookie(&self.url, &v.to_string()),
             Value::Host("localStorage") | Value::Host("sessionStorage") => ls_set(&self.url, key, &v.to_string()),
+            Value::Host("window") | Value::Host("document") if key.starts_with("on") && key.len() > 2 => {
+                let t = if matches!(obj, Value::Host("window")) { TGT_WIN } else { TGT_DOC };
+                self.set_prop_handler(t, &key[2..], v);
+            }
             Value::Host("window") => self.set_var(&self.globals.clone(), key, v),
             _ => {}
         }
@@ -4482,6 +4863,28 @@ impl Engine {
                             }
                         }
                     }
+                    Expr::Id(n) if matches!(n.as_str(), "Event" | "CustomEvent" | "KeyboardEvent" | "MouseEvent" | "PointerEvent" | "InputEvent" | "FocusEvent" | "UIEvent" | "WheelEvent" | "SubmitEvent" | "ErrorEvent" | "MessageEvent" | "ProgressEvent") => {
+                        let mut props: Vec<(String, Value)> = alloc::vec![
+                            (String::from("type"), Value::str(&av.first().map(|v| v.to_string()).unwrap_or_default())),
+                            (String::from("bubbles"), Value::Bool(false)),
+                            (String::from("cancelable"), Value::Bool(false)),
+                            (String::from("isTrusted"), Value::Bool(false)),
+                            (String::from("\u{0}cls"), Value::str(n)),
+                        ];
+                        if n == "CustomEvent" {
+                            props.push((String::from("detail"), Value::Null));
+                        }
+                        if let Some(Value::Obj(init)) = av.get(1) {
+                            for (k, v) in init.borrow().iter() {
+                                match props.iter_mut().find(|(x, _)| x == k) {
+                                    Some(s) => s.1 = v.clone(),
+                                    None => props.push((k.clone(), v.clone())),
+                                }
+                            }
+                        }
+                        new_event(props, self.now)
+                    }
+                    Expr::Id(n) if n == "EventTarget" => Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("\u{0}et"), Value::Bool(true))]))),
                     Expr::Id(n) if n == "TextEncoder" => Value::Obj(Rc::new(RefCell::new(alloc::vec![
                         (String::from("encoding"), Value::str("utf-8")),
                         (String::from("encode"), Value::Native("te.encode", Box::new(Value::Undef))),
@@ -5462,9 +5865,54 @@ impl Engine {
                 let opts = own(o, "\u{0}opts").unwrap_or(Value::Undef);
                 self.intl_call(name, &loc, &opts, &a, doc)?
             }
-            "ev.prevent" => {
+            "ev.prevent" | "ev.stop" | "ev.stopImm" => {
                 self.prevented = true;
+                if let Value::Obj(o) = &this {
+                    let cancel = own(o, "cancelable").is_none_or(|v| v.truthy());
+                    let mut b = o.borrow_mut();
+                    let mut setk = |k: &str| match b.iter_mut().find(|(x, _)| x == k) {
+                        Some(s) => s.1 = Value::Bool(true),
+                        None => b.push((String::from(k), Value::Bool(true))),
+                    };
+                    match name {
+                        "ev.prevent" if cancel => setk("defaultPrevented"),
+                        "ev.stop" => setk("\u{0}stop"),
+                        "ev.stopImm" => {
+                            setk("\u{0}stop");
+                            setk("\u{0}stopi");
+                        }
+                        _ => {}
+                    }
+                }
                 Value::Undef
+            }
+            "ev.path" => match &this {
+                Value::Obj(o) => own(o, "\u{0}path").unwrap_or_else(|| Value::Arr(Rc::new(RefCell::new(Vec::new())))),
+                _ => Value::Undef,
+            },
+            "et.listen" | "et.unlisten" => {
+                if let Some(t) = Self::tgt_of(&this) {
+                    if name == "et.listen" {
+                        self.add_listener(t, &arg(0).to_string(), arg(1), arg(2));
+                    } else {
+                        self.remove_listener(t, &arg(0).to_string(), &arg(1), &arg(2));
+                    }
+                }
+                Value::Undef
+            }
+            "et.dispatch" => {
+                let Some(t) = Self::tgt_of(&this) else { return Ok(Value::Bool(true)) };
+                let ev = arg(0);
+                let Value::Obj(eo) = &ev else { return Err(err("TypeError: dispatchEvent Event obyektini kutadi")) };
+                if let Some(s) = eo.borrow_mut().iter_mut().find(|(k, _)| k == "isTrusted") {
+                    s.1 = Value::Bool(false);
+                }
+                let tv = match &this {
+                    Value::Obj(o) if vel_bound(o).is_some() => Value::Elem(vel_bound(o).unwrap_or(0)),
+                    v => v.clone(),
+                };
+                self.dispatch(t, &tv, &ev, doc)?;
+                Value::Bool(!own(eo, "defaultPrevented").is_some_and(|v| v.truthy()))
             }
             "fetch" => {
                 let id = self.next_id;
@@ -6760,6 +7208,13 @@ fn binop(op: &str, l: &Value, r: &Value) -> Value {
             (Value::Obj(_), Value::Host("Map")) => coll_parts(l).is_some_and(|c| c.0),
             (Value::Obj(_), Value::Host("Set")) => coll_parts(l).is_some_and(|c| !c.0),
             (Value::Func(..) | Value::Native(..), Value::Host("Function")) => true,
+            (Value::Elem(_), Value::Host("Node" | "Element" | "HTMLElement" | "EventTarget")) => true,
+            (Value::Obj(o), Value::Host(h)) if o.borrow().first().is_some_and(|(k, _)| k == "__tag") => matches!(*h, "Node" | "Element" | "HTMLElement" | "EventTarget"),
+            (Value::Obj(o), Value::Host("EventTarget")) if o.borrow().first().is_some_and(|(k, _)| k == "\u{0}et") => true,
+            (Value::Obj(o), Value::Host(h)) if o.borrow().first().is_some_and(|(k, _)| k == "\u{0}ev") => {
+                let cls = own(o, "\u{0}cls").map(|v| v.to_string()).unwrap_or_else(|| String::from("Event"));
+                *h == "Event" || cls == *h || (*h == "UIEvent" && matches!(cls.as_str(), "KeyboardEvent" | "MouseEvent" | "PointerEvent" | "InputEvent" | "FocusEvent" | "WheelEvent")) || (*h == "MouseEvent" && matches!(cls.as_str(), "PointerEvent" | "WheelEvent"))
+            }
             _ => false,
         }),
         "instanceof" => Value::Bool({
@@ -7202,6 +7657,70 @@ pub fn test_eval_doc(code: &str, doc: &mut Doc) -> Result<String, String> {
     let mut e = e;
     e.drain(doc);
     Ok(last.to_string())
+}
+
+/// Hodisa sinovi: `setup` bajariladi, keyin GUI harakatlari (click #sel, key x, hover #sel,
+/// focus #sel, blur, type #sel matn), oxirida `result` ifodasi qiymati.
+pub fn test_events(html: &str, setup: &str, acts: &[(&str, &str)], result: &str) -> Result<String, String> {
+    let mut doc = crate::html::parse(html);
+    let mut e = Engine::new();
+    e.url = String::from("http://t.uz/");
+    e.run(setup, &mut doc, 0)?;
+    let q = |doc: &Doc, sel: &str| doc.query_all(sel).first().copied();
+    for (a, arg) in acts {
+        match *a {
+            "click" => {
+                if let Some(el) = q(&doc, arg) {
+                    e.click(el, &mut doc, 1);
+                }
+            }
+            "hover" => {
+                let el = if arg.is_empty() { usize::MAX } else { q(&doc, arg).unwrap_or(usize::MAX) };
+                e.pointer_move(el, 5.0, 5.0, &mut doc, 1);
+            }
+            "key" => {
+                let el = if doc.focused != crate::html::NO_EL { Some(doc.focused as usize) } else { None };
+                let pd = e.key_event("keydown", el, arg, arg, false, false, &mut doc, 1);
+                if pd {
+                    e.log.push(String::from("prevented"));
+                }
+                e.key_event("keyup", el, arg, arg, false, false, &mut doc, 1);
+            }
+            "focus" => {
+                let el = q(&doc, arg);
+                e.focus_change(el, &mut doc, 1);
+            }
+            "blur" => e.focus_change(None, &mut doc, 1),
+            "type" => {
+                let (sel, txt) = arg.split_once(' ').unwrap_or((arg, ""));
+                if let Some(el) = q(&doc, sel) {
+                    if let Some(k) = doc.input_of(el) {
+                        for ch in txt.chars() {
+                            doc.inputs[k].value.push(ch);
+                            e.fire(el, "input", &[], &mut doc, 1);
+                        }
+                    }
+                }
+            }
+            "submit" => {
+                if let Some(el) = q(&doc, arg) {
+                    if e.submit(el, &mut doc, 1) {
+                        e.log.push(String::from("submit-prevented"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let prog = lex(result).and_then(|t| Parser { t, i: 0 }.program())?;
+    let g = e.globals.clone();
+    match prog.first() {
+        Some(Stmt::Expr(x)) => e.eval(x, &g, &mut doc).map(|v| v.to_string()).map_err(|c| match c {
+            Ctl::Throw(v) => v.to_string(),
+            _ => String::from("?"),
+        }),
+        _ => Err(String::from("natija ifodasi yöq")),
+    }
 }
 
 /// Modul testi: `mods` — (manzil, kod) oldindan yuklangan; `main` modul sifatida

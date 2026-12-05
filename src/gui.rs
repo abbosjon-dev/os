@@ -11379,6 +11379,11 @@ fn apply_web_ex(w: &mut Web, res: WebRes, quiet: bool) {
         let (u, code) = s.split_once('\n').unwrap_or((s, ""));
         let _ = eng.run_module(code, u, &mut w.doc, now);
     }
+    // Sahifa tayyor: DOMContentLoaded (hujjat), load (oyna)
+    if !res.scripts.is_empty() {
+        eng.fire(crate::js::TGT_DOC, "DOMContentLoaded", &[], &mut w.doc, now);
+        eng.fire(crate::js::TGT_WIN, "load", &[], &mut w.doc, now);
+    }
     for a in eng.alerts.drain(..) {
         if !quiet {
             notify("Sahifa xabari", &a, 0x2f88ff);
@@ -11427,19 +11432,31 @@ fn web_media(win: &mut Window) -> bool {
 fn web_hover(win: &mut Window, cx: usize, cy: usize) -> bool {
     let (_, _, _, _, (px0, py0, pw, ph)) = web_geo(win);
     let Some(web) = win.web.as_mut() else { return false };
-    if !web.hover_rules {
+    let wants = web.js.as_ref().is_some_and(|e| e.wants("mouseover") || e.wants("mouseout") || e.wants("mouseenter") || e.wants("mouseleave") || e.wants("mousemove"));
+    if !web.hover_rules && !wants {
         return false;
     }
+    let mut pos = (0.0, 0.0);
     let inside = cx >= px0 && cx < px0 + pw && cy >= py0 && cy < py0 + ph && web.select_open.is_none();
     let el = if inside {
         let (items, _, total) = web_layout(web, pw.saturating_sub(body()));
         let sc = web.scroll.min(total.saturating_sub(ph));
         let (x, y) = (cx - px0, cy - py0 + sc);
+        pos = (x as f64, (cy - py0) as f64);
         items.iter().rev().find(|i| i.el != NO_EL && i.fx & crate::html::FX_NOPTR == 0 && x >= i.x && x < i.x + i.w && y >= i.y && y < i.y + i.h).map(|i| i.el).unwrap_or(NO_EL)
     } else {
         NO_EL
     };
-    web.doc.set_hover(el)
+    let mut changed = if web.hover_rules { web.doc.set_hover(el) } else { false };
+    if wants {
+        if let Some(eng) = web.js.as_mut() {
+            let errs = eng.errors;
+            let n = web.doc.blocks.len();
+            eng.pointer_move(if el == NO_EL { usize::MAX } else { el as usize }, pos.0, pos.1, &mut web.doc, crate::timer::uptime_ms());
+            changed |= eng.errors != errs || web.doc.blocks.len() != n || true;
+        }
+    }
+    changed
 }
 
 fn web_title(win: &mut Window) {
@@ -14517,7 +14534,16 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
             if let Some((x, y, pw2, rh, opts, _)) = pop {
                 if cx >= x && cx < x + pw2 && cy >= y && cy < y + rh * opts.len() {
                     let v = opts[(cy - y) / rh].0.clone();
+                    let changed = w.doc.inputs[k].value != v;
                     w.doc.inputs[k].value = v;
+                    let el = w.doc.inputs[k].el;
+                    if changed && el != NO_EL {
+                        if let Some(eng) = w.js.as_mut() {
+                            let now = crate::timer::uptime_ms();
+                            eng.fire(el as usize, "input", &[], &mut w.doc, now);
+                            eng.fire(el as usize, "change", &[], &mut w.doc, now);
+                        }
+                    }
                 }
             }
             return true;
@@ -14569,7 +14595,11 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
         };
         let w = win.web.as_mut().unwrap();
         w.editing = false;
-        w.focus = None;
+        if w.focus.take().is_some() {
+            if let Some(eng) = w.js.as_mut() {
+                eng.focus_change(None, &mut w.doc, crate::timer::uptime_ms());
+            }
+        }
         // <summary> — <details> ni oçiş/yopiş
         if let Some(d) = det_hit {
             w.doc.toggle_details(d);
@@ -14626,6 +14656,13 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
                 9 => return true,
                 0 | 3 => {
                     w.focus = Some(inp as usize);
+                    if let Some(eng) = w.js.as_mut() {
+                        if el != NO_EL {
+                            let now = crate::timer::uptime_ms();
+                            eng.click(el as usize, &mut w.doc, now);
+                            eng.focus_change(Some(el as usize), &mut w.doc, now);
+                        }
+                    }
                     return true;
                 }
                 6 => {
@@ -14638,32 +14675,39 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
                 }
                 _ => {}
             }
-            // JS bosiş işlovçisi (bölsa)
+            // JS: click, va qiymat özgargan maydonlar uçun input / change
+            let mut stop = false;
             if el != NO_EL {
                 if let Some(eng) = w.js.as_mut() {
-                    if eng.has_handler(el as usize, &w.doc) {
-                        eng.click(el as usize, &mut w.doc, crate::timer::uptime_ms());
-                        for a in eng.alerts.drain(..) {
-                            notify("Sahifa xabari", &a, 0x2f88ff);
-                        }
+                    let now = crate::timer::uptime_ms();
+                    let (_, prevented) = eng.click_ex(el as usize, &mut w.doc, now);
+                    stop = prevented;
+                    if matches!(kind, 2 | 7 | 8) {
+                        eng.fire(el as usize, "input", &[], &mut w.doc, now);
+                        eng.fire(el as usize, "change", &[], &mut w.doc, now);
+                    }
+                    for a in eng.alerts.drain(..) {
+                        notify("Sahifa xabari", &a, 0x2f88ff);
                     }
                 }
             }
-            if (kind == 1 || kind == 5) && form != NO_EL {
+            if (kind == 1 || kind == 5) && form != NO_EL && !stop {
                 web_submit(win, form as usize, Some(inp as usize));
             }
             return true;
         }
         if let Some((el, link, _)) = hit {
-            // JS hodisasi (onclick / addEventListener)
+            // JS hodisasi (onclick / addEventListener): preventDefault bölmasa havola ham oçiladi
             if el != NO_EL {
                 if let Some(eng) = w.js.as_mut() {
                     if eng.has_handler(el as usize, &w.doc) {
-                        eng.click(el as usize, &mut w.doc, crate::timer::uptime_ms());
+                        let (ran, prevented) = eng.click_ex(el as usize, &mut w.doc, crate::timer::uptime_ms());
                         for a in eng.alerts.drain(..) {
                             notify("Sahifa xabari", &a, 0x2f88ff);
                         }
-                        return true;
+                        if prevented || (ran && link.is_none()) {
+                            return true;
+                        }
                     }
                 }
             }
@@ -14815,18 +14859,101 @@ fn web_paste(win: &mut Window) -> bool {
     false
 }
 
+/// evdev kodi → KeyboardEvent.key va .code
+fn key_names(code: u16, shift: bool) -> (String, String) {
+    let named = match code {
+        28 => Some(("Enter", "Enter")),
+        14 => Some(("Backspace", "Backspace")),
+        15 => Some(("Tab", "Tab")),
+        1 => Some(("Escape", "Escape")),
+        57 => Some((" ", "Space")),
+        103 => Some(("ArrowUp", "ArrowUp")),
+        108 => Some(("ArrowDown", "ArrowDown")),
+        105 => Some(("ArrowLeft", "ArrowLeft")),
+        106 => Some(("ArrowRight", "ArrowRight")),
+        102 => Some(("Home", "Home")),
+        107 => Some(("End", "End")),
+        104 => Some(("PageUp", "PageUp")),
+        109 => Some(("PageDown", "PageDown")),
+        111 => Some(("Delete", "Delete")),
+        42 => Some(("Shift", "ShiftLeft")),
+        54 => Some(("Shift", "ShiftRight")),
+        29 => Some(("Control", "ControlLeft")),
+        56 => Some(("Alt", "AltLeft")),
+        59..=68 => None,
+        _ => None,
+    };
+    if let Some((k, c)) = named {
+        return (String::from(k), String::from(c));
+    }
+    if (59..=68).contains(&code) {
+        let f = alloc::format!("F{}", code - 58);
+        return (f.clone(), f);
+    }
+    match keycode_char(code, shift) {
+        Some(ch) => {
+            let base = keycode_char(code, false).unwrap_or(ch);
+            let c = if base.is_ascii_alphabetic() {
+                alloc::format!("Key{}", base.to_ascii_uppercase())
+            } else if base.is_ascii_digit() {
+                alloc::format!("Digit{}", base)
+            } else {
+                String::from(match base {
+                    '-' => "Minus",
+                    '=' => "Equal",
+                    '[' => "BracketLeft",
+                    ']' => "BracketRight",
+                    ';' => "Semicolon",
+                    '\'' => "Quote",
+                    ',' => "Comma",
+                    '.' => "Period",
+                    '/' => "Slash",
+                    '\\' => "Backslash",
+                    '`' => "Backquote",
+                    _ => "Unidentified",
+                })
+            };
+            (alloc::format!("{}", ch), c)
+        }
+        None => (String::from("Unidentified"), String::from("Unidentified")),
+    }
+}
+
 fn web_key(win: &mut Window, code: u16, shift: bool) {
+    // JS: keydown / keyup — fokusdagi maydonga yoki hujjatga (manzil satri tahrirlanmayotgan bölsa)
+    if win.web.as_ref().is_some_and(|w| !w.editing || w.focus.is_some()) {
+        let w = win.web.as_mut().unwrap();
+        let el = w.focus.and_then(|k| w.doc.inputs.get(k)).map(|i| i.el).filter(|e| *e != NO_EL).map(|e| e as usize);
+        if let Some(eng) = w.js.as_mut() {
+            let (key, kc) = key_names(code, shift);
+            let now = crate::timer::uptime_ms();
+            let prevented = eng.key_event("keydown", el, &key, &kc, shift, false, &mut w.doc, now);
+            eng.key_event("keyup", el, &key, &kc, shift, false, &mut w.doc, now);
+            for a in eng.alerts.drain(..) {
+                notify("Sahifa xabari", &a, 0x2f88ff);
+            }
+            if prevented {
+                return;
+            }
+        }
+    }
     // Forma maydoni fokusda: matn kiritiş
     if let Some(k) = win.web.as_ref().and_then(|w| w.focus) {
         let w = win.web.as_mut().unwrap();
         let n = w.doc.inputs.len();
+        let el = w.doc.inputs.get(k).map(|i| i.el).filter(|e| *e != NO_EL).map(|e| e as usize);
+        let before = w.doc.inputs.get(k).map(|i| i.value.clone()).unwrap_or_default();
         match code {
             28 => {
                 let form = w.doc.inputs.get(k).map(|i| i.form).unwrap_or(NO_EL);
                 w.focus = None;
+                if let Some(eng) = w.js.as_mut() {
+                    eng.focus_change(None, &mut w.doc, crate::timer::uptime_ms());
+                }
                 if form != NO_EL {
                     web_submit(win, form as usize, None);
                 }
+                return;
             }
             14 => {
                 if let Some(i) = w.doc.inputs.get_mut(k) {
@@ -14836,6 +14963,11 @@ fn web_key(win: &mut Window, code: u16, shift: bool) {
             15 => {
                 // Tab — keyingi matn maydoni
                 w.focus = (1..=n).map(|d| (k + d) % n).find(|&j| matches!(w.doc.inputs[j].kind, 0 | 3));
+                let nel = w.focus.and_then(|j| w.doc.inputs.get(j)).map(|i| i.el).filter(|e| *e != NO_EL).map(|e| e as usize);
+                if let Some(eng) = w.js.as_mut() {
+                    eng.focus_change(nel, &mut w.doc, crate::timer::uptime_ms());
+                }
+                return;
             }
             _ => {
                 if let Some(c) = keycode_char(code, shift) {
@@ -14845,6 +14977,12 @@ fn web_key(win: &mut Window, code: u16, shift: bool) {
                         }
                     }
                 }
+            }
+        }
+        let after = w.doc.inputs.get(k).map(|i| i.value.clone()).unwrap_or_default();
+        if after != before {
+            if let (Some(el), Some(eng)) = (el, w.js.as_mut()) {
+                eng.fire(el, "input", &[("inputType", crate::js::Value::str(if code == 14 { "deleteContentBackward" } else { "insertText" }))], &mut w.doc, crate::timer::uptime_ms());
             }
         }
         return;

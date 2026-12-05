@@ -815,6 +815,10 @@ fn self_tests() {
         Ok(n) => println!("  [ok] DOM daraxti: removeChild, insertBefore, replaceChild, köçiriş, atributlar, dataset, closest/matches, innerHTML/outerHTML, cloneNode, fragmentlar ({} sinov)", n),
         Err(e) => panic!("DOM daraxti tekşiruvi yiqildi: {}", e),
     }
+    match webtest::self_test_events() {
+        Ok(n) => println!("  [ok] DOM hodisalari: qalqiş va capture, stopPropagation, once, klaviatura, siçqonça over/out/enter/leave, fokus/input/change, submit, CustomEvent, EventTarget ({} sinov)", n),
+        Err(e) => panic!("DOM hodisalari tekşiruvi yiqildi: {}", e),
+    }
     match html::self_test_robust() {
         Ok(n) => println!("  [ok] HTML bardoşi: yopilmagan/noto'g'ri ichma-ich teglar, matndagi '<', kamdan-kam va eskirgan teglar ({} sinov)", n),
         Err(e) => panic!("HTML tahlilçisi bardoşi yiqildi: {}", e),

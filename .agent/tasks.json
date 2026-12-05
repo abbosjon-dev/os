@@ -759,7 +759,7 @@
       "batch": 18,
       "title": "Hodisalar: keydown/keyup, input/change, mousemove/mousedown/mouseup, event obyekti (target, key, preventDefault, stopPropagation), bubbling, dispatchEvent/CustomEvent",
       "detail": "zamin://web7.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T101",

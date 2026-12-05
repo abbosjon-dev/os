@@ -206,3 +206,66 @@ pub fn self_test_dom() -> Result<usize, String> {
     }
     Ok(n)
 }
+
+/// Hodisalar: qalqiş, capture, stopPropagation, once, removeEventListener, preventDefault,
+/// klaviatura, siçqonça (over/out/enter/leave), fokus, input/change, CustomEvent, dispatchEvent.
+pub fn self_test_events() -> Result<usize, String> {
+    const HTML: &str = "<body><div id=\"o\"><p id=\"m\"><button id=\"b\">B</button></p></div><form id=\"f\"><input id=\"i\" value=\"a\"></form><a id=\"a\" href=\"/x\">L</a><div id=\"z\" onclick=\"window.__in = (window.__in || '') + event.type + this.id\">Z</div></body>";
+    let cases: &[(&str, &[(&str, &str)], &str, &str)] = &[
+        // qalqiş tartibi va capture
+        ("var s = ''; const $ = x => document.getElementById(x); $('o').addEventListener('click', () => s += 'o'); $('m').addEventListener('click', () => s += 'm'); $('b').addEventListener('click', () => s += 'b'); $('o').addEventListener('click', () => s += 'C', true); document.addEventListener('click', () => s += 'd'); window.addEventListener('click', () => s += 'w');",
+            &[("click", "#b")], "s", "Cbmodw"),
+        // stopPropagation, target / currentTarget, eventPhase
+        ("var s = ''; const $ = x => document.getElementById(x); $('m').addEventListener('click', e => { s += e.target.id + e.currentTarget.id + e.eventPhase; e.stopPropagation(); }); $('o').addEventListener('click', () => s += 'X');",
+            &[("click", "#b")], "s", "bm3"),
+        // once va removeEventListener
+        ("var n = 0; const f = () => n += 10; const b = document.getElementById('b'); b.addEventListener('click', () => n++, { once: true }); b.addEventListener('click', f); b.removeEventListener('click', f);",
+            &[("click", "#b"), ("click", "#b")], "n", "1"),
+        // stopImmediatePropagation
+        ("var s = ''; const b = document.getElementById('b'); b.addEventListener('click', e => { s += 1; e.stopImmediatePropagation(); }); b.addEventListener('click', () => s += 2);",
+            &[("click", "#b")], "s", "1"),
+        // onclick xossasi va atributi
+        ("var s = ''; document.getElementById('b').onclick = e => { s += e.type; };",
+            &[("click", "#b"), ("click", "#z")], "s + window.__in", "clickclickz"),
+        // klaviatura: key, code, keyCode; preventDefault
+        ("var s = ''; document.addEventListener('keydown', e => { s += e.key + e.keyCode + (e instanceof KeyboardEvent); if (e.key === 'q') e.preventDefault(); }); document.addEventListener('keyup', e => s += 'u');",
+            &[("key", "a"), ("key", "Enter")], "s", "a65trueuEnter13trueu"),
+        // siçqonça: over / out / enter / leave
+        ("var s = ''; const $ = x => document.getElementById(x); $('o').addEventListener('mouseenter', () => s += 'E'); $('o').addEventListener('mouseleave', () => s += 'L'); $('b').addEventListener('mouseover', e => s += 'v' + e.target.id); $('o').addEventListener('mouseout', () => s += 'x');",
+            &[("hover", "#b"), ("hover", "#m"), ("hover", "")], "s", "vbExxL"),
+        // fokus: focus, input, change, blur
+        ("var s = ''; const i = document.getElementById('i'); i.addEventListener('focus', () => s += 'F'); i.addEventListener('input', () => s += 'I'); i.addEventListener('change', e => s += 'C' + e.target.value); i.addEventListener('blur', () => s += 'B'); document.getElementById('f').addEventListener('focusin', () => s += 'n');",
+            &[("focus", "#i"), ("type", "#i bc"), ("blur", "")], "s", "FnIICabcB"),
+        // submit: preventDefault
+        ("document.getElementById('f').addEventListener('submit', e => e.preventDefault());",
+            &[("submit", "#f")], "1", "1"),
+        // CustomEvent va dispatchEvent (bubbles), detail, isTrusted
+        ("var s = ''; document.getElementById('o').addEventListener('salom', e => s += '' + e.detail.x + e.isTrusted + (e instanceof CustomEvent)); const r = document.getElementById('b').dispatchEvent(new CustomEvent('salom', { bubbles: true, detail: { x: 7 } })); s += r;",
+            &[], "s", "7falsetruetrue"),
+        // bubbles: false — ota eşitmaydi; cancelable preventDefault → dispatchEvent false
+        ("var s = ''; document.getElementById('o').addEventListener('x', () => s += 'o'); document.getElementById('b').addEventListener('x', e => e.preventDefault()); s += document.getElementById('b').dispatchEvent(new Event('x', { cancelable: true }));",
+            &[], "s", "false"),
+        // EventTarget obyekti va handleEvent
+        ("var s = ''; const t = new EventTarget(); t.addEventListener('p', { handleEvent(e) { s += 'h' + e.type; } }); t.addEventListener('p', e => s += e.target === t); t.dispatchEvent(new Event('p'));",
+            &[], "s", "hptrue"),
+        // DOMContentLoaded tinglovçisi qöşiladi; yaratilgan element tinglovçisi qöşilgandan keyin işlaydi
+        ("var n = 0; const btn = document.createElement('button'); btn.id = 'yb'; btn.addEventListener('click', () => n += 5); document.body.appendChild(btn);",
+            &[("click", "#yb")], "n", "5"),
+        // composedPath
+        ("var p = ''; document.getElementById('b').addEventListener('click', e => p = e.composedPath().map(x => x.id || x.nodeName || 'w').length);",
+            &[("click", "#b")], "p > 4", "true"),
+    ];
+    let mut n = 0;
+    let mut errs = String::new();
+    for &(setup, acts, res, want) in cases {
+        match crate::js::test_events(HTML, setup, acts, res) {
+            Ok(got) if got == want => n += 1,
+            Ok(got) => errs.push_str(&alloc::format!("\n    {} → {} (kutilgan {})", setup, got, want)),
+            Err(e) => errs.push_str(&alloc::format!("\n    {} → {}", setup, e)),
+        }
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    Ok(n)
+}
