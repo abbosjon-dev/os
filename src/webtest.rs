@@ -325,7 +325,7 @@ pub fn self_test_webapi() -> Result<usize, String> {
 
 /// T102: <template>, custom elements, shadow DOM va slot lar.
 pub fn self_test_components() -> Result<usize, String> {
-    const HTML: &str = "<body><template id=\"t\"><li class=\"it\"><b>X</b></li></template><ul id=\"l\"></ul><my-box id=\"mb\" title=\"z\"><span slot=\"h\">Sarlavha</span>Matn</my-box><div id=\"host\"><span>light</span></div><marquee id=\"mq\">Yugur</marquee></body>";
+    const HTML: &str = "<body><template id=\"t\"><li class=\"it\"><b>X</b></li></template><ul id=\"l\"></ul><my-box id=\"mb\" title=\"z\"><span slot=\"h\">Sarlavha</span>Matn</my-box><div id=\"host\"><span>light</span></div><marquee id=\"mq\">Yugur</marquee><template id=\"ks\"><style>.k{color:red}</style><div class=\"k\"><b><slot name=\"s\">S</slot></b><div><slot>matn</slot></div></div></template><style>k-a,k-h{display:block}</style><p id=\"pp\">A: <span id=\"es\"></span></p><p id=\"pq\">Z</p><div class=\"qa\"><k-a><span slot=\"s\">SA</span>ua</k-a><k-a><span slot=\"s\">SB</span>ub</k-a><k-h boshi=\"5\"></k-h></div></body>";
     let cases: &[(&str, &str, &str)] = &[
         // template: ko'rinmaydi, content — DocumentFragment
         ("", "document.querySelectorAll('.it').length + document.getElementById('t').tagName", "0TEMPLATE"),
@@ -352,6 +352,13 @@ pub fn self_test_components() -> Result<usize, String> {
         // custom element ichida shadow root
         ("class UC extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: 'open' }); r.innerHTML = '<b>' + this.getAttribute('ism') + '</b>'; } } customElements.define('u-c', UC); document.body.insertAdjacentHTML('beforeend', '<u-c ism=\"Ali\"></u-c>');",
             "document.querySelector('u-c b').textContent + !!document.querySelector('u-c').shadowRoot", "Alitrue"),
+        // shadow root ga template nusxasini appendChild (slot bilan)
+        ("const t = document.getElementById('t'); class TC extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).appendChild(t.content.cloneNode(true)); this.shadowRoot.append(document.createElement('hr')); } } customElements.define('t-c', TC); document.body.insertAdjacentHTML('beforeend', '<t-c>q</t-c>');",
+            "document.querySelector('t-c b').textContent + document.querySelector('t-c').innerHTML.includes('<hr') + document.querySelector('t-c').shadowRoot.innerHTML.includes('<hr')", "Xtruetrue"),
+        // tahlilda böş qolgan element: textContent satr içida, töğri joyda paydo bölsin
+        ("const es = document.getElementById('es'); es.textContent = 'x'; es.textContent += 'y';", "document.getElementById('pp').textContent + '|' + document.getElementById('pq').textContent + '|' + es.textContent", "A: xy|Z|xy"),
+        // bir qatordagi bir neçta xost (template + slot) va böş elementga innerHTML
+        ("const ks = document.getElementById('ks'); class KA extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).appendChild(ks.content.cloneNode(true)); } } customElements.define('k-a', KA); class KH extends HTMLElement { connectedCallback() { this.innerHTML = '<b>H:</b> ' + this.getAttribute('boshi'); } } customElements.define('k-h', KH);", "document.querySelectorAll('k-a').length + document.querySelector('k-h').textContent + [...document.querySelectorAll('k-a b')].map(b => b.textContent).join('') + document.querySelectorAll('k-a slot').length", "2H: 5SASB0"),
     ];
     let mut n = 0;
     let mut errs = String::new();

@@ -787,14 +787,14 @@
       "batch": 18,
       "title": "<video>: VP8 dekoderi (WebM), ijro, boşqaruv (play/pause, progress), MJPEG; Vorbis audio yöli",
       "detail": "zamin://web7 video.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T105",
       "batch": 18,
       "title": "Bosqich yakuni: zamin://web7 sinov sahifasi, README moslik jadvali, versiya 0.0.44 (Veb toliq)",
       "detail": "verify.sh full.",
-      "status": "todo"
+      "status": "done"
     }
   ],
   "batch": 18,

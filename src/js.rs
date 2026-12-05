@@ -3255,6 +3255,9 @@ impl Engine {
             return None;
         }
         let nat = |n: &'static str| Some(Value::Native(n, Box::new(obj.clone())));
+        if key == "canPlayType" && kind == "__tag" && obj_field(o, "__tag").is_some_and(|t| matches!(t.to_string().to_ascii_lowercase().as_str(), "video" | "audio")) {
+            return nat("media.canPlay");
+        }
         let kids = || match obj_field(o, "__kids") {
             Some(Value::Arr(a)) => a.borrow().clone(),
             _ => Vec::new(),
@@ -3944,6 +3947,12 @@ impl Engine {
     fn shadow_set(&mut self, h: usize, html: &str, doc: &mut Doc) -> Result<(), Ctl> {
         let tag = doc.elems.get(h).map(|e| e.tag.clone()).unwrap_or_default();
         let Some(Value::Obj(sr)) = self.shadows.get(&h).cloned() else { return Ok(()) };
+        let had = own(&sr, "\u{0}html").is_some();
+        {
+            let mut b = sr.borrow_mut();
+            b.retain(|(k, _)| k != "\u{0}html");
+            b.push((String::from("\u{0}html"), Value::str(html)));
+        }
         let mut rest = String::new();
         let mut css = String::new();
         let mut src = html;
@@ -3974,6 +3983,18 @@ impl Engine {
         };
         let ltext = own(&sr, "\u{0}ltext").map(|v| v.to_string()).unwrap_or_default();
         let composed = fill_slots(&rest, &light, &ltext);
+        // satr içidagi (inline) maxsus element xosti öz blokiga ega bölsin — aks holda uning
+        // tarkibini almaştiriş qöşni elementlar bilan umumiy qatorni ham tozalab yuboradi
+        if tag.contains('-') && own(&sr, "\u{0}blk").is_none() {
+            sr.borrow_mut().push((String::from("\u{0}blk"), Value::Bool(true)));
+            doc.set_style(h, "display", "block");
+        }
+        if had {
+            // oldingi shadow tarkibi (xost matni allaqaçon almaştirilgan) — bolalarni uzamiz
+            for k in doc.kids(h) {
+                doc.detach(k);
+            }
+        }
         let has_text = doc.blocks.iter().any(|b| !b.hidden && doc.within(b.el, h as u16) && b.spans.iter().any(|sp| !sp.text.trim().is_empty()));
         if has_text {
             doc.set_content(h, &composed, true);
@@ -4921,6 +4942,8 @@ impl Engine {
                     "nodeType" => Value::Num(11.0),
                     "nodeName" => Value::str("#document-fragment"),
                     "getElementById" => Value::Native("shadow.byId", Box::new(obj.clone())),
+                    "appendChild" | "append" => Value::Native("shadow.append", Box::new(obj.clone())),
+                    "innerHTML" => own(o, "\u{0}html").unwrap_or(Value::str("")),
                     "adoptedStyleSheets" => Value::Arr(Rc::new(RefCell::new(Vec::new()))),
                     "activeElement" => Value::Null,
                     _ => self.get(&Value::Elem(h), key, doc)?,
@@ -8075,6 +8098,36 @@ impl Engine {
                 ])));
                 self.shadows.insert(h, sr.clone());
                 sr
+            }
+            "shadow.append" => {
+                let Value::Obj(o) = &this else { return Ok(Value::Undef) };
+                let h = own(o, "\u{0}shadow").map(|v| v.num() as usize).unwrap_or(0);
+                let mut html = own(o, "\u{0}html").map(|v| v.to_string()).unwrap_or_default();
+                for x in a.iter() {
+                    match x {
+                        Value::Elem(i) => html.push_str(&doc.html_of(*i, true)),
+                        Value::Obj(vo) => {
+                            let kind = vo.borrow().first().map(|(k, _)| k.clone()).unwrap_or_default();
+                            if kind == "__frag" {
+                                let kids = match obj_field(vo, "__kids") { Some(Value::Arr(k)) => k.borrow().clone(), _ => Vec::new() };
+                                for k in kids.iter() {
+                                    let mut binds = Vec::new();
+                                    html.push_str(&strip_zv(&self.obj_html(k, &mut binds, doc)));
+                                }
+                            } else {
+                                let mut binds = Vec::new();
+                                html.push_str(&strip_zv(&self.obj_html(x, &mut binds, doc)));
+                            }
+                        }
+                        v => html.push_str(&v.to_string().replace('&', "&amp;").replace('<', "&lt;")),
+                    }
+                }
+                // bog'lanmagan bo'sh (void) elementlar "<hr></hr>" bölib çiqadi — yopuvçi teg kerak emas
+                for t in ["hr", "br", "img", "input", "wbr", "source", "track", "col", "area", "embed", "meta", "link"] {
+                    html = html.replace(&format!("</{}>", t), "");
+                }
+                self.shadow_set(h, &html, doc)?;
+                arg(0)
             }
             "shadow.byId" => {
                 let Value::Obj(o) = &this else { return Ok(Value::Null) };

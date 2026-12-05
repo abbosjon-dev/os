@@ -11,7 +11,6 @@ use alloc::vec::Vec;
 mod avi;
 mod mkv;
 mod mp4;
-#[path = "vp8_stub.rs"]
 mod vp8;
 mod player;
 pub use player::Player;

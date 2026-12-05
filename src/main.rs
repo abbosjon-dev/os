@@ -823,7 +823,6 @@ fn self_tests() {
         Ok(n) => println!("  [ok] Web API: requestAnimationFrame, performance, XMLHttpRequest, MutationObserver, ResizeObserver, IntersectionObserver, getBoundingClientRect, WebSocket ({} sinov)", n),
         Err(e) => panic!("Web API tekşiruvi yiqildi: {}", e),
     }
-    #[cfg(any())] // VP8 dekoderi tayyor bölganda yoqiladi
     match video::self_test_player() {
         Ok(n) => println!("  [ok] Video: WebM/Matroska demultipleksor, VP8 dekoder (libvpx etaloni bilan bit-aniq), Vorbis audio, ijroçi va qidiriş ({} sinov)", n),
         Err(e) => panic!("Video tekşiruvi yiqildi: {}", e),

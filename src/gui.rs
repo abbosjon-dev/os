@@ -10083,7 +10083,7 @@ localStorage.setItem("tashrif", String(k));
 document.cookie = "til=uz; path=/";
 document.getElementById("xotira").textContent = "localStorage: bu sahifa " + k + "-marta oçildi · cookie: " + document.cookie;
 </script>"##,
-        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.43", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
+        "zamin://malumot.json" => r##"{"tizim": "Zamin OS", "versiya": "0.0.44", "til": "Rust", "imkoniyatlar": ["JavaScript", "CSS", "fetch", "Promise", "formalar"], "yadrolar": 4, "ochiq": true}"##,
         "zamin://forma" => r##"<title>Formalar va fetch()</title>
 <style>
 body { background: #0f1724; color: #dbe3ee; }
@@ -10957,13 +10957,14 @@ h2{border-bottom:1px solid #d2d2d7;padding-bottom:3px}
 #jami{font-weight:bold}
 .ok{color:#248a3d}.xato{color:#d70015}
 video{border-radius:10px}
+zamin-karta,zamin-hisob{display:block;min-width:220px}
 </style>
 <h1>Web komponentlar, shriftlar va video</h1>
 <p class="izoh">&lt;template&gt;, maxsus elementlar (customElements), Shadow DOM va &lt;slot&gt;, WOFF2 / OpenType-CFF shriftlar, &lt;video&gt; (WebM VP8 + Vorbis) — hammasi öz dvigatelimizda.</p>
 <p id="jami">…</p>
 <h2>Shriftlar</h2>
 <div class="qator">
-<div class="shrift"><div class="izoh">WOFF2 (Brotli) — Fraunces 600</div><div class="f1">Zamin OS — Ölçam Ğayrat</div></div>
+<div class="shrift"><div class="izoh">WOFF2 (Brotli) — Fraunces 600</div><div class="f1">Zamin OS — Brotli va WOFF2</div></div>
 <div class="shrift"><div class="izoh">OpenType CFF (.otf)</div><div class="f2">Kubik egri çiziqlar 0123</div></div>
 </div>
 <h2>Maxsus elementlar va Shadow DOM</h2>
@@ -12209,7 +12210,7 @@ fn web_video_paint(w: &mut Web, k: usize) {
     let Some(cv) = w.doc.canvases.get_mut(v.canvas) else { return };
     let (cw, ch) = (cv.w, cv.h);
     for p in cv.px.iter_mut() {
-        *p = 0x000000;
+        *p = 0xff000000;
     }
     if let Some((px, fw, fh)) = frame.filter(|f| f.1 > 0 && f.2 > 0 && f.0.len() >= f.1 * f.2) {
         // letterbox: nisbatni saqlab markazga
@@ -12220,13 +12221,13 @@ fn web_video_paint(w: &mut Web, k: usize) {
             let row = &px[sy * fw..sy * fw + fw];
             let dst = (oy + y) * cw + ox;
             for x in 0..dw.min(cw) {
-                cv.px[dst + x] = row[x * fw / dw.max(1)];
+                cv.px[dst + x] = row[x * fw / dw.max(1)] | 0xff000000;
             }
         }
     }
     let blend = |c: u32, o: u32, a: u32| -> u32 {
         let ch = |s: u32| ((((o >> s) & 255) * a + ((c >> s) & 255) * (255 - a)) / 255) << s;
-        ch(16) | ch(8) | ch(0)
+        0xff000000 | ch(16) | ch(8) | ch(0)
     };
     if v.state == 2 {
         cv.fill_text("Video formati qöllanmaydi", cw as f32 / 2.0, ch as f32 / 2.0, 14, 1, 2, 0xffffff, 255);
@@ -12248,7 +12249,7 @@ fn web_video_paint(w: &mut Web, k: usize) {
                 }
                 let i = py as usize * cw + px as usize;
                 let tri = x > -r / 3 - 2 && x < r / 2 && y.abs() * 3 < (r / 2 - x) * 2;
-                cv.px[i] = if tri { 0xffffff } else { blend(cv.px[i], 0x000000, 150) };
+                cv.px[i] = if tri { 0xffffffff } else { blend(cv.px[i], 0x000000, 150) };
             }
         }
     }
@@ -12273,7 +12274,7 @@ fn web_video_paint(w: &mut Web, k: usize) {
             }
             let on = if v.playing { dx < 3 || (6..9).contains(&dx) } else { dy.abs_diff(5) * 2 <= 10 - dx };
             if on {
-                cv.px[y * cw + x] = 0xffffff;
+                cv.px[y * cw + x] = 0xffffffff;
             }
         }
     }
@@ -12284,7 +12285,7 @@ fn web_video_paint(w: &mut Web, k: usize) {
         let frac = if v.dur_ms > 0 { (v.cur_ms.min(v.dur_ms) as usize * (bx1 - bx0)) / v.dur_ms as usize } else { 0 };
         for x in bx0..bx1 {
             for y in cyb - 2..cyb + 2 {
-                cv.px[y * cw + x] = if x - bx0 <= frac { 0xff9500 } else { 0x6a6a6a };
+                cv.px[y * cw + x] = if x - bx0 <= frac { 0xffff9500 } else { 0xff6a6a6a };
             }
         }
         let kx = bx0 + frac;
@@ -12292,7 +12293,7 @@ fn web_video_paint(w: &mut Web, k: usize) {
             for dx in 0..9usize {
                 let (x, y) = (kx + dx, cyb + dy);
                 if dx.abs_diff(4) * dx.abs_diff(4) + dy.abs_diff(4) * dy.abs_diff(4) <= 16 && x >= 4 && x - 4 < cw && y >= 4 && y - 4 < ch {
-                    cv.px[(y - 4) * cw + x - 4] = 0xffffff;
+                    cv.px[(y - 4) * cw + x - 4] = 0xffffffff;
                 }
             }
         }

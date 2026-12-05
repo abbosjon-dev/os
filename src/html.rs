@@ -1122,6 +1122,85 @@ impl Doc {
                 return;
             }
         }
+        // 3) Bloksiz böş element (masalan, tahlilda böş qolgan <x-y></x-y>): tarkib yangi qöşiladi
+        if !text.is_empty() && self.elems.get(el).is_some_and(|x| x.parent != DETACHED) && self.stash_of(el).is_none() {
+            let src = if html { String::from(text) } else { esc_text(text) };
+            let par = self.elems[el].parent;
+            // keyingi aka-uka element (yöq bölsa — ota elementning keyingisi va h.k.): uning birinçi
+            // bölagi oldiga joylaymiz
+            let present = |me: &Self, x: u16| me.blocks.iter().any(|b| me.within(b.el, x) || b.spans.iter().any(|sp| me.within(sp.el, x)));
+            let mut cur = e;
+            let mut anchor: Option<u16> = None;
+            for _ in 0..64 {
+                let Some(p) = self.elems.get(cur as usize).map(|x| x.parent) else { break };
+                if p == NO_EL || p == DETACHED {
+                    break;
+                }
+                let nx = (cur as usize + 1..self.elems.len()).filter(|&k| self.elems[k].parent == p).find(|&k| present(self, k as u16));
+                if let Some(k) = nx {
+                    anchor = Some(k as u16);
+                    break;
+                }
+                cur = p;
+            }
+            let mut at: Option<(usize, usize)> = None;
+            if let Some(x) = anchor {
+                'f: for (bi, b) in self.blocks.iter().enumerate() {
+                    if self.within(b.el, x) {
+                        at = Some((bi, 0));
+                        break;
+                    }
+                    for (k, sp) in b.spans.iter().enumerate() {
+                        if self.within(sp.el, x) {
+                            at = Some((bi, k));
+                            break 'f;
+                        }
+                    }
+                }
+            }
+            let mut d = parse_frag(&src, &self.rules);
+            let off = self.elems.len() as u16;
+            for x in d.elems.iter_mut() {
+                x.parent = if x.parent == NO_EL { e } else { x.parent + off };
+            }
+            let remap = |v: u16| if v == NO_EL { e } else { v + off };
+            for b in d.blocks.iter_mut() {
+                b.el = remap(b.el);
+                for sp in b.spans.iter_mut() {
+                    sp.el = remap(sp.el);
+                }
+            }
+            let inline_only = d.blocks.len() == 1 && d.blocks[0].kind == Kind::P && d.blocks[0].el == e;
+            self.adopt_canvases(&mut d);
+            self.elems.extend(d.elems);
+            let (bi, k) = at.unwrap_or((self.blocks.len(), 0));
+            // ota blokining davomi (satr içida): oldingi blok ota elementniki bölsa — uning oxiriga
+            let prev_is_parent = k == 0 && bi > 0 && self.blocks[bi - 1].el == par;
+            if inline_only && k > 0 {
+                let spans = core::mem::take(&mut d.blocks[0].spans);
+                self.blocks[bi].spans.splice(k..k, spans);
+            } else if inline_only && prev_is_parent {
+                let spans = core::mem::take(&mut d.blocks[0].spans);
+                self.blocks[bi - 1].spans.extend(spans);
+            } else {
+                if let Some(t) = bi.checked_sub(1).and_then(|k| self.blocks.get(k)).cloned() {
+                    for b in d.blocks.iter_mut() {
+                        if b.color.is_none() {
+                            b.color = t.color;
+                        }
+                        b.copy_pos(&t);
+                        b.flex = t.flex;
+                        b.fcol = t.fcol;
+                        b.fmode = t.fmode;
+                        b.fgap = t.fgap;
+                        b.fw = t.fw;
+                        b.fwpx = t.fwpx;
+                    }
+                }
+                let bi = bi.min(self.blocks.len());
+                self.blocks.splice(bi..bi, d.blocks);
+            }
+        }
     }
     /// JS: element.style.X = v — elementning blok/bölaklariga qöllanadi.
     pub fn set_style(&mut self, el: usize, prop: &str, val: &str) {
@@ -2684,7 +2763,7 @@ impl P {
         blk.src = alloc::format!("canvas:{}", ci);
         let mut cv = crate::canvas::Canvas::new(el, w as usize, h as usize);
         for p in cv.px.iter_mut() {
-            *p = 0x000000;
+            *p = 0xff000000;
         }
         self.doc.canvases.push(cv);
         self.doc.blocks.push(blk);

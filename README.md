@@ -221,12 +221,12 @@ Quyidagi jadval — hozirgi holat (har versiyada yangilanadi).
 
 | Soha | Qo'llanadi | Hali yo'q |
 |---|---|---|
-| **HTML** | Barcha HTML5 teglari (shu jumladan `dialog`, `ruby/rt/rp`, `bdo/bdi`, `output`, `hgroup`, `search`, `datalist`, `track/param`) va eskirganlari (`center`, `font`, `marquee`, `nobr`, `xmp/listing/plaintext`, `frameset/frame`, `acronym`, `strike`, `tt`, `dir`), maxsus elementlar (`<my-widget>`), ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar, `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1. **"Iflos" HTML**: HTML5 nazarda tutilgan yopilishlar (`<td>`, `<tr>`, `<li>`, `<dt>/<dd>`, `<p>`, sarlavhalar, `<a>`), noto'g'ri ichma-ichlik, matndagi `<`, atribut ichidagi `>`, katta harfli teglar, qo'shtirnoqsiz atributlar, nuqta-vergulsiz `&amp`, BOM | `<video>` ijrosi (faqat poster), `<template>` mazmuni, shadow DOM, `marquee` harakati |
-| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, **`:is()`, `:where()`**, **`:checked`, `:disabled/:enabled`, `:required/:optional`, `:read-only`**, `:hover`, **`:has()`**, **`:focus`, `:focus-visible`, `:focus-within`**, `::before/::after`, `@media`, `@import`, `@supports`, `@layer`, `@container` (shartlari bilan), `@scope`, `@property`, `@counter-style`, `@font-face`, `@keyframes`, **`:active`, `:target`, `:empty`, `*-of-type`, `::first-letter`, `::marker`, `::placeholder`** | `@layer` tartibi (qatlamlar oddiy tartibda qo'llanadi), `::first-line` |
-| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/sticky), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, `transform`, `transition`, `animation` + `@keyframes`, `flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, **`filter`** (grayscale/sepia/invert/brightness/contrast/saturate/hue-rotate/opacity/drop-shadow, rasmlarga ham), **`border-left/right/top/bottom`**, **`outline`**, **`font-family`** (monospace), **`font-variant: small-caps`**, **`text-indent`**, **`order`**, **`align-self`**, **`justify-content: space-around/evenly`**, **`repeat(auto-fill, minmax())`**, **`clip-path: circle()/inset(round)`**, **`padding`/`margin` 2–4 qiymatli**, **`background-image: url()`** (size/position/repeat), **`border-style: dashed/dotted`**, **`counter()`**, **`grid-column: span`**, **`filter: blur()`**, **`@font-face`** (TTF, WOFF), **`backdrop-filter`**, **`mix-blend-mode`**, **matn burilishi, `skew`, `rotateX/Y`**, **`columns`**, **`grid-row` span**, **`hwb/lab/lch/oklch/color-mix`**, **`min/max/clamp`**, **`radial/conic`** gradientlar, **`text-decoration`** uslublari, **`outline-offset`**, **`background-clip: text`**, **`line-clamp`**, `pointer-events` | WOFF2 va CFF (OTF) shriftlar, haqiqiy 3D perspektiva |
-| **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await` | generatorlar (`function*`, `yield`), `Symbol`/iteratorlar protokoli, yorliqli `break`, `Proxy`, `BigInt`, modullar (`import/export`) |
-| **JS kutubxonasi** | `Array` (map/filter/reduce/sort/find/…/`Array.from`), `String` (jumladan `match/matchAll/replace/split` RegExp bilan, `at`, `padStart`), **`RegExp`** (o'z dvigatelimiz), **`Map/Set`**, `Math`, `Date`, `JSON`, `Promise` (`then`, `async/await`), `URLSearchParams`, `encodeURIComponent` | `Intl`, `WeakRef`, typed arrays, `structuredClone` |
-| **DOM va Web API** | `getElementById/querySelector(All)`, `textContent/innerHTML/innerText` (jadval qismlari ham), `style.*`, `classList`, `createElement/appendChild`, `onclick/addEventListener`, `setTimeout/setInterval`, `fetch` (GET/POST), `localStorage`, `console`, `alert`, `<canvas>` 2D | `XMLHttpRequest`, `requestAnimationFrame`, klaviatura hodisalari (`keydown`), `removeChild`, `dataset`, WebSocket |
+| **HTML** | Barcha HTML5 teglari (shu jumladan `dialog`, `ruby/rt/rp`, `bdo/bdi`, `output`, `hgroup`, `search`, `datalist`, `track/param`) va eskirganlari (`center`, `font`, `marquee`, `nobr`, `xmp/listing/plaintext`, `frameset/frame`, `acronym`, `strike`, `tt`, `dir`), maxsus elementlar (**`customElements.define`**, hayot sikli qayta chaqiruvlari), **`<template>`**, **shadow DOM va `<slot>`** (uslub izolyatsiyasi), **`<video>`** (o'z VP8 dekoderimiz, boshqaruv paneli, Vorbis ovoz), ro'yxatlar, jadvallar (`colspan/rowspan`, `thead/tbody`), formalar, `details`, `img/picture/srcset`, `data:` URI, ichki `<svg>`, `<canvas>` 2D, `<audio>`, `iframe`, `<base>`, `meta refresh`, UTF-8 / windows-1251 / latin-1. **"Iflos" HTML**: HTML5 nazarda tutilgan yopilishlar (`<td>`, `<tr>`, `<li>`, `<dt>/<dd>`, `<p>`, sarlavhalar, `<a>`), noto'g'ri ichma-ichlik, matndagi `<`, atribut ichidagi `>`, katta harfli teglar, qo'shtirnoqsiz atributlar, nuqta-vergulsiz `&amp`, BOM | — (`<video>` ijrosi — **WebM VP8 + Vorbis**, AVI MJPEG; `<template>`, custom elements, shadow DOM, `<slot>`, `marquee` harakati endi qo'llanadi) |
+| **CSS tanlagichlar** | teg, `.klass`, `#id`, avlod, `>` `+` `~`, `[atribut]`, `:nth-child`, `:not()`, **`:is()`, `:where()`**, **`:checked`, `:disabled/:enabled`, `:required/:optional`, `:read-only`**, `:hover`, **`:has()`**, **`:focus`, `:focus-visible`, `:focus-within`**, `::before/::after`, `@media`, `@import`, `@supports`, `@layer`, `@container` (shartlari bilan), `@scope`, `@property`, `@counter-style`, `@font-face`, `@keyframes`, **`:active`, `:target`, `:empty`, `*-of-type`, `::first-letter`, `::marker`, `::placeholder`** | — (`@layer` tartibi va `::first-line` 0.0.44 da qo'shildi) |
+| **CSS xossalar** | rang (`rgba`, `hsl`, `#rgba`), fon, `linear-gradient`, `box-shadow`, `border-radius`, quti modeli, `box-sizing`, `display` (block/inline/inline-block/flex/grid/none), `position` (relative/absolute/fixed/sticky), `float/clear`, `z-index`, `overflow`, `opacity`, `white-space`, `text-overflow`, `text-align`, `direction`, `line-height`, `letter-spacing`, `text-transform`, `var(--x)`, `calc()`, `px/em/rem/%/vw/vh`, `border-collapse`, `border-spacing`, `transform`, `transition`, `animation` + `@keyframes`, `flex-wrap`, `flex-flow`, `align-items`, `aspect-ratio`, `object-fit`, `text-shadow`, **`filter`** (grayscale/sepia/invert/brightness/contrast/saturate/hue-rotate/opacity/drop-shadow, rasmlarga ham), **`border-left/right/top/bottom`**, **`outline`**, **`font-family`** (monospace), **`font-variant: small-caps`**, **`text-indent`**, **`order`**, **`align-self`**, **`justify-content: space-around/evenly`**, **`repeat(auto-fill, minmax())`**, **`clip-path: circle()/inset(round)`**, **`padding`/`margin` 2–4 qiymatli**, **`background-image: url()`** (size/position/repeat), **`border-style: dashed/dotted`**, **`counter()`**, **`grid-column: span`**, **`filter: blur()`**, **`@font-face`** (TTF, WOFF, **WOFF2**, **OpenType CFF**), **`backdrop-filter`**, **`mix-blend-mode`**, **matn burilishi, `skew`, `rotateX/Y`**, **`columns`**, **`grid-row` span**, **`hwb/lab/lch/oklch/color-mix`**, **`min/max/clamp`**, **`radial/conic`** gradientlar, **`text-decoration`** uslublari, **`outline-offset`**, **`background-clip: text`**, **`line-clamp`**, `pointer-events` | — (WOFF2, CFF va `perspective` 0.0.44 da qo'shildi) |
+| **JS tili** | `let/const/var`, funksiyalar (oddiy, strelkali, `async`), yopilmalar, `class` (`extends`, `super`, `static`, `get/set`, `#xususiy`), destrukturlash, standart va `...rest` parametrlar, spread (massiv, chaqiruv, obyekt), hisoblangan kalitlar, `switch`, `try/catch/finally`, shablon satrlar, `?.`, `??`, `??=`, `instanceof`, `typeof`, `await`, **generatorlar** (`function*`, `yield*`, async generatorlar, `for await`), **`Symbol`** va iterator protokoli, yorliqli `break/continue`, **`Proxy`/`Reflect`**, **`BigInt`**, **modullar** (`import/export`, `<script type=module>`, dinamik `import()`) | — |
+| **JS kutubxonasi** | `Array` (map/filter/reduce/sort/find/…/`Array.from`), `String` (jumladan `match/matchAll/replace/split` RegExp bilan, `at`, `padStart`), **`RegExp`** (o'z dvigatelimiz), **`Map/Set`**, `Math`, `Date`, `JSON`, `Promise` (`then`, `async/await`), `URLSearchParams`, `encodeURIComponent`, **`Intl`** (NumberFormat, DateTimeFormat, Collator), **`WeakRef`**, **`ArrayBuffer`/typed arrays/`DataView`**, **`TextEncoder/Decoder`**, `atob/btoa`, **`structuredClone`** | — |
+| **DOM va Web API** | `getElementById/querySelector(All)`, `textContent/innerHTML/innerText` (jadval qismlari ham), `style.*`, `classList`, `createElement/appendChild`, `onclick/addEventListener`, `setTimeout/setInterval`, `fetch` (GET/POST), `localStorage`, `console`, `alert`, `<canvas>` 2D, DOM daraxti (`removeChild`, `insertBefore`, `cloneNode`, `dataset`, `closest/matches`), hodisalar (`keydown`, `input`, sichqoncha, bubbling/capture, `CustomEvent`), **`XMLHttpRequest`**, **`requestAnimationFrame`**, `performance.now`, **WebSocket**, `Mutation/Resize/IntersectionObserver`, `customElements`, `attachShadow`, `HTMLMediaElement` (`play/pause/currentTime`, hodisalar) | — |
 
 Sinov sahifasi **`zamin://js2`** — har bir yangi JS imkoniyati bajariladi va natija kutilgan
 qiymat bilan solishtiriladi (14/14). Shu sahifani yozishda ikkita brauzer xatosi topilib tuzatildi:
@@ -235,6 +235,28 @@ qiymat bilan solishtiriladi (14/14). Shu sahifani yozishda ikkita brauzer xatosi
 `border-collapse: collapse` e'tiborsiz qolardi (kataklar orasida bo'shliq).
 
 ![JS ES6+ sinovi: zamin://js2](docs/web-js2.png)
+
+### Brauzer: veb komponentlar, WOFF2 / CFF shriftlar va `<video>` (`zamin://web7`)
+
+| Komponentlar, shriftlar | `<video>` ijrosi (WebM VP8 + Vorbis) |
+|---|---|
+| ![Veb komponentlar va shriftlar](docs/web-web7.png) | ![Video ijrosi](docs/web-web7-video.png) |
+
+Veb dvigatelining oxirgi bo'shliqlari to'ldirildi (0.0.44):
+- **Veb komponentlar**: `<template>` (`content`, `cloneNode`, `importNode`), `customElements.define/get/whenDefined/upgrade`
+  (`connectedCallback`, `attributeChangedCallback` + `observedAttributes`), `attachShadow` — shadow ildizidagi
+  `<style>` faqat ichkarida amal qiladi, `<slot>` va `slot="nom"` taqsimlanadi; `<marquee>` harakatlanadi.
+- **Shriftlar**: o'z **Brotli** dekompressorimiz (RFC 7932, statik lug'at, 121 transformatsiya — rasmiy
+  sinov vektorlari bilan tekshirilgan), **WOFF2** (glyf/loca va hmtx transformatsiyalarini tiklash) va
+  **OpenType CFF** (Type 2 charstring, subrutinlar, CID shriftlar, kubik egri chiziqlar).
+- **Video**: Matroska/WebM demultipleksori (EBML, SimpleBlock/BlockGroup, Xiph/EBML lacing), noldan
+  yozilgan **VP8 dekoderi** (RFC 6386: bool-dekoder, intra/inter bashorat, harakat vektorlari, DCT/WHT,
+  sikl filtri) — libvpx etaloni bilan **bit-aniq**; Vorbis audio yo'li ovoz bilan sinxron ijro etiladi.
+  `<video controls autoplay loop muted poster>`, `<source type>` tanlovi, boshqaruv paneli (ijro/pauza,
+  jarayon chizig'i bosib qidirish, vaqt), JS: `play()` (Promise), `pause()`, `currentTime`, `duration`,
+  `paused`, `ended`, `volume`, `videoWidth/Height`, `canPlayType`; hodisalar `loadedmetadata`, `play`,
+  `pause`, `timeupdate`, `seeked`, `ended`. Qo'llanmagan format — poster va izoh.
+- Yuklanishda self-testlar: `[ok] Veb komponentlar`, `[ok] Shrift formatlari`, `[ok] Video`.
 
 ### Brauzer: CSS3 — transform, animation, transition, flex-wrap (`zamin://css3`)
 
@@ -2118,7 +2140,7 @@ API kalit / apiKeyHelper / boşqa BASE_URL → rad etiladi, 3 ketma-ket tekşiru
 
 ## Versiyalaş
 
-Joriy versiya: **0.0.43**. Versiya har bir özgarişda emas, faqat işlaydigan
+Joriy versiya: **0.0.44**. Versiya har bir özgarişda emas, faqat işlaydigan
 bosqiç (etap) yakunlanganda kötariladi.
 - 0.0.2 — toʻliq grafik muhit (kiriş, oynada haqiqiy EL0 terminal, ilovalar)
   va backend mustahkamlaş (KASLR, FAT yoziş, X.509 tahlili).
@@ -2289,5 +2311,12 @@ bosqiç (etap) yakunlanganda kötariladi.
   `backdrop-filter`, `mix-blend-mode`, `skew`/3D, gradient matn, **`@font-face`** (o'z TTF/WOFF
   rasterizatori), at-qoidalar (`@supports`, `@container`, `@scope`, `@property`, `@counter-style`,
   `@import`); `zamin://css6` sahifasi, 71 holatli `[ok] CSS yakuniy` self-testi.
+- 0.0.44 — **Veb to'liq (HTML + CSS + JS)**: CSS qoldiqlari (`::first-line`, `@layer` tartibi, `perspective`);
+  JS tili — generatorlar va async generatorlar, `Symbol`/iteratorlar, yorliqli `break`, `BigInt`, `Proxy/Reflect`,
+  modullar (`import/export`, dinamik `import()`); kutubxona — typed arrays, `DataView`, `TextEncoder`, `Intl`,
+  `WeakRef`, `structuredClone`; DOM daraxti va hodisalar (klaviatura, sichqoncha, bubbling, `CustomEvent`);
+  Web API — `requestAnimationFrame`, `XMLHttpRequest`, WebSocket, Observerlar; veb komponentlar (`<template>`,
+  custom elements, shadow DOM, `<slot>`); WOFF2 (o'z Brotli) va CFF shriftlar; `<video>` — o'z VP8 dekoderi,
+  WebM demultipleksori, Vorbis ovoz, boshqaruv paneli; `zamin://web7` sahifasi.
 
 Versiya `Cargo.toml` da saqlanadi va yadro işga tuşganda ekranga çiqadi.
