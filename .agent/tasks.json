@@ -731,7 +731,7 @@
       "batch": 18,
       "title": "JS tili 3: BigInt (ixtiyoriy aniqlik, 123n, arifmetika, taqqoslaş), Proxy/Reflect, Object.defineProperty get/set, WeakRef, structuredClone",
       "detail": "self-test.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T97",

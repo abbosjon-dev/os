@@ -59,6 +59,23 @@ pub fn self_test_js() -> Result<usize, String> {
         ("const it = { [Symbol.iterator]() { let i = 0; return { next: () => i < 3 ? {value: i++, done: false} : {value: undefined, done: true} }; } }; [...it].join('') + Array.from(it).length", "0123"),
         ("class Oraliq { constructor(a, b) { this.a = a; this.b = b; } *[Symbol.iterator]() { for (let i = this.a; i <= this.b; i++) yield i; } } let s = 0; for (const x of new Oraliq(1, 4)) s += x; s + ':' + [...new Oraliq(5, 7)]", "10:5,6,7"),
         ("const [a, b, ...c] = new Set([1, 2, 3, 4]); a + b + c.length", "5"),
+        // BigInt
+        ("const a = 2n ** 64n; a + '' + typeof a", "18446744073709551616bigint"),
+        ("(123456789012345678901234567890n * 3n).toString() + ':' + (10n / 3n) + ':' + (-7n % 2n)", "370370367037037036703703703670:3:-1"),
+        ("BigInt(2 ** 53) + 1n === 9007199254740993n ? 'aniq' : 'yöq'", "aniq"),
+        ("(0xffn).toString(2) + ':' + (1n << 70n) + ':' + BigInt('12345678901234567890') % 97n", "11111111:1180591620717411303424:3"),
+        ("let x; try { 1n + 1; } catch (e) { x = 'xato'; } x + (5n > 3) + (2n == 2) + BigInt.asIntN(8, 255n) + BigInt.asUintN(8, -1n)", "xatotruetrue-1255"),
+        // Proxy / Reflect / defineProperty / delete
+        ("const p = new Proxy({a: 1}, { get: (t, k) => k in t ? t[k] : 'yöq:' + k }); p.a + p.b", "1yöq:b"),
+        ("const log = []; const p = new Proxy({}, { set(t, k, v) { log.push(k + '=' + v); t[k] = v * 2; return true; } }); p.x = 5; log.join() + p.x", "x=510"),
+        ("const p = new Proxy({a: 1, b: 2}, { has: (t, k) => k !== 'b', ownKeys: () => ['a', 'z'], deleteProperty(t, k) { return k == 'a'; } }); ('a' in p) + ':' + ('b' in p) + ':' + Object.keys(p).join('') + ':' + (delete p.a)", "true:false:az:true"),
+        ("const o = {x: 1, y: 2}; delete o.x; Object.keys(o).join() + Reflect.has(o, 'y') + Reflect.get(o, 'y') + Reflect.ownKeys({q: 1, r: 2}).length", "ytrue22"),
+        ("const o = {}; Object.defineProperty(o, 'k', { get() { return 42; } }); Object.defineProperty(o, 'v', { value: 7 }); o.k + o.v + Object.getOwnPropertyDescriptor(o, 'v').value", "56"),
+        ("let t = 0; const o = {}; Object.defineProperty(o, 'w', { set(x) { t = x * 3; } }); o.w = 4; t + Reflect.apply(Math.max, null, [1, 9, 3])", "21"),
+        ("class A { get g() { return 1; } } ('g' in new A()) + ':' + ('x' in {x: undefined})", "true:true"),
+        // WeakRef / structuredClone
+        ("const o = {n: 3}; const w = new WeakRef(o); w.deref().n + (typeof new FinalizationRegistry(() => 0).register)", "3function"),
+        ("const a = {x: [1, {y: 2}], m: new Map([['k', 5]]), d: new Date(1000)}; a.self = a; const b = structuredClone(a); b.x[1].y = 9; '' + a.x[1].y + b.x[1].y + (b.self === b) + (b.self !== a) + b.m.get('k') + b.d.getTime()", "29truetrue51000"),
         // generatorlar
         ("function* g() { yield 1; yield 2; return 3; } const it = g(); const a = it.next(); const b = it.next(); const c = it.next(); const d = it.next(); '' + a.value + a.done + b.value + c.value + c.done + d.value + d.done", "1false23trueundefinedtrue"),
         ("function* fib() { let [a, b] = [0, 1]; while (true) { yield a; [a, b] = [b, a + b]; } } const r = []; for (const x of fib()) { if (x > 50) break; r.push(x); } r.join(',')", "0,1,1,2,3,5,8,13,21,34"),

@@ -20,6 +20,7 @@ use core::cell::RefCell;
 #[derive(Clone, PartialEq, Debug)]
 enum Tok {
     Num(f64),
+    Big(String), // 123n
     Str(String),
     Tmpl(String),
     Re(String, String), // /naqş/bayroqlar
@@ -28,8 +29,8 @@ enum Tok {
     Eof,
 }
 
-const PUNCT: [&str; 51] = [
-    "??=", "||=", "&&=", "===", "!==", "**=", "...", "**", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "+=", "-=", "*=", "/=", "%=",
+const PUNCT: [&str; 60] = [
+    ">>>=", ">>>", "<<=", ">>=", "<<", ">>", "&=", "|=", "^=", "??=", "||=", "&&=", "===", "!==", "**=", "...", "**", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "+=", "-=", "*=", "/=", "%=",
     "?.", "{", "}", "(", ")", "[", "]", ";", ",", ".", "<", ">", "+", "-", "*", "/", "%", "=", "!", "?", ":", "&", "|", "^",
     "~", "<<", ">>", "@",
 ];
@@ -38,7 +39,7 @@ const PUNCT: [&str; 51] = [
 fn regex_allowed(prev: Option<&Tok>) -> bool {
     match prev {
         None => true,
-        Some(Tok::Num(_) | Tok::Str(_) | Tok::Tmpl(_) | Tok::Re(..) | Tok::Eof) => false,
+        Some(Tok::Num(_) | Tok::Big(_) | Tok::Str(_) | Tok::Tmpl(_) | Tok::Re(..) | Tok::Eof) => false,
         Some(Tok::Id(k)) => matches!(k.as_str(), "return" | "typeof" | "case" | "in" | "of" | "new" | "delete" | "void" | "throw" | "else" | "do" | "instanceof" | "await" | "yield"),
         Some(Tok::P(p)) => !matches!(*p, ")" | "]" | "}" | "++" | "--"),
     }
@@ -114,6 +115,11 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                     i += 1;
                 }
                 let h: String = b[h0..i].iter().collect();
+                if i < b.len() && b[i] == 'n' {
+                    i += 1;
+                    out.push(Tok::Big(format!("0x{}", h)));
+                    continue;
+                }
                 out.push(Tok::Num(u64::from_str_radix(&h, 16).unwrap_or(0) as f64));
                 continue;
             }
@@ -137,6 +143,11 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 if neg {
                     e = -e;
                 }
+            }
+            if i < b.len() && b[i] == 'n' && e == 0 && !frac.contains('.') {
+                i += 1;
+                out.push(Tok::Big(frac));
+                continue;
             }
             if frac.ends_with('.') {
                 frac.pop();
@@ -257,6 +268,7 @@ const OBJ_COMPUTED: &str = "\u{0}[]";
 #[derive(Clone)]
 enum Expr {
     Num(f64),
+    Big(Rc<crate::bigint::Big>),
     Str(Rc<str>),
     Tmpl(Vec<TPart>),
     Bool(bool),
@@ -337,6 +349,23 @@ const K_MAP: &str = "\u{0}map";
 const K_SET: &str = "\u{0}set";
 const K_MK: &str = "\u{0}mk";
 const K_MV: &str = "\u{0}mv";
+const K_PTGT: &str = "\u{0}ptgt"; // Proxy nişoni
+const K_PHND: &str = "\u{0}phnd"; // Proxy işlovçisi
+const K_WREF: &str = "\u{0}wref";
+
+/// Proxy bölsa: (nişon, işlovçi).
+fn proxy_parts(v: &Value) -> Option<(Value, Value)> {
+    let Value::Obj(o) = v else { return None };
+    Some((own(o, K_PTGT)?, own(o, K_PHND)?))
+}
+
+/// Xossa kaliti (satr) → JS qiymati (belgi kalitlari Symbol ga qaytadi).
+fn key_val(k: &str) -> Value {
+    if let Some(r) = k.strip_prefix("\u{0}@") {
+        return Value::Sym(Rc::new((String::from(k), if r.starts_with('#') { String::new() } else { format!("Symbol.{}", r) })));
+    }
+    Value::str(k)
+}
 
 /// Taniqli belgilar (Symbol.iterator …) obyekt kalitlari.
 const SYM_ITER: &str = "\u{0}@iterator";
@@ -1010,7 +1039,7 @@ impl Parser {
             return self.arrow();
         }
         let lhs = self.cond()?;
-        for op in ["=", "+=", "-=", "*=", "/=", "%=", "**=", "??=", "||=", "&&="] {
+        for op in ["=", "+=", "-=", "*=", "/=", "%=", "**=", "??=", "||=", "&&=", "<<=", ">>=", ">>>=", "&=", "|=", "^="] {
             if self.is(op) {
                 self.i += 1;
                 let rhs = self.assign()?;
@@ -1031,7 +1060,7 @@ impl Parser {
         Ok(c)
     }
     fn bin(&mut self, lvl: usize) -> PR<Expr> {
-        const LV: [&[&str]; 10] = [
+        const LV: [&[&str]; 11] = [
             &["??"],
             &["||"],
             &["&&"],
@@ -1040,6 +1069,7 @@ impl Parser {
             &["&"],
             &["===", "!==", "==", "!="],
             &["<", ">", "<=", ">=", "instanceof", "in"],
+            &["<<", ">>", ">>>"],
             &["+", "-"],
             &["*", "/", "%"],
         ];
@@ -1098,7 +1128,7 @@ impl Parser {
                 "void" | "delete" => {
                     self.i += 1;
                     let e = self.unary()?;
-                    return Ok(if k == "void" { Expr::Un("void", Box::new(e)) } else { e });
+                    return Ok(Expr::Un(if k == "void" { "void" } else { "delete" }, Box::new(e)));
                 }
                 _ => {}
             }
@@ -1160,6 +1190,7 @@ impl Parser {
     fn primary(&mut self) -> PR<Expr> {
         match self.next() {
             Tok::Num(n) => Ok(Expr::Num(n)),
+            Tok::Big(t) => Ok(Expr::Big(Rc::new(crate::bigint::Big::parse(&t).ok_or("BigInt literal")?))),
             Tok::Str(s) => Ok(Expr::Str(Rc::from(s.as_str()))),
             Tok::Tmpl(raw) => Ok(Expr::Tmpl(parse_tmpl(&raw)?)),
             Tok::Re(p, f) => {
@@ -1366,6 +1397,7 @@ pub enum Value {
     Promise(Rc<RefCell<Prom>>),
     Gen(Rc<GenSt>),
     Sym(Rc<(String, String)>), // (obyekt kaliti, tavsif)
+    Big(Rc<crate::bigint::Big>),
 }
 
 /// Generator holati: korutina, kirish / çiqiş qiymatlari.
@@ -1463,6 +1495,7 @@ impl Value {
             Value::Bool(b) => *b,
             Value::Num(n) => *n != 0.0 && !n.is_nan(),
             Value::Str(s) => !s.is_empty(),
+            Value::Big(b) => !b.is_zero(),
             _ => true,
         }
     }
@@ -1476,6 +1509,7 @@ impl Value {
                 if t.is_empty() { 0.0 } else { parse_num(t).unwrap_or(f64::NAN) }
             }
             Value::Date(d) => *d,
+            Value::Big(b) => b.to_f64(),
             Value::Arr(a) if a.borrow().len() == 1 => a.borrow()[0].num(),
             Value::Arr(a) if a.borrow().is_empty() => 0.0,
             _ => f64::NAN,
@@ -1500,6 +1534,7 @@ impl Value {
             Value::Date(d) => date_str(*d, 0),
             Value::Promise(_) => String::from("[object Promise]"),
             Value::Gen(_) => String::from("[object Generator]"),
+            Value::Big(b) => b.to_string_radix(10),
             Value::Sym(s) => format!("Symbol({})", s.1),
         }
     }
@@ -1513,6 +1548,7 @@ impl Value {
             Value::Func(..) | Value::Native(..) => "function",
             Value::Obj(_) if is_class(self) => "function",
             Value::Sym(_) => "symbol",
+            Value::Big(_) => "bigint",
             _ => "object",
         }
     }
@@ -1525,6 +1561,7 @@ fn json(v: &Value, depth: usize) -> String {
     match v {
         Value::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")),
         Value::Num(n) if n.is_finite() => num_str(*n),
+        Value::Big(b) => b.to_string_radix(10),
         Value::Num(_) | Value::Null | Value::Undef => String::from("null"),
         Value::Bool(_) => v.to_string(),
         Value::Arr(a) => format!("[{}]", a.borrow().iter().map(|x| json(x, depth + 1)).collect::<Vec<_>>().join(",")),
@@ -1619,12 +1656,12 @@ const MAX_STEPS: u32 = 3_000_000;
 impl Engine {
     pub fn new() -> Engine {
         let g = new_env(None);
-        for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol"] {
+        for h in ["document", "console", "Math", "window", "JSON", "Object", "Array", "Date", "Number", "String", "navigator", "location", "localStorage", "sessionStorage", "Symbol", "BigInt", "Reflect"] {
             g.borrow_mut().vars.push((String::from(h), Value::Host(h)));
         }
         g.borrow_mut().vars.push((String::from("Promise"), Value::Host("Promise")));
         g.borrow_mut().vars.push((String::from("URLSearchParams"), Value::Host("URLSearchParams")));
-        for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm"] {
+        for f in ["fetch", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "__sl", "alert", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "parseInt", "parseFloat", "isNaN", "isFinite", "prompt", "confirm", "structuredClone"] {
             g.borrow_mut().vars.push((String::from(f), Value::Native(f, Box::new(Value::Undef))));
         }
         Engine {
@@ -2528,6 +2565,12 @@ impl Engine {
                     "Object" => Value::Obj(Rc::new(RefCell::new(Vec::new()))),
                     "Date" => Value::str(&date_str(self.now_unix_ms(), 0)),
                     "Symbol" => new_sym(&if args.is_empty() { String::new() } else { a0.to_string() }),
+                    "BigInt" => match &a0 {
+                        Value::Big(_) => a0.clone(),
+                        Value::Num(n) => Value::Big(Rc::new(crate::bigint::Big::from_f64(*n).ok_or_else(|| err("RangeError: butun son emas"))?)),
+                        Value::Bool(b) => Value::Big(Rc::new(crate::bigint::Big::from_i64(*b as i64))),
+                        v => Value::Big(Rc::new(crate::bigint::Big::parse(&v.to_string()).ok_or_else(|| err("SyntaxError: BigInt ga aylanmaydi"))?)),
+                    },
                     _ => return Err(err(&format!("{} — funksiya emas", h))),
                 })
             }
@@ -2535,10 +2578,30 @@ impl Engine {
         }
     }
 
-    fn get(&mut self, obj: &Value, key: &str, doc: &Doc) -> R {
+    fn get(&mut self, obj: &Value, key: &str, doc: &mut Doc) -> R {
         let nat = |n: &'static str, v: &Value| Value::Native(n, Box::new(v.clone()));
+        if let Some((t, h)) = proxy_parts(obj) {
+            let trap = self.get(&h, "get", doc)?;
+            if matches!(trap, Value::Undef) {
+                return self.get(&t, key, doc);
+            }
+            return self.call(&trap, alloc::vec![t, key_val(key), obj.clone()], h, doc);
+        }
         match (obj, key) {
             (Value::Gen(_), "next") => return Ok(nat("gen.next", obj)),
+            (Value::Host("Reflect"), k) => {
+                return Ok(match k {
+                    "get" => nat("refl.get", obj),
+                    "set" => nat("refl.set", obj),
+                    "has" => nat("refl.has", obj),
+                    "ownKeys" => nat("refl.ownKeys", obj),
+                    "deleteProperty" => nat("refl.delete", obj),
+                    "defineProperty" => nat("obj.defineProperty", obj),
+                    "getPrototypeOf" => nat("obj.getPrototypeOf", obj),
+                    "apply" => nat("refl.apply", obj),
+                    _ => Value::Undef,
+                })
+            }
             (Value::Gen(_), "return") => return Ok(nat("gen.return", obj)),
             (Value::Gen(_), "throw") => return Ok(nat("gen.throw", obj)),
             (Value::Gen(_), SYM_ITER | SYM_AITER) => return Ok(nat("gen.self", obj)),
@@ -2547,6 +2610,11 @@ impl Engine {
             (Value::Sym(s), "description") => return Ok(Value::str(&s.1)),
             (Value::Sym(_), "toString") => return Ok(nat("any.toString", obj)),
             (Value::Sym(_), _) => return Ok(Value::Undef),
+            (Value::Big(_), "toString" | "toLocaleString") => return Ok(nat("big.toString", obj)),
+            (Value::Big(_), "valueOf") => return Ok(nat("gen.self", obj)),
+            (Value::Big(_), _) => return Ok(Value::Undef),
+            (Value::Host("BigInt"), "asIntN") => return Ok(nat("big.asIntN", obj)),
+            (Value::Host("BigInt"), "asUintN") => return Ok(nat("big.asUintN", obj)),
             (Value::Host("Symbol"), "for") => return Ok(nat("sym.for", obj)),
             (Value::Host("Symbol"), "keyFor") => return Ok(nat("sym.keyFor", obj)),
             (Value::Host("Symbol"), k) => return Ok(Value::Sym(Rc::new((format!("\u{0}@{}", k), format!("Symbol.{}", k))))),
@@ -2701,6 +2769,13 @@ impl Engine {
                 ("Promise", "reject") => Value::Native("Promise.reject", Box::new(Value::Undef)),
                 ("Promise", "all") => Value::Native("Promise.all", Box::new(Value::Undef)),
                 ("Object", "keys") => Value::Native("obj.keys", Box::new(Value::Undef)),
+                ("Object", "defineProperty") => Value::Native("obj.defineProperty", Box::new(Value::Undef)),
+                ("Object", "defineProperties") => Value::Native("obj.defineProperties", Box::new(Value::Undef)),
+                ("Object", "getOwnPropertyDescriptor") => Value::Native("obj.getOwnPropertyDescriptor", Box::new(Value::Undef)),
+                ("Object", "getPrototypeOf") => Value::Native("obj.getPrototypeOf", Box::new(Value::Undef)),
+                ("Object", "freeze") => Value::Native("obj.freeze", Box::new(Value::Undef)),
+                ("Object", "seal") => Value::Native("obj.seal", Box::new(Value::Undef)),
+                ("Object", "isFrozen") => Value::Native("obj.isFrozen", Box::new(Value::Undef)),
                 ("Object", "values") => Value::Native("obj.values", Box::new(Value::Undef)),
                 ("Object", "entries") => Value::Native("obj.entries", Box::new(Value::Undef)),
                 ("Array", "isArray") => Value::Native("arr.isArray", Box::new(Value::Undef)),
@@ -2858,6 +2933,7 @@ impl Engine {
         self.step()?;
         Ok(match e {
             Expr::Num(n) => Value::Num(*n),
+            Expr::Big(b) => Value::Big(b.clone()),
             Expr::Str(s) => Value::Str(s.clone()),
             Expr::Bool(b) => Value::Bool(*b),
             Expr::Null => Value::Null,
@@ -2915,7 +2991,10 @@ impl Engine {
                 }
                 let l = self.eval(a, env, doc)?;
                 let r = self.eval(b, env, doc)?;
-                binop(op, &l, &r)
+                if op == "in" && matches!(r, Value::Obj(_)) {
+                    return Ok(Value::Bool(self.has_key(&r, &key_of(&l), doc)?));
+                }
+                binop_r(op, &l, &r)?
         })
     }
 
@@ -3065,6 +3144,17 @@ impl Engine {
 
     #[inline(never)]
     fn eval_un(&mut self, op: &str, x: &Expr, env: &Env, doc: &mut Doc) -> R {
+        if op == "delete" {
+            let (ov, k) = match x {
+                Expr::Mem(o, k) => (self.eval(o, env, doc)?, k.clone()),
+                Expr::Idx(o, k) => {
+                    let ov = self.eval(o, env, doc)?;
+                    (ov, key_of(&self.eval(k, env, doc)?))
+                }
+                _ => return Ok(Value::Bool(true)),
+            };
+            return self.delete_key(&ov, &k, doc);
+        }
         Ok({
                 if op == "typeof" {
                     if let Expr::Id(n) = x {
@@ -3074,7 +3164,11 @@ impl Engine {
                 let v = self.eval(x, env, doc)?;
                 match op {
                     "!" => Value::Bool(!v.truthy()),
-                    "-" => Value::Num(-v.num()),
+                    "-" => match &v {
+                        Value::Big(b) => Value::Big(Rc::new(b.neg())),
+                        _ => Value::Num(-v.num()),
+                    },
+                    "+" if matches!(v, Value::Big(_)) => return Err(err("TypeError: BigInt ni + bilan songa aylantirib bölmaydi")),
                     "+" => Value::Num(v.num()),
                     "~" => Value::Num(!(v.num() as i32) as f64),
                     "typeof" => Value::str(v.type_of()),
@@ -3103,7 +3197,7 @@ impl Engine {
                 let mut v = self.eval(rhs, env, doc)?;
                 if op != "=" {
                     let old = self.eval(target, env, doc)?;
-                    v = binop(&op[..op.len() - 1], &old, &v);
+                    v = binop_r(&op[..op.len() - 1], &old, &v)?;
                 }
                 self.assign_to(target, v.clone(), env, doc)?;
                 v
@@ -3129,6 +3223,25 @@ impl Engine {
                         Some(v) => v.num(),
                         None => self.now_unix_ms(),
                     }),
+                    Expr::Id(n) if n == "Proxy" => {
+                        let t = av.first().cloned().unwrap_or(Value::Undef);
+                        let h = av.get(1).cloned().unwrap_or(Value::Undef);
+                        if !matches!(t, Value::Obj(_) | Value::Arr(_) | Value::Func(..)) || !matches!(h, Value::Obj(_)) {
+                            return Err(err("TypeError: Proxy(nişon, işlovçi) — obyektlar kerak"));
+                        }
+                        Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from(K_PTGT), t), (String::from(K_PHND), h)])))
+                    }
+                    Expr::Id(n) if n == "WeakRef" => {
+                        let t = av.first().cloned().unwrap_or(Value::Undef);
+                        let o = Rc::new(RefCell::new(alloc::vec![(String::from(K_WREF), t)]));
+                        let ov = Value::Obj(o.clone());
+                        o.borrow_mut().push((String::from("deref"), Value::Native("wref.deref", Box::new(ov.clone()))));
+                        ov
+                    }
+                    Expr::Id(n) if n == "FinalizationRegistry" => Value::Obj(Rc::new(RefCell::new(alloc::vec![
+                        (String::from("register"), Value::Native("noop", Box::new(Value::Undef))),
+                        (String::from("unregister"), Value::Native("noop", Box::new(Value::Undef))),
+                    ]))),
                     Expr::Id(n) if n == "Promise" => {
                         let p = new_prom();
                         let res = Value::Native("prom.res", Box::new(Value::Promise(p.clone())));
@@ -3408,7 +3521,146 @@ impl Engine {
     }
 
     /// put + setter (o.x = v, agar x uçun "set x()" bölsa).
+    /// delete o.k — Proxy deleteProperty, obyekt kaliti, massiv elementi (teşik).
+    fn delete_key(&mut self, ov: &Value, k: &str, doc: &mut Doc) -> R {
+        if let Some((t, h)) = proxy_parts(ov) {
+            let trap = self.get(&h, "deleteProperty", doc)?;
+            if matches!(trap, Value::Undef) {
+                return self.delete_key(&t, k, doc);
+            }
+            let r = self.call(&trap, alloc::vec![t, key_val(k)], h, doc)?;
+            return Ok(Value::Bool(r.truthy()));
+        }
+        match ov {
+            Value::Obj(o) => {
+                let mut b = o.borrow_mut();
+                b.retain(|(n, _)| n != k);
+                let (g, s) = (format!("\u{0}get:{}", k), format!("\u{0}set:{}", k));
+                b.retain(|(n, _)| *n != g && *n != s);
+            }
+            Value::Arr(a) => {
+                if let Ok(i) = k.parse::<usize>() {
+                    if let Some(x) = a.borrow_mut().get_mut(i) {
+                        *x = Value::Undef;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// Proxy / obyekt kalitlari (ownKeys tuzog'i bilan).
+    fn own_keys(&mut self, v: &Value, doc: &mut Doc) -> Result<Vec<String>, Ctl> {
+        if let Some((t, h)) = proxy_parts(v) {
+            let trap = self.get(&h, "ownKeys", doc)?;
+            if matches!(trap, Value::Undef) {
+                return self.own_keys(&t, doc);
+            }
+            let r = self.call(&trap, alloc::vec![t], h, doc)?;
+            return Ok(self.iter_vals(&r, doc)?.unwrap_or_default().iter().map(key_of).collect());
+        }
+        Ok(match v {
+            Value::Obj(o) => o.borrow().iter().filter(|(k, _)| !hidden(k)).map(|(k, _)| k.clone()).collect(),
+            Value::Arr(a) => (0..a.borrow().len()).map(|i| num_str(i as f64)).collect(),
+            Value::Str(s) => (0..s.chars().count()).map(|i| num_str(i as f64)).collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// "k" in o — Proxy has tuzog'i bilan.
+    fn has_key(&mut self, o: &Value, k: &str, doc: &mut Doc) -> Result<bool, Ctl> {
+        if let Some((t, h)) = proxy_parts(o) {
+            let trap = self.get(&h, "has", doc)?;
+            if matches!(trap, Value::Undef) {
+                return self.has_key(&t, k, doc);
+            }
+            return Ok(self.call(&trap, alloc::vec![t, key_val(k)], h, doc)?.truthy());
+        }
+        Ok(match o {
+            Value::Obj(ob) => {
+                ob.borrow().iter().any(|(n, _)| n == k) || {
+                    let mut cur = own(ob, K_PROTO);
+                    let mut f = false;
+                    for _ in 0..64 {
+                        let Some(Value::Obj(p)) = cur else { break };
+                        if own(&p, k).is_some() || own(&p, &format!("\u{0}get:{}", k)).is_some() {
+                            f = true;
+                            break;
+                        }
+                        cur = own(&p, K_PROTO);
+                    }
+                    f || own(ob, &format!("\u{0}get:{}", k)).is_some()
+                }
+            }
+            Value::Arr(a) => k.parse::<usize>().is_ok_and(|i| i < a.borrow().len()) || k == "length",
+            _ => false,
+        })
+    }
+
+    /// Strukturali nusxa: massiv, obyekt, Map/Set, Date — ichma-ich (halqalar saqlanadi).
+    fn clone_deep(&mut self, v: &Value, memo: &mut Vec<(usize, Value)>, depth: usize) -> R {
+        if depth > 200 {
+            return Err(err("structuredClone: juda çuqur"));
+        }
+        let id = match v {
+            Value::Arr(a) => Rc::as_ptr(a) as *const u8 as usize,
+            Value::Obj(o) => Rc::as_ptr(o) as *const u8 as usize,
+            Value::Func(..) | Value::Native(..) | Value::Sym(_) | Value::Gen(_) | Value::Elem(_) => return Err(err("DataCloneError: bu qiymat nusxalanmaydi")),
+            v => return Ok(v.clone()),
+        };
+        if let Some((_, c)) = memo.iter().find(|(p, _)| *p == id) {
+            return Ok(c.clone());
+        }
+        match v {
+            Value::Arr(a) => {
+                let out = Rc::new(RefCell::new(Vec::new()));
+                memo.push((id, Value::Arr(out.clone())));
+                let items = a.borrow().clone();
+                for x in items {
+                    let c = self.clone_deep(&x, memo, depth + 1)?;
+                    out.borrow_mut().push(c);
+                }
+                Ok(Value::Arr(out))
+            }
+            Value::Obj(o) => {
+                if is_class(v) {
+                    return Err(err("DataCloneError: class nusxalanmaydi"));
+                }
+                let out = Rc::new(RefCell::new(Vec::new()));
+                memo.push((id, Value::Obj(out.clone())));
+                let items = o.borrow().clone();
+                for (k, x) in items {
+                    // prototip va metodlar (funksiyalar) ötkazilmaydi; Map/Set/RegExp içki kalitlari saqlanadi
+                    if k == K_PROTO || matches!(x, Value::Func(..)) {
+                        continue;
+                    }
+                    let c = if let Value::Native(n, _) = &x {
+                        // Map/Set usullari yangi obyektga bog'lanadi
+                        Value::Native(n, Box::new(Value::Obj(out.clone())))
+                    } else {
+                        self.clone_deep(&x, memo, depth + 1)?
+                    };
+                    out.borrow_mut().push((k, c));
+                }
+                Ok(Value::Obj(out))
+            }
+            _ => Ok(v.clone()),
+        }
+    }
+
     fn put_acc(&mut self, ov: &Value, k: &str, v: Value, doc: &mut Doc) -> Result<(), Ctl> {
+        if let Some((t, h)) = proxy_parts(ov) {
+            let trap = self.get(&h, "set", doc)?;
+            if matches!(trap, Value::Undef) {
+                return self.put_acc(&t, k, v, doc);
+            }
+            let ok = self.call(&trap, alloc::vec![t, key_val(k), v, ov.clone()], h, doc)?;
+            if !ok.truthy() {
+                return Err(err(&format!("TypeError: Proxy set '{}' rad etdi", k)));
+            }
+            return Ok(());
+        }
         if let Value::Obj(o) = ov {
             if own(o, k).is_none() {
                 if let Some(s) = find_acc(ov, "\u{0}set:", k) {
@@ -3765,6 +4017,25 @@ impl Engine {
                 iter_res(v, d)
             }
             "gen.self" => this.clone(),
+            "big.toString" => match &this {
+                Value::Big(b) => Value::str(&b.to_string_radix(if matches!(arg(0), Value::Undef) { 10 } else { arg(0).num() as u32 })),
+                v => Value::str(&v.to_string()),
+            },
+            "big.asIntN" | "big.asUintN" => {
+                // x mod 2^bits; asIntN — yuqori bit ishora sifatida
+                use crate::bigint::Big;
+                let bitsn = arg(0).num().clamp(0.0, 4096.0) as i64;
+                let Value::Big(x) = arg(1) else { return Err(err("TypeError: BigInt kutilgan")) };
+                let m = Big::from_i64(1).shl(bitsn);
+                let (_, mut r) = x.divrem(&m).ok_or_else(|| err("asN"))?;
+                if r.neg {
+                    r = r.add(&m);
+                }
+                if name == "big.asIntN" && bitsn > 0 && r.cmp(&Big::from_i64(1).shl(bitsn - 1)).is_ge() {
+                    r = r.sub(&m);
+                }
+                Value::Big(Rc::new(r))
+            }
             "arr.iter" => {
                 // massiv / satr iteratori: elementlar oldindan olinadi
                 let items = self.iter_vals(&this, doc)?.unwrap_or_default();
@@ -3800,6 +4071,108 @@ impl Engine {
                 _ => Value::Undef,
             },
             "json.stringify" => Value::str(&json(&arg(0), 0)),
+            "obj.keys" | "obj.values" | "obj.entries" if proxy_parts(&arg(0)).is_some() => {
+                let o = arg(0);
+                let ks = self.own_keys(&o, doc)?;
+                let mut out = Vec::new();
+                for k in ks {
+                    out.push(match name {
+                        "obj.keys" => Value::str(&k),
+                        "obj.values" => self.get(&o, &k, doc)?,
+                        _ => {
+                            let v = self.get(&o, &k, doc)?;
+                            new_arr(alloc::vec![Value::str(&k), v])
+                        }
+                    });
+                }
+                new_arr(out)
+            }
+            "refl.get" => {
+                let k = key_of(&arg(1));
+                self.get(&arg(0), &k, doc)?
+            }
+            "refl.set" => {
+                let k = key_of(&arg(1));
+                self.put_acc(&arg(0), &k, arg(2), doc)?;
+                Value::Bool(true)
+            }
+            "refl.has" => {
+                let k = key_of(&arg(1));
+                Value::Bool(self.has_key(&arg(0), &k, doc)?)
+            }
+            "refl.ownKeys" => {
+                let ks = self.own_keys(&arg(0), doc)?;
+                new_arr(ks.iter().map(|k| key_val(k)).collect())
+            }
+            "refl.delete" => {
+                let k = key_of(&arg(1));
+                self.delete_key(&arg(0), &k, doc)?
+            }
+            "refl.apply" => {
+                let args = self.iter_vals(&arg(2), doc)?.unwrap_or_default();
+                self.call(&arg(0), args, arg(1), doc)?
+            }
+            "obj.defineProperty" => {
+                // Object.defineProperty(o, k, {value | get | set})
+                let (o, k, d) = (arg(0), key_of(&arg(1)), arg(2));
+                let g = self.get(&d, "get", doc)?;
+                let st = self.get(&d, "set", doc)?;
+                if let Value::Obj(ob) = &o {
+                    if !matches!(g, Value::Undef) || !matches!(st, Value::Undef) {
+                        let mut b = ob.borrow_mut();
+                        b.retain(|(n, _)| *n != k);
+                        if !matches!(g, Value::Undef) {
+                            b.push((format!("\u{0}get:{}", k), g));
+                        }
+                        if !matches!(st, Value::Undef) {
+                            b.push((format!("\u{0}set:{}", k), st));
+                        }
+                    } else {
+                        let v = self.get(&d, "value", doc)?;
+                        self.put(&o, &k, v, doc)?;
+                    }
+                }
+                o
+            }
+            "obj.defineProperties" => {
+                let (o, ds) = (arg(0), arg(1));
+                if let Value::Obj(dd) = &ds {
+                    let items: Vec<(String, Value)> = dd.borrow().iter().filter(|(k, _)| !hidden(k)).cloned().collect();
+                    for (k, d) in items {
+                        self.native("obj.defineProperty", Value::Undef, alloc::vec![o.clone(), Value::str(&k), d], doc)?;
+                    }
+                }
+                o
+            }
+            "obj.getOwnPropertyDescriptor" => {
+                let (o, k) = (arg(0), key_of(&arg(1)));
+                match &o {
+                    Value::Obj(ob) => {
+                        let g = own(ob, &format!("\u{0}get:{}", k));
+                        let st = own(ob, &format!("\u{0}set:{}", k));
+                        match (own(ob, &k), g, st) {
+                            (Some(v), _, _) => Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("value"), v), (String::from("writable"), Value::Bool(true)), (String::from("enumerable"), Value::Bool(true)), (String::from("configurable"), Value::Bool(true))]))),
+                            (None, g, s) if g.is_some() || s.is_some() => Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("get"), g.unwrap_or(Value::Undef)), (String::from("set"), s.unwrap_or(Value::Undef)), (String::from("enumerable"), Value::Bool(false)), (String::from("configurable"), Value::Bool(true))]))),
+                            _ => Value::Undef,
+                        }
+                    }
+                    _ => Value::Undef,
+                }
+            }
+            "obj.getPrototypeOf" => match arg(0) {
+                Value::Obj(o) => own(&o, K_PROTO).unwrap_or(Value::Null),
+                _ => Value::Null,
+            },
+            "obj.freeze" | "obj.seal" => arg(0),
+            "obj.isFrozen" => Value::Bool(false),
+            "wref.deref" => match &this {
+                Value::Obj(o) => own(o, K_WREF).unwrap_or(Value::Undef),
+                _ => Value::Undef,
+            },
+            "structuredClone" => {
+                let mut memo = Vec::new();
+                self.clone_deep(&arg(0), &mut memo, 0)?
+            }
             "obj.keys" | "obj.values" | "obj.entries" => match arg(0) {
                 Value::Obj(o) => new_arr(o.borrow().iter().filter(|(k, _)| !hidden(k)).map(|(k, v)| match name {
                     "obj.keys" => Value::str(k),
@@ -4444,6 +4817,7 @@ fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Elem(x), Value::Elem(y)) => x == y,
         (Value::Host(x), Value::Host(y)) => x == y,
         (Value::Sym(x), Value::Sym(y)) => x.0 == y.0,
+        (Value::Big(x), Value::Big(y)) => x == y,
         (Value::Gen(x), Value::Gen(y)) => Rc::ptr_eq(x, y),
         _ => false,
     }
@@ -4454,8 +4828,70 @@ fn loose_eq(a: &Value, b: &Value) -> bool {
         (Value::Undef | Value::Null, Value::Undef | Value::Null) => true,
         (Value::Undef | Value::Null, _) | (_, Value::Undef | Value::Null) => false,
         (Value::Str(_), Value::Num(_)) | (Value::Num(_), Value::Str(_)) | (Value::Bool(_), _) | (_, Value::Bool(_)) => a.num() == b.num(),
+        (Value::Big(x), Value::Num(n)) | (Value::Num(n), Value::Big(x)) => x.to_f64() == *n,
+        (Value::Big(x), Value::Str(t)) | (Value::Str(t), Value::Big(x)) => crate::bigint::Big::parse(t).is_some_and(|y| **x == y),
         _ => strict_eq(a, b),
     }
+}
+
+/// BigInt amallari: ikkala qiymat ham BigInt (taqqoslaş — son bilan ham).
+fn big_binop(op: &str, l: &Value, r: &Value) -> Option<Result<Value, Ctl>> {
+    use crate::bigint::Big;
+    let (a, b) = match (l, r) {
+        (Value::Big(a), Value::Big(b)) => ((**a).clone(), (**b).clone()),
+        (Value::Big(a), o) | (o, Value::Big(a)) if matches!(op, "<" | ">" | "<=" | ">=") => {
+            let (x, y) = if matches!(l, Value::Big(_)) { (a.to_f64(), o.num()) } else { (o.num(), a.to_f64()) };
+            return Some(Ok(Value::Bool(match op {
+                "<" => x < y,
+                ">" => x > y,
+                "<=" => x <= y,
+                _ => x >= y,
+            })));
+        }
+        (Value::Big(_), Value::Str(_)) | (Value::Str(_), Value::Big(_)) if op == "+" => return None,
+        (Value::Big(_), _) | (_, Value::Big(_)) if matches!(op, "+" | "-" | "*" | "/" | "%" | "**" | "&" | "|" | "^" | "<<" | ">>") => {
+            return Some(Err(err("TypeError: BigInt va boşqa tur aralaşmaydi")));
+        }
+        _ => return None,
+    };
+    let big = |x: Big| Value::Big(Rc::new(x));
+    Some(Ok(match op {
+        "+" => big(a.add(&b)),
+        "-" => big(a.sub(&b)),
+        "*" => big(a.mul(&b)),
+        "/" => match a.divrem(&b) {
+            Some((q, _)) => big(q),
+            None => return Some(Err(err("RangeError: BigInt nolga böliş"))),
+        },
+        "%" => match a.divrem(&b) {
+            Some((_, r)) => big(r),
+            None => return Some(Err(err("RangeError: BigInt nolga böliş"))),
+        },
+        "**" => match a.pow(&b) {
+            Some(x) => big(x),
+            None => return Some(Err(err("RangeError: BigInt darajasi"))),
+        },
+        "&" => big(a.bitop(&b, b'&')),
+        "|" => big(a.bitop(&b, b'|')),
+        "^" => big(a.bitop(&b, b'^')),
+        "<<" => big(a.shl(b.to_f64() as i64)),
+        ">>" => big(a.shr(b.to_f64() as i64)),
+        "<" => Value::Bool(a.cmp(&b).is_lt()),
+        ">" => Value::Bool(a.cmp(&b).is_gt()),
+        "<=" => Value::Bool(a.cmp(&b).is_le()),
+        ">=" => Value::Bool(a.cmp(&b).is_ge()),
+        _ => return None,
+    }))
+}
+
+/// Ikkilik amal (BigInt aralaşuvi xatosi bilan).
+fn binop_r(op: &str, l: &Value, r: &Value) -> R {
+    if matches!(l, Value::Big(_)) || matches!(r, Value::Big(_)) {
+        if let Some(v) = big_binop(op, l, r) {
+            return v;
+        }
+    }
+    Ok(binop(op, l, r))
 }
 
 fn binop(op: &str, l: &Value, r: &Value) -> Value {
@@ -4501,6 +4937,9 @@ fn binop(op: &str, l: &Value, r: &Value) -> Value {
             Value::Bool(res)
         }
         "&" => Value::Num(((l.num() as i64 as i32) & (r.num() as i64 as i32)) as f64),
+        "<<" => Value::Num((l.num() as i64 as i32).wrapping_shl(r.num() as i64 as u32 & 31) as f64),
+        ">>" => Value::Num((l.num() as i64 as i32).wrapping_shr(r.num() as i64 as u32 & 31) as f64),
+        ">>>" => Value::Num((l.num() as i64 as u32).wrapping_shr(r.num() as i64 as u32 & 31) as f64),
         "|" => Value::Num(((l.num() as i64 as i32) | (r.num() as i64 as i32)) as f64),
         "^" => Value::Num(((l.num() as i64 as i32) ^ (r.num() as i64 as i32)) as f64),
         "in" => Value::Bool(match r {

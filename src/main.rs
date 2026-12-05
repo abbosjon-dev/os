@@ -11,6 +11,7 @@ mod abi;
 mod accounts;
 mod acpi;
 mod audio;
+mod bigint;
 mod config;
 mod coro;
 mod cpuid;
@@ -796,6 +797,10 @@ fn self_tests() {
     match webtest::self_test_css() {
         Ok(n) => println!("  [ok] CSS qoldiqlari: @layer tartibi, ::first-line, perspective ({} sinov)", n),
         Err(e) => panic!("CSS qoldiqlari tekşiruvi yiqildi: {}", e),
+    }
+    match bigint::self_test() {
+        Ok(n) => println!("  [ok] BigInt: qöşiş, ayiriş, köpaytiriş, böliş, 2^100, radix, siljitiş, bit amallari ({} sinov)", n),
+        Err(e) => panic!("BigInt tekşiruvi yiqildi: {}", e),
     }
     match webtest::self_test_js() {
         Ok(n) => println!("  [ok] JS tili: yorliqlar, Symbol, iterator protokoli, generatorlar (function*, yield*, return/throw), async generator, for await ({} sinov)", n),
