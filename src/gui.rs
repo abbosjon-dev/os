@@ -9847,6 +9847,18 @@ struct Web {
     scripts: Vec<String>,         // sahifa skriptlari (@media qayta tahlilida qayta bajariladi)
     media_key: (usize, usize),    // @media oxirgi baholangan sahifa ölçami (ekran px)
     hover_rules: bool,            // sahifada :hover qoidalari bormi
+    vbytes: Vec<(String, Vec<u8>)>, // <video> manbalari
+    players: Vec<Option<VPlay>>,  // <video> ijroçilari (doc.videos bilan bir xil tartib)
+    vt_last: u64,                 // oxirgi video tiki
+}
+
+/// <video> ijro holati: dekoder, boşlang'iç vaqt (uptime − joriy ms), oxirgi timeupdate.
+struct VPlay {
+    p: crate::video::Player,
+    t0: u64,
+    last_tu: u64,
+    sound: bool,
+    was_playing: bool,
 }
 
 /// WItem.img: shu qiymatdan boşlab — <canvas> buferi (doc.canvases[i - CANVAS_IMG]).
@@ -9902,6 +9914,7 @@ struct WebRes {
     images: Vec<(String, crate::image::Image)>,
     scripts: Vec<String>,
     raw: Option<Result<(u16, String, String), String>>, // JS fetch natijasi
+    videos: Vec<(String, Vec<u8>)>, // <video> manbalari (src, baytlar)
 }
 
 /// Körilgan sahifalar tarixi: (manzil, sarlavha, vaqt).
@@ -10929,6 +10942,78 @@ j.className = ok === sinovlar.length ? "ok" : "xato";
 console.log("js2:", ok, "/", sinovlar.length);
 </script>
 <p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
+        "zamin://web7" => r##"<title>Web komponentlar, shriftlar va video</title>
+<style>
+@font-face{font-family:"Fraunces";src:url(zamin://shrift/fraunces-600.woff2) format("woff2")}
+@font-face{font-family:"ZaminCFF";src:url(zamin://shrift/zamin-test-cff.otf) format("opentype")}
+body{background:#f5f5f7;color:#1d1d1f}
+h1{font-family:"Fraunces",serif;color:#0a58ca;font-size:34px;margin-bottom:4px}
+h2{border-bottom:1px solid #d2d2d7;padding-bottom:3px}
+.izoh{color:#6e6e73;font-size:14px}
+.qator{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.shrift{background:#fff;border-radius:12px;padding:10px 14px;box-shadow:0 1px 3px #0002}
+.f1{font-family:"Fraunces",serif;font-size:28px}
+.f2{font-family:"ZaminCFF",sans-serif;font-size:24px}
+#jami{font-weight:bold}
+.ok{color:#248a3d}.xato{color:#d70015}
+video{border-radius:10px}
+</style>
+<h1>Web komponentlar, shriftlar va video</h1>
+<p class="izoh">&lt;template&gt;, maxsus elementlar (customElements), Shadow DOM va &lt;slot&gt;, WOFF2 / OpenType-CFF shriftlar, &lt;video&gt; (WebM VP8 + Vorbis) — hammasi öz dvigatelimizda.</p>
+<p id="jami">…</p>
+<h2>Shriftlar</h2>
+<div class="qator">
+<div class="shrift"><div class="izoh">WOFF2 (Brotli) — Fraunces 600</div><div class="f1">Zamin OS — Ölçam Ğayrat</div></div>
+<div class="shrift"><div class="izoh">OpenType CFF (.otf)</div><div class="f2">Kubik egri çiziqlar 0123</div></div>
+</div>
+<h2>Maxsus elementlar va Shadow DOM</h2>
+<template id="karta-sablon"><style>.k{border:2px solid #0a58ca;border-radius:12px;padding:8px 12px;background:#eef4ff}.k b{color:#0a58ca}</style><div class="k"><b><slot name="sarlavha">Sarlavha</slot></b><div><slot>matn</slot></div></div></template>
+<div class="qator">
+<zamin-karta><span slot="sarlavha">Shadow DOM</span>Uslublar faqat ichida amal qiladi.</zamin-karta>
+<zamin-karta><span slot="sarlavha">Slot</span>Bu matn &lt;slot&gt; orqali joylandi.</zamin-karta>
+<zamin-hisob boshi="5"></zamin-hisob>
+</div>
+<h2>Video</h2>
+<div class="qator">
+<video id="vid" src="zamin://video/demo.webm" width="320" controls loop></video>
+<div><p class="izoh">Bosing — ijro / pauza; pastki çiziq — qidiriş.</p><p>Holat: <b id="vholat">yuklanmoqda</b></p><p>Hodisalar: <span id="vhod"></span></p>
+<video src="zamin://video/yoq.mp4" width="200" height="112" controls></video></div>
+</div>
+<h2>marquee</h2>
+<marquee>Zamin OS 0.0.44 — HTML, CSS va JS bir bosqiçda</marquee>
+<script>
+const sab = document.getElementById("karta-sablon");
+class ZaminKarta extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: "open"}).appendChild(sab.content.cloneNode(true)); }
+}
+customElements.define("zamin-karta", ZaminKarta);
+class ZaminHisob extends HTMLElement {
+  static get observedAttributes() { return ["boshi"]; }
+  connectedCallback() { this.n = +this.getAttribute("boshi"); this.render(); }
+  attributeChangedCallback(nom, eski, yangi) { this.n = +yangi; this.render(); }
+  render() { this.innerHTML = "<b>Hisoblagiç:</b> " + this.n; }
+}
+customElements.define("zamin-hisob", ZaminHisob);
+const h = document.querySelector("zamin-hisob");
+h.setAttribute("boshi", "7");
+const sinov = [
+  ["template.content", sab.content.childNodes.length > 0],
+  ["customElements.get", customElements.get("zamin-karta") === ZaminKarta],
+  ["shadowRoot", !!document.querySelector("zamin-karta").shadowRoot],
+  ["attributeChangedCallback", h.textContent.indexOf("7") > 0],
+  ["video.canPlayType", document.createElement("video").canPlayType("video/webm") !== ""],
+];
+const ok = sinov.filter(s => s[1]).length;
+const j = document.getElementById("jami");
+j.textContent = ok + " / " + sinov.length + " ta sinov ötdi: " + sinov.map(s => s[0] + (s[1] ? " ✓" : " ✗")).join(", ");
+j.className = ok === sinov.length ? "ok" : "xato";
+const v = document.getElementById("vid"), vh = document.getElementById("vholat"), hd = document.getElementById("vhod");
+for (const e of ["loadedmetadata", "play", "pause", "ended", "seeked"]) v.addEventListener(e, () => { hd.textContent = (hd.textContent + " " + e).slice(-60); });
+v.addEventListener("loadedmetadata", () => { vh.textContent = v.videoWidth + "×" + v.videoHeight + ", " + v.duration.toFixed(1) + " s"; });
+v.addEventListener("timeupdate", () => { vh.textContent = v.currentTime.toFixed(1) + " / " + v.duration.toFixed(1) + " s" + (v.paused ? " (pauza)" : " ▶"); });
+console.log("web7:", ok, "/", sinov.length);
+</script>
+<p><a href="zamin://bosh">Bosh sahifa</a></p>"##,
         "zamin://ramka" => r##"<title>iframe sinovi</title>
 <h1>Ichki hujjatlar (iframe)</h1>
 <p>Quyidagi ramkalar — alohida hujjatlar: öz CSS i, öz foni.</p>
@@ -10989,6 +11074,7 @@ fn web_bytes(url: &str, post: Option<&str>) -> Result<(Vec<u8>, String, String),
     match url {
         "zamin://shrift/dejavu-serif.ttf" => return Ok((Vec::from(&include_bytes!("gfx/fonts/dejavu-serif.ttf")[..]), String::from("font/ttf"), String::from(url))),
         "zamin://shrift/fraunces-600.woff2" => return Ok((Vec::from(&include_bytes!("gfx/fonts/fraunces-600.woff2")[..]), String::from("font/woff2"), String::from(url))),
+        "zamin://video/demo.webm" => return Ok((Vec::from(&include_bytes!("video/testdata/demo.webm")[..]), String::from("video/webm"), String::from(url))),
         "zamin://shrift/zamin-test-cff.otf" => return Ok((Vec::from(&include_bytes!("gfx/fonts/zamin-test-cff.otf")[..]), String::from("font/otf"), String::from(url))),
         "zamin://shrift/dejavu-serif-bold.woff" => return Ok((Vec::from(&include_bytes!("gfx/fonts/dejavu-serif-bold.woff")[..]), String::from("font/woff"), String::from(url))),
         _ => {}
@@ -11109,11 +11195,12 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
     let (bytes, ct, final_url) = match web_bytes(url, post) {
         Ok(x) => x,
         Err(e) => {
-            return WebRes { doc: error_doc("Sahifani oçib bölmadi", &e), url: String::from(url), status: String::from("Xato"), images: Vec::new(), scripts: Vec::new(), raw: None };
+            return WebRes { doc: error_doc("Sahifani oçib bölmadi", &e), url: String::from(url), status: String::from("Xato"), images: Vec::new(), scripts: Vec::new(), raw: None, videos: Vec::new() };
         }
     };
     let name = final_url.rsplit('/').next().unwrap_or("fayl").split('?').next().unwrap_or("fayl");
     let mut images = Vec::new();
+    let mut videos: Vec<(String, Vec<u8>)> = Vec::new();
     let mut scripts = Vec::new();
     let doc = if ct.contains("html") {
         let text = crate::html::decode_bytes(&bytes, &ct);
@@ -11213,6 +11300,30 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
                 }
             }
         }
+        // <video> manbalari va posterlari
+        for v in doc.videos.iter().take(4) {
+            if !v.poster.is_empty() && !images.iter().any(|(s, _)| *s == v.poster) {
+                let full = crate::net::http::join(&final_url, &v.poster);
+                if let Ok((d, _, fu)) = web_bytes(&full, None) {
+                    let nm = fu.rsplit('/').next().unwrap_or("poster").split('?').next().unwrap_or("poster");
+                    if let Some(img) = crate::image::decode_file(nm, &d).or_else(|| crate::image::decode(&d)) {
+                        images.push((v.poster.clone(), shrink(img, 1200)));
+                    }
+                }
+            }
+            if v.src.is_empty() || videos.iter().any(|(s, _): &(String, Vec<u8>)| *s == v.src) {
+                continue;
+            }
+            let bytes = if let Some(rest) = v.src.strip_prefix("data:") {
+                let (meta, data) = rest.split_once(',').unwrap_or((rest, ""));
+                Some(if meta.ends_with(";base64") { base64_decode(data) } else { crate::js::url_decode(data).into_bytes() })
+            } else {
+                web_bytes(&crate::net::http::join(&final_url, &v.src), None).ok().map(|r| r.0)
+            };
+            if let Some(b) = bytes.filter(|b| b.len() < 24 * 1024 * 1024) {
+                videos.push((v.src.clone(), b));
+            }
+        }
         // @font-face shriftlari: yuklanib, oila nomi bilan röyxatga olinadi
         for (fam, url, bold, italic) in crate::css::font_faces(&doc.rules).into_iter().take(8) {
             let bytes = if let Some(rest) = url.strip_prefix("data:") {
@@ -11268,7 +11379,7 @@ fn web_load(url: &str, post: Option<&str>) -> WebRes {
     } else {
         alloc::format!("Fayl · {} bayt", bytes.len())
     };
-    WebRes { doc, url: final_url, status, images, scripts, raw: None }
+    WebRes { doc, url: final_url, status, images, scripts, raw: None, videos }
 }
 
 extern "C" fn web_worker(_: usize) {
@@ -11290,6 +11401,7 @@ extern "C" fn web_worker(_: usize) {
                         images: Vec::new(),
                         scripts: Vec::new(),
                         raw: Some(web_raw(&m, &url, b.as_deref())),
+                        videos: Vec::new(),
                     },
                     None => web_load(&url, post.as_deref()),
                 };
@@ -11325,6 +11437,9 @@ fn web_new() -> Box<Web> {
         scripts: Vec::new(),
         media_key: (0, 0),
         hover_rules: false,
+        vbytes: Vec::new(),
+        players: Vec::new(),
+        vt_last: 0,
     })
 }
 
@@ -11341,7 +11456,23 @@ fn apply_web(w: &mut Web, res: WebRes) {
 
 /// `quiet` — @media qayta tahlili: tarix va ogohlantiriş (alert) xabarlari takrorlanmaydi.
 fn apply_web_ex(w: &mut Web, res: WebRes, quiet: bool) {
+    let old_videos = core::mem::take(&mut w.doc.videos);
     w.doc = res.doc;
+    if quiet {
+        // @media qayta tahlili: ijro holati saqlanadi
+        for (k, v) in w.doc.videos.iter_mut().enumerate() {
+            if let Some(o) = old_videos.get(k).filter(|o| o.src == v.src) {
+                let (el, canvas) = (v.el, v.canvas);
+                *v = o.clone();
+                v.el = el;
+                v.canvas = canvas;
+            }
+        }
+    } else {
+        sound_stop_if_video(w);
+        w.players.clear();
+        w.vbytes = res.videos;
+    }
     w.media_key = (0, 0);
     w.hover_rules = w.doc.rules.iter().any(|r| crate::css::hover_kind(r) != (false, false));
     w.scripts = res.scripts.clone();
@@ -11400,6 +11531,7 @@ fn apply_web_ex(w: &mut Web, res: WebRes, quiet: bool) {
     };
     w.status = alloc::format!("{}{}", res.status, js_info);
     w.js = Some(eng);
+    web_video_init(w);
 }
 
 /// Sahifa ölçami özgargan bölsa: kö'riş maydoni (CSS px) yangilanadi, @media qoidalari holati
@@ -11419,7 +11551,7 @@ fn web_media(win: &mut Window) -> bool {
     }
     let doc = crate::html::parse_with(&web.doc.src, &web.doc.extra_css);
     let (scroll, status, refresh, focus) = (web.scroll, web.status.clone(), web.refresh.clone(), web.focus);
-    let res = WebRes { doc, url: web.url.clone(), status: String::new(), images: core::mem::take(&mut web.images), scripts: core::mem::take(&mut web.scripts), raw: None };
+    let res = WebRes { doc, url: web.url.clone(), status: String::new(), images: core::mem::take(&mut web.images), scripts: core::mem::take(&mut web.scripts), raw: None, videos: Vec::new() };
     apply_web_ex(web, res, true);
     web.scroll = scroll;
     web.status = status;
@@ -11623,6 +11755,14 @@ fn web_poll(windows: &mut [Window]) -> bool {
     let mut changed = false;
     let now = crate::timer::uptime_ms();
     for win in windows.iter_mut().filter(|w| w.kind == Kind::Browser) {
+        // <video> ijrosi
+        if !win.hidden {
+            if let Some(w) = win.web.as_mut().filter(|w| w.loading.is_none()) {
+                if web_video_tick(w, now) {
+                    changed = true;
+                }
+            }
+        }
         // CSS animation / transition: ~30 kadr/s qayta çiziş (faqat davom etayotgan bölsa)
         if !win.hidden && win.web.as_ref().is_some_and(|w| w.loading.is_none()) && now.wrapping_sub(WEB_ANIM_T.load(Ordering::Relaxed)) >= 33 && win.web.as_ref().is_some_and(|w| web_animating(w)) {
             WEB_ANIM_T.store(now, Ordering::Relaxed);
@@ -11898,6 +12038,288 @@ fn fx_state(web: &Web, f: &crate::html::ElFx, now: u64) -> (crate::html::FxV, bo
 }
 
 /// Sahifada hozir davom etayotgan animatsiya / transition bormi (qayta çiziş kerakmi).
+/// Sahifadagi videoni tanlaş ovozini töxtatadi (sahifa yopilganda / almaşganda).
+fn sound_stop_if_video(w: &Web) {
+    if w.players.iter().flatten().any(|p| p.sound) {
+        crate::audio::sound::stop();
+    }
+}
+
+/// <video> ijroçilarini yaratadi (manba baytlari yuklangan bölsa) va birinçi kadrni çizadi.
+fn web_video_init(w: &mut Web) {
+    let n = w.doc.videos.len();
+    w.players.resize_with(n, || None);
+    for k in 0..n {
+        if w.players[k].is_some() || w.doc.videos[k].state == 2 {
+            continue;
+        }
+        let src = w.doc.videos[k].src.clone();
+        let bytes = w.vbytes.iter().find(|(s, _)| *s == src).map(|(_, b)| b.clone());
+        let player = bytes.and_then(crate::video::Player::open);
+        let v = &mut w.doc.videos[k];
+        match player {
+            Some(p) => {
+                v.state = 1;
+                v.dur_ms = p.duration_ms;
+                v.vw = p.w as u16;
+                v.vh = p.h as u16;
+                if v.autoplay {
+                    v.playing = true;
+                    v.dirty = true;
+                }
+                w.players[k] = Some(VPlay { p, t0: 0, last_tu: 0, sound: false, was_playing: false });
+            }
+            None => v.state = 2,
+        }
+        let el = v.el as usize;
+        if let Some(eng) = w.js.as_mut() {
+            let now = crate::timer::uptime_ms();
+            let ev = if w.doc.videos[k].state == 1 { ["loadedmetadata", "loadeddata", "canplay"] } else { ["error", "", ""] };
+            for e in ev.iter().filter(|e| !e.is_empty()) {
+                eng.fire(el, e, &[], &mut w.doc, now);
+            }
+        }
+        web_video_paint(w, k);
+    }
+}
+
+/// Video tiki: ijro vaqti, kadrlar, hodisalar (play, pause, timeupdate, ended), ovoz.
+fn web_video_tick(w: &mut Web, now: u64) -> bool {
+    if w.players.is_empty() || now.wrapping_sub(w.vt_last) < 30 {
+        return false;
+    }
+    w.vt_last = now;
+    let mut changed = false;
+    for k in 0..w.players.len().min(w.doc.videos.len()) {
+        let mut events: Vec<&str> = Vec::new();
+        let Some(vp) = w.players[k].as_mut() else { continue };
+        let v = &mut w.doc.videos[k];
+        let mut repaint = false;
+        if v.dirty {
+            v.dirty = false;
+            if let Some(t) = v.seek.take() {
+                let t = t.min(v.dur_ms);
+                vp.p.seek(t);
+                v.cur_ms = t;
+                v.ended = false;
+                vp.t0 = now.wrapping_sub(t);
+                events.push("seeked");
+                events.push("timeupdate");
+                if vp.sound {
+                    crate::audio::sound::stop();
+                    vp.sound = false;
+                }
+                repaint = true;
+            }
+            if v.playing != vp.was_playing {
+                vp.was_playing = v.playing;
+                if v.playing {
+                    if v.ended || v.cur_ms >= v.dur_ms {
+                        vp.p.seek(0);
+                        v.cur_ms = 0;
+                        v.ended = false;
+                    }
+                    vp.t0 = now.wrapping_sub(v.cur_ms);
+                    events.push("play");
+                    events.push("playing");
+                } else {
+                    events.push("pause");
+                    if vp.sound {
+                        crate::audio::sound::stop();
+                        vp.sound = false;
+                    }
+                }
+                repaint = true;
+            }
+            if v.muted && vp.sound {
+                crate::audio::sound::stop();
+                vp.sound = false;
+            }
+        }
+        if v.playing {
+            let t = now.wrapping_sub(vp.t0);
+            v.cur_ms = t.min(v.dur_ms.max(1));
+            if !vp.sound && !v.muted {
+                if let Some(c) = vp.p.audio.as_ref() {
+                    crate::audio::sound::play(&c.samples, c.rate, c.channels, v.cur_ms as u32);
+                    vp.sound = true;
+                }
+            }
+            if vp.p.update(t) {
+                repaint = true;
+            }
+            if now.wrapping_sub(vp.last_tu) >= 250 {
+                vp.last_tu = now;
+                events.push("timeupdate");
+                repaint = true; // vaqt yozuvi
+            }
+            if t >= v.dur_ms && vp.p.at_end() {
+                if v.looping {
+                    vp.p.seek(0);
+                    vp.t0 = now;
+                    v.cur_ms = 0;
+                    if vp.sound {
+                        crate::audio::sound::stop();
+                        vp.sound = false;
+                    }
+                } else {
+                    v.playing = false;
+                    vp.was_playing = false;
+                    v.ended = true;
+                    v.cur_ms = v.dur_ms;
+                    if vp.sound {
+                        crate::audio::sound::stop();
+                        vp.sound = false;
+                    }
+                    events.push("pause");
+                    events.push("ended");
+                }
+                repaint = true;
+            }
+        }
+        let el = v.el as usize;
+        if repaint {
+            web_video_paint(w, k);
+            changed = true;
+        }
+        if !events.is_empty() {
+            if let Some(eng) = w.js.as_mut() {
+                for e in events {
+                    eng.fire(el, e, &[], &mut w.doc, now);
+                }
+            }
+        }
+    }
+    changed
+}
+
+fn fmt_time(ms: u64) -> String {
+    let s = ms / 1000;
+    alloc::format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Video kadrini (yoki posterni) canvas ga çizadi: nisbat saqlanadi, boşqaruv paneli ustida.
+fn web_video_paint(w: &mut Web, k: usize) {
+    let Some(v) = w.doc.videos.get(k).cloned() else { return };
+    let poster = if v.poster.is_empty() { None } else { w.images.iter().find(|(s, _)| *s == v.poster).map(|(_, i)| i) };
+    let frame: Option<(&[u32], usize, usize)> = match w.players.get(k).and_then(|p| p.as_ref()) {
+        Some(p) if !p.p.frame.is_empty() && !(poster.is_some() && !v.playing && v.cur_ms == 0 && !v.autoplay) => Some((&p.p.frame, p.p.w, p.p.h)),
+        _ => poster.map(|i| (&i.px[..], i.w, i.h)),
+    };
+    let Some(cv) = w.doc.canvases.get_mut(v.canvas) else { return };
+    let (cw, ch) = (cv.w, cv.h);
+    for p in cv.px.iter_mut() {
+        *p = 0x000000;
+    }
+    if let Some((px, fw, fh)) = frame.filter(|f| f.1 > 0 && f.2 > 0 && f.0.len() >= f.1 * f.2) {
+        // letterbox: nisbatni saqlab markazga
+        let (dw, dh) = if cw * fh > ch * fw { (fw * ch / fh, ch) } else { (cw, fh * cw / fw) };
+        let (ox, oy) = ((cw - dw.min(cw)) / 2, (ch - dh.min(ch)) / 2);
+        for y in 0..dh.min(ch) {
+            let sy = y * fh / dh.max(1);
+            let row = &px[sy * fw..sy * fw + fw];
+            let dst = (oy + y) * cw + ox;
+            for x in 0..dw.min(cw) {
+                cv.px[dst + x] = row[x * fw / dw.max(1)];
+            }
+        }
+    }
+    let blend = |c: u32, o: u32, a: u32| -> u32 {
+        let ch = |s: u32| ((((o >> s) & 255) * a + ((c >> s) & 255) * (255 - a)) / 255) << s;
+        ch(16) | ch(8) | ch(0)
+    };
+    if v.state == 2 {
+        cv.fill_text("Video formati qöllanmaydi", cw as f32 / 2.0, ch as f32 / 2.0, 14, 1, 2, 0xffffff, 255);
+        cv.fill_text("(WebM VP8 / AVI MJPEG kutiladi)", cw as f32 / 2.0, ch as f32 / 2.0 + 18.0, 11, 1, 2, 0xbbbbbb, 255);
+        return;
+    }
+    if v.state == 0 {
+        cv.fill_text("Yuklanmoqda…", cw as f32 / 2.0, ch as f32 / 2.0, 13, 1, 2, 0xdddddd, 255);
+    }
+    // katta ▶ belgisi (to'xtatilgan va boşlanmagan)
+    if !v.playing && v.state == 1 && (v.cur_ms == 0 || v.ended) {
+        let (cx, cy) = (cw as i32 / 2, ch as i32 / 2);
+        let r = (ch.min(cw) as i32 / 6).clamp(10, 40);
+        for y in -r..=r {
+            for x in -r..=r {
+                let (px, py) = (cx + x, cy + y);
+                if px < 0 || py < 0 || px as usize >= cw || py as usize >= ch || x * x + y * y > r * r {
+                    continue;
+                }
+                let i = py as usize * cw + px as usize;
+                let tri = x > -r / 3 - 2 && x < r / 2 && y.abs() * 3 < (r / 2 - x) * 2;
+                cv.px[i] = if tri { 0xffffff } else { blend(cv.px[i], 0x000000, 150) };
+            }
+        }
+    }
+    if !v.controls {
+        return;
+    }
+    // boşqaruv paneli: ▶/❚❚, jarayon çizig'i, vaqt
+    let bh = 24usize.min(ch);
+    let y0 = ch - bh;
+    for y in y0..ch {
+        for x in 0..cw {
+            let i = y * cw + x;
+            cv.px[i] = blend(cv.px[i], 0x000000, 170);
+        }
+    }
+    let cyb = y0 + bh / 2;
+    for dy in 0..10usize {
+        for dx in 0..10usize {
+            let (x, y) = (8 + dx, cyb - 5 + dy);
+            if x >= cw || y >= ch {
+                continue;
+            }
+            let on = if v.playing { dx < 3 || (6..9).contains(&dx) } else { dy.abs_diff(5) * 2 <= 10 - dx };
+            if on {
+                cv.px[y * cw + x] = 0xffffff;
+            }
+        }
+    }
+    let label = alloc::format!("{} / {}", fmt_time(v.cur_ms), fmt_time(v.dur_ms));
+    let tw = crate::gfx::text_width(&label, 11);
+    let (bx0, bx1) = (28usize, cw.saturating_sub(tw + 14));
+    if bx1 > bx0 + 10 {
+        let frac = if v.dur_ms > 0 { (v.cur_ms.min(v.dur_ms) as usize * (bx1 - bx0)) / v.dur_ms as usize } else { 0 };
+        for x in bx0..bx1 {
+            for y in cyb - 2..cyb + 2 {
+                cv.px[y * cw + x] = if x - bx0 <= frac { 0xff9500 } else { 0x6a6a6a };
+            }
+        }
+        let kx = bx0 + frac;
+        for dy in 0..9usize {
+            for dx in 0..9usize {
+                let (x, y) = (kx + dx, cyb + dy);
+                if dx.abs_diff(4) * dx.abs_diff(4) + dy.abs_diff(4) * dy.abs_diff(4) <= 16 && x >= 4 && x - 4 < cw && y >= 4 && y - 4 < ch {
+                    cv.px[(y - 4) * cw + x - 4] = 0xffffff;
+                }
+            }
+        }
+    }
+    cv.fill_text(&label, cw as f32 - 6.0, cyb as f32, 11, 2, 2, 0xffffff, 255);
+}
+
+/// Video ustiga bosiş: panel jarayon çizig'ida — qidiriş, boşqa joyda — ijro / pauza.
+fn web_video_click(w: &mut Web, k: usize, fx: f32, fy: f32) {
+    let Some(v) = w.doc.videos.get_mut(k) else { return };
+    if v.state != 1 {
+        return;
+    }
+    let cw = w.doc.canvases.get(v.canvas).map(|c| c.w).unwrap_or(1) as f32;
+    let ch = w.doc.canvases.get(v.canvas).map(|c| c.h).unwrap_or(1) as f32;
+    let (x, y) = (fx * cw, fy * ch);
+    let label = alloc::format!("{} / {}", fmt_time(v.cur_ms), fmt_time(v.dur_ms));
+    let bx1 = cw - crate::gfx::text_width(&label, 11) as f32 - 14.0;
+    if v.controls && y >= ch - 24.0 && x >= 24.0 && x <= bx1 + 4.0 && bx1 > 38.0 {
+        let frac = ((x - 28.0) / (bx1 - 28.0)).clamp(0.0, 1.0);
+        v.seek = Some((frac * v.dur_ms as f32) as u64);
+    } else {
+        v.playing = !v.playing;
+    }
+    v.dirty = true;
+}
+
 fn web_animating(web: &Web) -> bool {
     if web.doc.fx.is_empty() {
         return false;
@@ -14608,6 +15030,11 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
             .or(under.first())
             .map(|it| (it.el, it.link.clone(), it.input));
         let det_hit = under.iter().find(|it| it.det != NO_EL).map(|it| it.det);
+        let vid_hit = under.iter().find_map(|it| {
+            let ci = it.img.filter(|&i| i >= CANVAS_IMG)? - CANVAS_IMG;
+            let k = web.doc.videos.iter().position(|v| v.canvas == ci)?;
+            Some((k, (lx.saturating_sub(it.x)) as f32 / it.w.max(1) as f32, (ly.saturating_sub(it.y)) as f32 / it.h.max(1) as f32))
+        });
         let range_t = under.iter().find(|it| it.input != NO_EL).map(|it| (lx.saturating_sub(it.x)) as f32 / it.w.max(1) as f32);
         let base = match &web.doc.base {
             Some(b) => crate::net::http::join(&web.url, b),
@@ -14619,6 +15046,13 @@ fn web_click(win: &mut Window, cx: usize, cy: usize) -> bool {
             if let Some(eng) = w.js.as_mut() {
                 eng.focus_change(None, &mut w.doc, crate::timer::uptime_ms());
             }
+        }
+        if let Some((k, fx, fy)) = vid_hit {
+            web_video_click(w, k, fx, fy);
+            let now = crate::timer::uptime_ms();
+            w.vt_last = 0;
+            web_video_tick(w, now);
+            return true;
         }
         // <summary> — <details> ni oçiş/yopiş
         if let Some(d) = det_hit {

@@ -1081,6 +1081,15 @@ fn compute_window(n: usize) -> Vec<f32> {
 
 fn decode_full(d: &[u8]) -> Option<Clip> {
     let stream = ogg::parse(d)?;
+    decode_packets(&stream.packets)
+}
+
+/// Vorbis paketlari (3 ta sarlavha + audio) dan — WebM / Matroska yöllari uçun.
+pub fn decode_packets(packets: &[Vec<u8>]) -> Option<Clip> {
+    struct S<'a> {
+        packets: &'a [Vec<u8>],
+    }
+    let stream = S { packets };
     if stream.packets.len() < 3 {
         return None;
     }

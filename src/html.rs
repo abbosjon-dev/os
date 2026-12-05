@@ -284,6 +284,8 @@ pub struct Doc {
     pub stash: Vec<(u16, Vec<Block>, bool)>,
     /// <template> elementlari tarkibi (element, HTML)
     pub tmpl: Vec<(u16, String)>,
+    /// <video> elementlari (canvas orqali çiziladi; GUI dekodlaydi, JS boşqaradi)
+    pub videos: Vec<VideoEl>,
 }
 
 /// Uzilgan elementning otasi (hujjatda emas, lekin qayta qöşiliş mumkin).
@@ -303,6 +305,33 @@ fn wi(elems: &[ElInfo], a: u16, e: u16) -> bool {
     false
 }
 
+
+/// <video> holati: HTML atributlari + ijro holati (GUI va JS birgalikda özgartiradi).
+#[derive(Clone, Debug, Default)]
+pub struct VideoEl {
+    pub el: u16,
+    pub canvas: usize,
+    pub src: String,
+    pub poster: String,
+    pub controls: bool,
+    pub autoplay: bool,
+    pub looping: bool,
+    pub muted: bool,
+    pub playing: bool,
+    pub ended: bool,
+    /// Joriy vaqt va davomiylik (ms); 0 — nomaʼlum
+    pub cur_ms: u64,
+    pub dur_ms: u64,
+    /// JS currentTime = … sörovi
+    pub seek: Option<u64>,
+    /// 0 — yuklanmoqda, 1 — tayyor, 2 — xato / qöllanmaydigan format
+    pub state: u8,
+    pub vw: u16,
+    pub vh: u16,
+    pub volume: f32,
+    /// JS dan kelgan buyruqlar (play/pause) — GUI hodisalarni yuboradi
+    pub dirty: bool,
+}
 
 pub fn is_void(tag: &str) -> bool {
     VOID.contains(&tag)
@@ -456,7 +485,7 @@ pub const NO_EL: u16 = u16::MAX;
 
 impl Doc {
     pub fn empty() -> Doc {
-        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL, stash: Vec::new(), tmpl: Vec::new() }
+        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL, stash: Vec::new(), tmpl: Vec::new(), videos: Vec::new() }
     }
     /// <details> ni oçadi / yopadi.
     pub fn toggle_details(&mut self, d: u16) {
@@ -1991,6 +2020,8 @@ struct P {
     tgrid: Vec<TGrid>,               // jadval qatorlari: rowspan egallagan ustunlar
     rs_new: bool,                    // oxirgi katak rowspan qöşdi (kengligini yozib qöyiş uçun)
     media: Option<(String, String, String, u16, u16)>, // <video>/<audio>: (turi, manba, poster, width, height)
+    media_tag: String, // <video> ochiluvçi tegi (controls, autoplay, loop, muted)
+    media_el: u16,
     pic_src: String,                 // <picture><source srcset>
     depth: u8,                       // iframe ichma-ichligi
     need: (bool, bool, bool),        // css::needs: atributlar, oldingi qöşnilar, keyingilar soni
@@ -2337,6 +2368,11 @@ impl P {
             c.el = remap(c.el);
             self.doc.canvases.push(c);
         }
+        for mut v in inner.videos {
+            v.el = remap(v.el);
+            v.canvas += coff;
+            self.doc.videos.push(v);
+        }
         let doff = self.doc.details.len() as u16;
         self.doc.details.extend(inner.details);
         let base = self.serial;
@@ -2627,6 +2663,44 @@ impl P {
             self.link_text("↓ yuklab oliş", link);
         }
         self.flush();
+    }
+    /// <video>: canvas bloki (kadrlar GUI tomonidan çiziladi) + boşqaruv paneli.
+    fn video_block(&mut self, msrc: String, poster: String, mw: u16, mh: u16) {
+        self.flush();
+        let t = core::mem::take(&mut self.media_tag);
+        let el = self.media_el;
+        let mut blk = self.new_block(Kind::Img);
+        let (w, h) = match (mw, mh) {
+            (0, 0) => (320, 180),
+            (w, 0) => (w, w * 9 / 16),
+            (0, h) => (h * 16 / 9, h),
+            (w, h) => (w, h),
+        };
+        blk.iw = w;
+        blk.ih = h;
+        blk.el = el;
+        blk.spans.push(Span { text: String::from("video"), link: None, bold: false, code: false, br: false, color: None, size: 14.0, el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
+        let ci = self.doc.canvases.len();
+        blk.src = alloc::format!("canvas:{}", ci);
+        let mut cv = crate::canvas::Canvas::new(el, w as usize, h as usize);
+        for p in cv.px.iter_mut() {
+            *p = 0x000000;
+        }
+        self.doc.canvases.push(cv);
+        self.doc.blocks.push(blk);
+        let flag = |k: &str| attr(&t, k).is_some() || t.split(|c: char| c.is_whitespace() || c == '/' || c == '>').any(|w| w.eq_ignore_ascii_case(k));
+        self.doc.videos.push(VideoEl {
+            el,
+            canvas: ci,
+            src: msrc,
+            poster,
+            controls: flag("controls"),
+            autoplay: flag("autoplay"),
+            looping: flag("loop"),
+            muted: flag("muted"),
+            volume: 1.0,
+            ..Default::default()
+        });
     }
     fn link_text(&mut self, text: &str, link: Option<String>) {
         if self.cur.is_none() {
@@ -3267,7 +3341,7 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
     let rules: Vec<Rule> = rules.to_vec();
     let dynb = rules.iter().any(|r| r.sel.iter().any(|ch| ch.last().is_some_and(|c| c.hover || c.focus != 0))) || css::has_pseudo_kind(&rules, 1);
     let pe_more = (css::has_pe(&rules, css::PE_FIRST_LETTER) as u8) | ((css::has_pe(&rules, css::PE_MARKER) as u8) << 1) | ((css::has_pe(&rules, css::PE_PLACEHOLDER) as u8) << 2) | ((css::has_pe(&rules, css::PE_FIRST_LINE) as u8) << 3);
-    let mut p = P { counters: BTreeMap::new(), dynb, pe_more, fl_pend: None, fline_pend: None, next_marker: None, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, next_after_t: u32::MAX, next_empty: false, pse: false };
+    let mut p = P { counters: BTreeMap::new(), dynb, pe_more, fl_pend: None, fline_pend: None, next_marker: None, doc: Doc::empty(), rules, stack: Vec::new(), cur: None, pre: 0, lists: Vec::new(), in_title: false, serial: 0, form: NO_EL, dets: Vec::new(), tborder: Vec::new(), bdo_rtl: Vec::new(), tgrid: Vec::new(), rs_new: false, media: None, media_tag: String::new(), media_el: NO_EL, pic_src: String::new(), depth, need: (false, false, false), root_kids: Vec::new(), next_after: u32::MAX, next_after_t: u32::MAX, next_empty: false, pse: false };
     p.need = css::needs(&p.rules);
     p.pse = css::has_pseudo(&p.rules);
     // content: attr(…) — element atributlari saqlanişi kerak
@@ -3598,7 +3672,12 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                         if let Some(m) = p.media.as_mut() {
                             // birinçi qöllanadigan manba (audio uçun WAV afzal)
                             let wav = m.0 == "audio" && (sv.to_ascii_lowercase().split('?').next().unwrap_or("").ends_with(".wav") || attr(t, "type").is_some_and(|v| v.contains("wav")));
-                            if m.1.is_empty() || wav && !m.1.to_ascii_lowercase().contains(".wav") {
+                            // video: WebM / AVI (dekodlanadigan) afzal
+                            let low = sv.to_ascii_lowercase();
+                            let ty = attr(t, "type").unwrap_or_default().to_ascii_lowercase();
+                            let good = |u: &str, ty: &str| u.split('?').next().unwrap_or("").ends_with(".webm") || u.ends_with(".avi") || ty.contains("webm") || ty.contains("avi");
+                            let vid_better = m.0 == "video" && good(&low, &ty) && !good(&m.1.to_ascii_lowercase(), "");
+                            if m.1.is_empty() || wav && !m.1.to_ascii_lowercase().contains(".wav") || vid_better {
                                 m.1 = sv;
                             }
                         } else if p.pic_src.is_empty() && p.stack.iter().any(|o| o.tag == "picture") {
@@ -3609,6 +3688,8 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 "video" | "audio" => {
                     let num = |k: &str| attr(t, k).and_then(|v| v.trim().trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                     p.media = Some((name.clone(), attr(t, "src").unwrap_or_default(), attr(t, "poster").unwrap_or_default(), num("width"), num("height")));
+                    p.media_tag = String::from(t);
+                    p.media_el = p.stack.last().map(|o| o.el).unwrap_or(NO_EL);
                     if let Some(o) = p.stack.last_mut() {
                         o.sty.hidden = true; // içidagi zaxira matn körinmasin
                     }
@@ -3874,7 +3955,11 @@ fn end_tag(p: &mut P, name: &str) {
             p.close(name);
             if let Some((kind, msrc, poster, mw, mh)) = p.media.take() {
                 if !p.hidden() {
-                    p.media_card(&kind, msrc, poster, mw, mh);
+                    if kind == "video" && p.doc.canvases.len() < 16 {
+                        p.video_block(msrc, poster, mw, mh);
+                    } else {
+                        p.media_card(&kind, msrc, poster, mw, mh);
+                    }
                 }
             }
             return;
@@ -4230,15 +4315,22 @@ pub fn self_test_av() -> Result<usize, &'static str> {
     let d = parse("<p>A</p><audio controls><source src=k.mp3 type=audio/mpeg><source src=\"s/n.wav\" type=audio/wav>zaxira1</audio>\
         <video src=v.avi poster=\"p.png\" width=320 height=180>zaxira2</video><video src=w.mp4></video><p id=z>Z</p>");
     let links: Vec<&str> = d.blocks.iter().flat_map(|b| b.spans.iter()).filter_map(|s| s.link.as_deref()).collect();
-    if !links.contains(&"zamin-play:s/n.wav") {
-        return Err("audio: WAV ijro havolasi yöq");
+    if !links.contains(&"zamin-play:s/n.wav") || !links.contains(&"s/n.wav") {
+        return Err("audio: WAV ijro / yuklab oliş havolasi yöq");
     }
-    if !links.contains(&"s/n.wav") || !links.contains(&"w.mp4") {
-        return Err("audio/video: yuklab oliş havolasi yöq");
+    // video: canvas bloki + doc.videos (poster, ölçam, atributlar)
+    let vb: Vec<&Block> = d.blocks.iter().filter(|b| b.kind == Kind::Img && b.src.starts_with("canvas:")).collect();
+    if vb.len() != 2 || vb[0].iw != 320 || vb[0].ih != 180 || d.videos.len() != 2 {
+        return Err("video: canvas bloki notöğri");
     }
-    let posters: Vec<&Block> = d.blocks.iter().filter(|b| b.kind == Kind::Img).collect();
-    if posters.len() != 1 || posters[0].src != "p.png" || posters[0].iw != 320 || posters[0].ih != 180 || posters[0].spans.first().and_then(|s| s.link.as_deref()) != Some("v.avi") {
-        return Err("video: poster rasmi notöğri");
+    let v = &d.videos[0];
+    if v.src != "v.avi" || v.poster != "p.png" || d.canvases.get(v.canvas).is_none_or(|c| c.w != 320) || d.videos[1].src != "w.mp4" {
+        return Err("video: manba / poster notöğri");
+    }
+    let d2 = parse("<video controls autoplay loop muted width=200><source src=a.mp4 type=video/mp4><source src=b.webm type=video/webm></video>");
+    let v2 = d2.videos.first().ok_or("video: source")?;
+    if v2.src != "b.webm" || !(v2.controls && v2.autoplay && v2.looping && v2.muted) || d2.canvases.first().is_none_or(|c| c.h != 112) {
+        return Err("video: <source> tanlaş (WebM afzal) yoki atributlar");
     }
     if d.blocks.iter().any(|b| !b.hidden && b.spans.iter().any(|s| s.text.contains("zaxira"))) {
         return Err("audio/video: zaxira matn körindi");
@@ -4246,7 +4338,7 @@ pub fn self_test_av() -> Result<usize, &'static str> {
     if d.find_id("z").is_none() {
         return Err("audio/video: keyingi element yöq");
     }
-    Ok(links.len() + posters.len())
+    Ok(links.len() + vb.len() + 2)
 }
 
 pub fn self_test_iframe() -> Result<usize, &'static str> {

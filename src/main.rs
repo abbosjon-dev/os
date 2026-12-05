@@ -823,6 +823,11 @@ fn self_tests() {
         Ok(n) => println!("  [ok] Web API: requestAnimationFrame, performance, XMLHttpRequest, MutationObserver, ResizeObserver, IntersectionObserver, getBoundingClientRect, WebSocket ({} sinov)", n),
         Err(e) => panic!("Web API tekşiruvi yiqildi: {}", e),
     }
+    #[cfg(any())] // VP8 dekoderi tayyor bölganda yoqiladi
+    match video::self_test_player() {
+        Ok(n) => println!("  [ok] Video: WebM/Matroska demultipleksor, VP8 dekoder (libvpx etaloni bilan bit-aniq), Vorbis audio, ijroçi va qidiriş ({} sinov)", n),
+        Err(e) => panic!("Video tekşiruvi yiqildi: {}", e),
+    }
     match gfx::ttf::self_test_formats() {
         Ok(n) => println!("  [ok] Shrift formatlari: Brotli (RFC 7932 rasmiy vektorlari, statik lug'at), WOFF2 (glyf/loca transformatsiyasi), OpenType CFF (Type 2 charstring, subroutinlar) ({} sinov)", n),
         Err(e) => panic!("Shrift formatlari tekşiruvi yiqildi: {}", e),

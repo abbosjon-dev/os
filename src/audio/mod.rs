@@ -196,3 +196,8 @@ pub fn is_audio_ext(name: &str) -> bool {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     matches!(ext.as_str(), "wav" | "wave" | "aif" | "aiff" | "aifc" | "mp3" | "flac" | "ogg" | "m4a" | "aac" | "opus")
 }
+
+/// Vorbis paketlaridan (WebM audio yöli: 3 sarlavha + audio paketlar).
+pub fn vorbis_packets(p: &[alloc::vec::Vec<u8>]) -> Option<Clip> {
+    vorbis::decode_packets(p)
+}

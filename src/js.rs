@@ -488,6 +488,14 @@ fn strip_zv(h: &str) -> String {
     out
 }
 
+/// HTMLMediaElement xossalari / metodlari (<video>).
+fn is_media_key(k: &str) -> bool {
+    matches!(
+        k,
+        "play" | "pause" | "load" | "canPlayType" | "fastSeek" | "currentTime" | "duration" | "paused" | "ended" | "muted" | "volume" | "loop" | "autoplay" | "controls" | "videoWidth" | "videoHeight" | "readyState" | "networkState" | "currentSrc" | "src" | "poster" | "playbackRate" | "defaultPlaybackRate" | "error"
+    )
+}
+
 /// Hujjat elementining öz xossasi (custom element nusxasiga emas, elementga yoziladi).
 fn is_dom_key(k: &str) -> bool {
     matches!(
@@ -5231,6 +5239,36 @@ impl Engine {
                 }
                 _ => Value::Undef,
             },
+            Value::Elem(i) if doc.videos.iter().any(|v| v.el as usize == *i) && is_media_key(key) => {
+                let k = doc.videos.iter().position(|v| v.el as usize == *i).unwrap_or(0);
+                let v = &doc.videos[k];
+                let secs = |ms: u64| Value::Num(ms as f64 / 1000.0);
+                match key {
+                    "play" => Value::Native("media.play", Box::new(obj.clone())),
+                    "pause" => Value::Native("media.pause", Box::new(obj.clone())),
+                    "load" => Value::Native("media.load", Box::new(obj.clone())),
+                    "canPlayType" => Value::Native("media.canPlay", Box::new(obj.clone())),
+                    "fastSeek" => Value::Native("media.seek", Box::new(obj.clone())),
+                    "currentTime" => secs(v.seek.unwrap_or(v.cur_ms)),
+                    "duration" => if v.state == 1 { secs(v.dur_ms) } else { Value::Num(f64::NAN) },
+                    "paused" => Value::Bool(!v.playing),
+                    "ended" => Value::Bool(v.ended),
+                    "muted" => Value::Bool(v.muted),
+                    "volume" => Value::Num(v.volume as f64),
+                    "loop" => Value::Bool(v.looping),
+                    "autoplay" => Value::Bool(v.autoplay),
+                    "controls" => Value::Bool(v.controls),
+                    "videoWidth" => Value::Num(v.vw as f64),
+                    "videoHeight" => Value::Num(v.vh as f64),
+                    "readyState" => Value::Num(if v.state == 1 { 4.0 } else { 0.0 }),
+                    "networkState" => Value::Num(if v.state == 0 { 2.0 } else { 1.0 }),
+                    "currentSrc" | "src" => Value::str(&v.src),
+                    "poster" => Value::str(&v.poster),
+                    "playbackRate" | "defaultPlaybackRate" => Value::Num(1.0),
+                    "error" => if v.state == 2 { Value::Obj(Rc::new(RefCell::new(alloc::vec![(String::from("code"), Value::Num(4.0)), (String::from("message"), Value::str("MEDIA_ERR_SRC_NOT_SUPPORTED"))]))) } else { Value::Null },
+                    _ => Value::Undef,
+                }
+            }
             Value::Elem(i) => match key {
                 "textContent" | "innerText" => Value::str(&doc.text_of(*i)),
                 "innerHTML" => Value::str(&doc.html_of(*i, false)),
@@ -5457,6 +5495,35 @@ impl Engine {
                         b.push(Value::Undef);
                     }
                     b[i] = v;
+                }
+            }
+            Value::Elem(i) if doc.videos.iter().any(|x| x.el as usize == *i) && matches!(key, "currentTime" | "muted" | "volume" | "loop" | "autoplay" | "controls" | "src" | "poster" | "playbackRate") => {
+                let k = doc.videos.iter().position(|x| x.el as usize == *i).unwrap_or(0);
+                let m = &mut doc.videos[k];
+                match key {
+                    "currentTime" => {
+                        let t = v.num();
+                        if t.is_finite() && t >= 0.0 {
+                            m.seek = Some((t * 1000.0) as u64);
+                            m.dirty = true;
+                        }
+                    }
+                    "muted" => {
+                        m.muted = v.truthy();
+                        m.dirty = true;
+                    }
+                    "volume" => m.volume = (v.num() as f32).clamp(0.0, 1.0),
+                    "loop" => m.looping = v.truthy(),
+                    "autoplay" => m.autoplay = v.truthy(),
+                    "controls" => m.controls = v.truthy(),
+                    "src" => {
+                        m.src = v.to_string();
+                        m.state = 0;
+                        m.playing = false;
+                        m.dirty = true;
+                    }
+                    "poster" => m.poster = v.to_string(),
+                    _ => {}
                 }
             }
             Value::Elem(i) => match key {
@@ -7945,6 +8012,44 @@ impl Engine {
                     None => self.ce_waits.push((name, p.clone())),
                 }
                 Value::Promise(p)
+            }
+            "media.play" | "media.pause" | "media.load" | "media.seek" => {
+                let i = as_el(&this).unwrap_or(usize::MAX);
+                let p = new_prom();
+                if let Some(m) = doc.videos.iter_mut().find(|v| v.el as usize == i) {
+                    match name {
+                        "media.play" => {
+                            if m.ended {
+                                m.seek = Some(0);
+                                m.ended = false;
+                            }
+                            m.playing = true;
+                        }
+                        "media.pause" => m.playing = false,
+                        "media.seek" => m.seek = Some((arg(0).num().max(0.0) * 1000.0) as u64),
+                        _ => {
+                            m.state = 0;
+                            m.playing = false;
+                            m.cur_ms = 0;
+                        }
+                    }
+                    m.dirty = true;
+                    let failed = m.state == 2 && name == "media.play";
+                    if failed {
+                        self.settle(&p, false, Value::str("NotSupportedError: video formati qöllanmaydi"));
+                        return Ok(Value::Promise(p));
+                    }
+                }
+                self.resolve(&p, Value::Undef);
+                if name == "media.play" || name == "media.pause" {
+                    Value::Promise(p)
+                } else {
+                    Value::Undef
+                }
+            }
+            "media.canPlay" => {
+                let t = arg(0).to_string().to_ascii_lowercase();
+                Value::str(if t.contains("webm") && !t.contains("vp9") && !t.contains("av01") || t.contains("x-msvideo") || t.contains("avi") { "probably" } else if t.contains("ogg") { "maybe" } else { "" })
             }
             "el.attachShadow" => {
                 let Some(h) = as_el(&this) else { return Ok(Value::Null) };
