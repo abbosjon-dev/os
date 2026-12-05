@@ -1895,6 +1895,11 @@ fn parse_compound(s: &str, depth: u8) -> Option<Compound> {
 }
 
 /// "a, b c, ul > li + li" — tanlagiçlar ro'yxati. Noto'g'ri tanlagiç faqat özi taşlanadi.
+/// JS uçun: querySelector / matches / closest tanlagiçlari.
+pub fn parse_selector_list(s: &str) -> Vec<Vec<Compound>> {
+    parse_selectors(s)
+}
+
 fn parse_selectors(s: &str) -> Vec<Vec<Compound>> {
     let mut out = Vec::new();
     for part in split_sel(s, b',') {

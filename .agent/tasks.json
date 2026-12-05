@@ -752,7 +752,7 @@
       "batch": 18,
       "title": "DOM daraxti: removeChild, insertBefore, replaceChild, remove, cloneNode, parentNode/children/siblings, get/setAttribute, dataset, closest/matches, classList toliq",
       "detail": "self-test.",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T100",

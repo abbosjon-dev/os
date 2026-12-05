@@ -157,3 +157,52 @@ pub fn self_test_modules() -> Result<usize, String> {
     }
     Ok(n)
 }
+
+/// DOM daraxti: removeChild, insertBefore, replaceChild, köçiriş, atributlar, dataset,
+/// closest / matches, murakkab tanlagiçlar, innerHTML / outerHTML, cloneNode, fragmentlar.
+pub fn self_test_dom() -> Result<usize, String> {
+    const HTML: &str = "<body><div id=\"app\"><ul id=\"l\"><li class=\"a\">Bir</li><li class=\"b\" data-user-id=\"7\">Ikki</li><li class=\"c\">Uç</li></ul><p id=\"p\">Salom <b id=\"q\">dunyo</b>!</p></div></body>";
+    let cases: &[(&str, &str)] = &[
+        ("$('#l').children.length", "3"),
+        ("const l = $('#l'); l.removeChild(l.children[1]); l.children.length + ':' + l.textContent", "2:BirUç"),
+        ("const l = $('#l'); const li = document.createElement('li'); li.textContent = 'Nol'; l.insertBefore(li, l.firstElementChild); l.firstElementChild.textContent + l.children.length", "Nol4"),
+        ("const l = $('#l'); l.appendChild(l.firstElementChild); [...l.children].map(e => e.textContent).join()", "Ikki,Uç,Bir"),
+        ("const l = $('#l'); const n = document.createElement('li'); n.textContent = 'Yangi'; l.replaceChild(n, l.children[0]); l.textContent", "YangiIkkiUç"),
+        ("const x = $('.b'); x.remove(); x.isConnected + ':' + document.querySelectorAll('li').length", "false:2"),
+        ("const b = $('.b'); b.parentNode.id + b.nextElementSibling.className + b.previousElementSibling.className", "lca"),
+        ("const b = $('.b'); b.setAttribute('title', 'x'); b.getAttribute('title') + b.hasAttribute('data-user-id') + b.dataset.userId + b.getAttribute('yöq')", "xtrue7null"),
+        ("const b = $('.b'); b.dataset.fooBar = 'z'; b.getAttribute('data-foo-bar')", "z"),
+        ("$('#q').closest('div').id + $('.b').matches('ul > li.b') + $('#q').matches('p b') + $('#q').closest('ul')", "apptruetruenull"),
+        ("document.querySelectorAll('#l li:not(.a)').length + document.querySelector('li[data-user-id=\"7\"]').textContent + document.querySelector('ul li:last-child').className", "2Ikkic"),
+        ("const a = $('.a'); a.classList.add('x'); a.classList.replace('a', 'y'); a.className + a.classList.length", "y x2"),
+        ("$('.a').outerHTML", "<li class=\"a\">Bir</li>"),
+        ("$('#l').innerHTML", "<li class=\"a\">Bir</li><li class=\"b\" data-user-id=\"7\">Ikki</li><li class=\"c\">Uç</li>"),
+        ("const c = $('#l').cloneNode(true); $('#app').appendChild(c); document.querySelectorAll('li').length", "6"),
+        ("const ul = document.createElement('ul'); for (const t of ['x', 'y']) { const li = document.createElement('li'); li.textContent = t; li.className = 'n'; ul.appendChild(li); } $('#app').append(ul); document.querySelectorAll('li.n').length + '' + ul.children.length + ul.isConnected", "22true"),
+        ("const f = document.createDocumentFragment(); f.appendChild(document.createElement('span')); f.append('matn'); $('#p').appendChild(f); $('#p').textContent", "Salom dunyo!matn"),
+        ("const n = document.createElement('li'); n.textContent = 'A'; $('.c').after(n); $('#l').lastElementChild.textContent", "A"),
+        ("$('#app').contains($('#q')) + ':' + $('#l').contains($('#q'))", "true:false"),
+        ("const a = $('.a'); a.toggleAttribute('hidden'); a.hasAttribute('hidden') + ':' + a.getAttributeNames().join()", "true:class,hidden"),
+        ("$('#l').insertAdjacentHTML('beforebegin', '<h2 id=\"h\">Sar</h2>'); $('#h').nextElementSibling.id + $('#app').firstElementChild.id", "lh"),
+        ("$('#q').replaceWith('X'); $('#p').textContent", "Salom X!"),
+        ("const d = document.createElement('div'); d.setAttribute('id', 'yangi'); d.dataset.k = '1'; d.style.color = 'red'; d.innerHTML = '<i>i</i>'; d.outerHTML", "<div id=\"yangi\" style=\"color:red;\" data-k=\"1\"><i>i</i></div>"),
+        ("const d = document.createElement('div'); d.className = 'q'; $('#app').prepend(d); d.classList.add('w'); $('#app').firstElementChild.className", "q w"),
+        ("const l = $('#l'); const s = l.lastElementChild; l.replaceChildren(s); l.children.length + s.textContent", "1Uç"),
+        ("let n = 0; const b = document.createElement('button'); b.textContent = 'B'; b.addEventListener('click', () => n++); $('#app').append(b); b.isConnected", "true"),
+    ];
+    let mut n = 0;
+    let mut errs = String::new();
+    for &(code, want) in cases {
+        let mut doc = crate::html::parse(HTML);
+        let full = alloc::format!("const $ = s => document.querySelector(s); {}", code);
+        match crate::js::test_eval_doc(&full, &mut doc) {
+            Ok(got) if got == want => n += 1,
+            Ok(got) => errs.push_str(&alloc::format!("\n    {} → {} (kutilgan {})", code, got, want)),
+            Err(e) => errs.push_str(&alloc::format!("\n    {} → {}", code, e)),
+        }
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    Ok(n)
+}

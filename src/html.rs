@@ -280,6 +280,37 @@ pub struct Doc {
     pub kf: Vec<Kf>,    // @keyframes
     pub bgurls: Vec<String>, // CSS background-image manzillari (yuklanadi)
     pub focused: u16,   // :focus — fokusdagi element (NO_EL — yöq)
+    /// Hujjatdan uzilgan elementlar (removeChild / remove): (element, bloklari, satr içidami)
+    pub stash: Vec<(u16, Vec<Block>, bool)>,
+}
+
+/// Uzilgan elementning otasi (hujjatda emas, lekin qayta qöşiliş mumkin).
+pub const DETACHED: u16 = u16::MAX - 1;
+
+/// `a` element `e` içidami — elementlar ro'yxati böyiça (Doc ni qarzga olmasdan).
+fn wi(elems: &[ElInfo], a: u16, e: u16) -> bool {
+    let mut cur = a;
+    let mut n = 0;
+    while cur != NO_EL && cur != DETACHED && n < 512 {
+        if cur == e {
+            return true;
+        }
+        cur = elems.get(cur as usize).map(|x| x.parent).unwrap_or(NO_EL);
+        n += 1;
+    }
+    false
+}
+
+
+pub fn is_void(tag: &str) -> bool {
+    VOID.contains(&tag)
+}
+
+pub fn esc_text(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+pub fn esc_attr(t: &str) -> String {
+    t.replace('&', "&amp;").replace('"', "&quot;")
 }
 
 /// Effekt holati: transform, şaffoflik, rang, fon.
@@ -423,7 +454,7 @@ pub const NO_EL: u16 = u16::MAX;
 
 impl Doc {
     pub fn empty() -> Doc {
-        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL }
+        Doc { title: String::new(), blocks: Vec::new(), elems: Vec::new(), scripts: Vec::new(), bg: None, color: None, inputs: Vec::new(), forms: Vec::new(), rules: Vec::new(), svgs: Vec::new(), details: Vec::new(), base: None, refresh: None, hovered: Vec::new(), media_on: Vec::new(), src: String::new(), extra_css: String::new(), canvases: Vec::new(), need: (false, false, false), fx: Vec::new(), kf: Vec::new(), bgurls: Vec::new(), focused: NO_EL, stash: Vec::new() }
     }
     /// <details> ni oçadi / yopadi.
     pub fn toggle_details(&mut self, d: u16) {
@@ -454,11 +485,475 @@ impl Doc {
         }
         false
     }
+    // ---------------- DOM daraxti (JS uçun) ----------------
+
+    /// Element hujjatga ulanganmi (ajdodlari orasida uzilgan yöq).
+    pub fn connected(&self, el: usize) -> bool {
+        let mut cur = el as u16;
+        let mut n = 0;
+        while n < 512 {
+            match cur {
+                NO_EL => return true,
+                DETACHED => return false,
+                c => cur = self.elems.get(c as usize).map(|x| x.parent).unwrap_or(DETACHED),
+            }
+            n += 1;
+        }
+        false
+    }
+    /// Uzilgan element ildizining stash indeksi.
+    fn stash_of(&self, el: usize) -> Option<usize> {
+        let mut cur = el as u16;
+        for _ in 0..512 {
+            let p = self.elems.get(cur as usize)?.parent;
+            if p == DETACHED {
+                return self.stash.iter().rposition(|x| x.0 == cur);
+            }
+            if p == NO_EL {
+                return None;
+            }
+            cur = p;
+        }
+        None
+    }
+    /// Bloklar ro'yxati: hujjatniki yoki uzilgan element zaxirasi.
+    fn blocks_for(&self, el: usize) -> &Vec<Block> {
+        match self.stash_of(el) {
+            Some(i) => &self.stash[i].1,
+            None => &self.blocks,
+        }
+    }
+    /// Element tegişli birinçi blok (yoki uning span lari bor blok).
+    fn first_block_in(&self, list: &[Block], el: usize) -> Option<usize> {
+        let e = el as u16;
+        list.iter().position(|b| wi(&self.elems, b.el, e) || b.spans.iter().any(|s| wi(&self.elems, s.el, e)))
+    }
+    fn last_block_in(&self, list: &[Block], el: usize) -> Option<usize> {
+        let e = el as u16;
+        list.iter().rposition(|b| wi(&self.elems, b.el, e) || b.spans.iter().any(|s| wi(&self.elems, s.el, e)))
+    }
+    /// Hujjat tartibidagi örni (aka-ukalarni saralaş uçun).
+    fn order_key(&self, el: usize) -> usize {
+        match self.first_block_in(self.blocks_for(el), el) {
+            Some(k) => k * 4096 + (el & 4095),
+            None => usize::MAX / 2 + el,
+        }
+    }
+    /// Bevosita bola elementlar (hujjat tartibida).
+    pub fn kids(&self, el: usize) -> Vec<usize> {
+        let e = el as u16;
+        let mut v: Vec<usize> = (0..self.elems.len()).filter(|&k| self.elems[k].parent == e && !matches!(self.elems[k].tag.as_str(), "#frame")).collect();
+        if v.len() > 1 {
+            let mut keyed: Vec<(usize, usize)> = v.iter().map(|&k| (self.order_key(k), k)).collect();
+            keyed.sort();
+            v = keyed.into_iter().map(|x| x.1).collect();
+        }
+        v
+    }
+    /// Element atributi (id / class / style ham).
+    pub fn get_attr(&self, el: usize, name: &str) -> Option<String> {
+        let e = self.elems.get(el)?;
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "id" if !e.id.is_empty() => return Some(e.id.clone()),
+            "class" if !e.classes.is_empty() => return Some(e.classes.join(" ")),
+            "style" if !e.style.is_empty() => return Some(e.style.clone()),
+            "id" | "class" | "style" => {}
+            _ => {}
+        }
+        if name == "value" {
+            if let Some(k) = self.input_of(el) {
+                return Some(self.inputs[k].value.clone());
+            }
+        }
+        e.attrs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone())
+    }
+    /// Atributlar ro'yxati (tartib saqlanadi).
+    pub fn attr_list(&self, el: usize) -> Vec<(String, String)> {
+        let Some(e) = self.elems.get(el) else { return Vec::new() };
+        let mut v: Vec<(String, String)> = Vec::new();
+        if !e.id.is_empty() {
+            v.push((String::from("id"), e.id.clone()));
+        }
+        if !e.classes.is_empty() {
+            v.push((String::from("class"), e.classes.join(" ")));
+        }
+        if !e.style.is_empty() {
+            v.push((String::from("style"), e.style.clone()));
+        }
+        for (k, val) in &e.attrs {
+            if !matches!(k.as_str(), "id" | "class" | "style") {
+                v.push((k.clone(), val.clone()));
+            }
+        }
+        v
+    }
+    /// Atributni özgartiriş (id / class / style alohida maydonlarga).
+    pub fn set_attr(&mut self, el: usize, name: &str, val: Option<&str>) {
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "id" => {
+                if let Some(e) = self.elems.get_mut(el) {
+                    e.id = String::from(val.unwrap_or(""));
+                }
+            }
+            "class" => {
+                if let Some(e) = self.elems.get_mut(el) {
+                    e.classes = val.unwrap_or("").split_whitespace().map(String::from).collect();
+                }
+                self.restyle(el);
+            }
+            "style" => {
+                if let Some(e) = self.elems.get_mut(el) {
+                    e.style = String::from(val.unwrap_or(""));
+                }
+                for (k, v) in crate::css::parse_decls(val.unwrap_or("")) {
+                    self.set_style(el, &k, &v);
+                }
+            }
+            "hidden" => self.set_style(el, "display", if val.is_some() { "none" } else { "block" }),
+            "src" if val.is_some() => {
+                let v = String::from(val.unwrap_or(""));
+                for b in self.blocks.iter_mut().filter(|b| b.el as usize == el && b.kind == Kind::Img) {
+                    b.src = v.clone();
+                }
+            }
+            "href" => {
+                let l = val.map(String::from);
+                let e = el as u16;
+                for b in self.blocks.iter_mut() {
+                    for sp in b.spans.iter_mut().filter(|sp| sp.el == e && sp.link.is_some()) {
+                        sp.link = l.clone();
+                    }
+                }
+            }
+            "value" => {
+                if let Some(k) = self.input_of(el) {
+                    self.inputs[k].value = String::from(val.unwrap_or(""));
+                }
+            }
+            _ => {}
+        }
+        if let Some(e) = self.elems.get_mut(el) {
+            e.attrs.retain(|(k, _)| *k != name);
+            if let Some(v) = val {
+                e.attrs.push((name.clone(), String::from(v)));
+            }
+        }
+        if self.need.0 && !matches!(name.as_str(), "class" | "style") {
+            self.restyle(el);
+        }
+    }
+    /// Tanlagiç elementga mosmi (to'liq CSS tanlagiçlari: avlod, bola, atribut, psevdo-klasslar).
+    pub fn el_matches(&self, el: usize, sel: &[Vec<crate::css::Compound>]) -> bool {
+        if el >= self.elems.len() {
+            return false;
+        }
+        let ch = self.chain(el);
+        let refs: Vec<ElRef> = ch
+            .iter()
+            .map(|&k| {
+                let i = &self.elems[k];
+                ElRef { tag: &i.tag, id: &i.id, classes: &i.classes, attrs: &i.attrs, nth: i.nth, after: i.after, after_t: i.after_t, empty: i.empty, hover: self.hovered.contains(&(k as u16)), focus: if self.focused as usize == k { 3 } else { 0 }, ..ElRef::default() }
+            })
+            .collect();
+        let Some((me, anc)) = refs.split_last() else { return false };
+        sel.iter().any(|c| crate::css::matches(c, me, anc))
+    }
+    /// Elementni hujjatdan uzish (bloklari zaxiraga — keyin qayta qöşiliş mumkin).
+    pub fn detach(&mut self, el: usize) {
+        if el >= self.elems.len() || self.elems[el].parent == DETACHED {
+            return;
+        }
+        let e = el as u16;
+        let si = self.stash_of(el);
+        let list = match si {
+            Some(i) => core::mem::take(&mut self.stash[i].1),
+            None => core::mem::take(&mut self.blocks),
+        };
+        let mut keep = Vec::with_capacity(list.len());
+        let mut taken = Vec::new();
+        let mut inline = false;
+        for mut b in list {
+            if wi(&self.elems, b.el, e) {
+                taken.push(b);
+            } else if b.spans.iter().any(|s| wi(&self.elems, s.el, e)) {
+                let mut t = b.clone();
+                t.spans.retain(|s| wi(&self.elems, s.el, e));
+                b.spans.retain(|s| !wi(&self.elems, s.el, e));
+                taken.push(t);
+                inline = true;
+                if !b.spans.is_empty() || b.kind == Kind::Img {
+                    keep.push(b);
+                }
+            } else {
+                keep.push(b);
+            }
+        }
+        match si {
+            Some(i) => self.stash[i].1 = keep,
+            None => self.blocks = keep,
+        }
+        self.stash.push((e, taken, inline));
+        self.elems[el].parent = DETACHED;
+        if self.focused != NO_EL && wi(&self.elems, self.focused, e) {
+            self.focused = NO_EL;
+        }
+    }
+    /// Qöşiş örni: `before` bolasi oldidan yoki `parent` oxiriga. (ro'yxat, indeks, satr içi bloki)
+    fn insert_pos(&self, list: &[Block], parent: usize, before: Option<usize>, inline: bool) -> (usize, Option<(usize, usize)>) {
+        if let Some(b) = before {
+            if let Some(k) = self.first_block_in(list, b) {
+                let whole = wi(&self.elems, list[k].el, b as u16);
+                if !whole {
+                    let sp = list[k].spans.iter().position(|s| wi(&self.elems, s.el, b as u16)).unwrap_or(0);
+                    return (k, Some((k, sp)));
+                }
+                return (k, None);
+            }
+        }
+        match self.last_block_in(list, parent) {
+            Some(k) => {
+                // ota satr içi element bölsa (span) — uning bloki oxiriga
+                if !wi(&self.elems, list[k].el, parent as u16) {
+                    let sp = list[k].spans.iter().rposition(|s| wi(&self.elems, s.el, parent as u16)).map(|x| x + 1).unwrap_or(list[k].spans.len());
+                    return (k + 1, Some((k, sp)));
+                }
+                // satr içi bölak blok otaning öz satri oxiriga (p.append('matn'))
+                if inline && list[k].el as usize == parent && list[k].kind != Kind::Img && list[k].kind != Kind::Hr {
+                    return (k + 1, Some((k, list[k].spans.len())));
+                }
+                (k + 1, None)
+            }
+            None => {
+                let e = parent as u16;
+                let at = (0..list.len()).find(|&k| list[k].el != NO_EL && list[k].el > e && !wi(&self.elems, list[k].el, e)).unwrap_or(list.len());
+                (at, None)
+            }
+        }
+    }
+    /// Bloklarni joylaş (hujjatga yoki uzilgan ota zaxirasiga).
+    fn place(&mut self, parent: usize, before: Option<usize>, mut blocks: Vec<Block>, inline: bool) {
+        let si = self.stash_of(parent).or_else(|| if self.elems.get(parent).is_some_and(|x| x.parent == DETACHED) { self.stash.iter().rposition(|x| x.0 as usize == parent) } else { None });
+        let mut list = match si {
+            Some(i) => core::mem::take(&mut self.stash[i].1),
+            None => core::mem::take(&mut self.blocks),
+        };
+        let (at, span_at) = self.insert_pos(&list, parent, before, inline);
+        match (inline, span_at) {
+            (true, Some((k, sp))) => {
+                let spans: Vec<Span> = blocks.into_iter().flat_map(|b| b.spans).collect();
+                let sp = sp.min(list[k].spans.len());
+                list[k].spans.splice(sp..sp, spans);
+            }
+            _ => {
+                // satr içi bölakni ota satri içiga qöşa olmasak — alohida blok (ota uslubi bilan)
+                if let Some(t) = at.checked_sub(1).and_then(|k| list.get(k)).or(list.get(at)) {
+                    for b in blocks.iter_mut().filter(|b| b.bg.is_none()) {
+                        b.bg = t.bg;
+                        b.bgk = t.bgk;
+                    }
+                }
+                let at = at.min(list.len());
+                list.splice(at..at, blocks);
+            }
+        }
+        match si {
+            Some(i) => self.stash[i].1 = list,
+            None => self.blocks = list,
+        }
+    }
+    /// Mavjud elementni `parent` ga (before oldidan) köçiriş. false — mumkin emas (aylanma).
+    pub fn attach(&mut self, el: usize, parent: usize, before: Option<usize>) -> bool {
+        if el >= self.elems.len() || parent >= self.elems.len() || el == parent || wi(&self.elems, parent as u16, el as u16) {
+            return false;
+        }
+        if before == Some(el) {
+            return true;
+        }
+        self.detach(el);
+        let Some(si) = self.stash.iter().rposition(|x| x.0 as usize == el) else { return false };
+        let (_, blocks, inline) = self.stash.remove(si);
+        self.elems[el].parent = parent as u16;
+        self.place(parent, before, blocks, inline);
+        true
+    }
+    /// HTML bölagini `parent` ga (before oldidan) qöşiş; qaytaradi — yangi elementlar oralig'i.
+    pub fn insert_html(&mut self, parent: usize, before: Option<usize>, src: &str) -> core::ops::Range<usize> {
+        let e = parent as u16;
+        let mut d = parse_frag(src, &self.rules);
+        let off = self.elems.len() as u16;
+        for x in d.elems.iter_mut() {
+            x.parent = if x.parent == NO_EL { e } else { x.parent + off };
+        }
+        let list = self.blocks_for(parent);
+        let tmpl = self.last_block_in(list, parent).map(|k| list[k].clone());
+        let sbase = self.blocks.iter().map(|b| b.flex.max(b.fcol)).max().unwrap_or(0) + 1;
+        let only_inline = d.blocks.len() == 1 && d.blocks[0].kind == Kind::P && d.blocks[0].el == NO_EL;
+        for b in d.blocks.iter_mut() {
+            b.el = if b.el == NO_EL { e } else { b.el + off };
+            for sp in b.spans.iter_mut() {
+                sp.el = if sp.el == NO_EL { e } else { sp.el + off };
+            }
+            if b.flex != 0 && tmpl.as_ref().is_none_or(|t| t.flex != b.flex) {
+                b.flex += sbase;
+            }
+            if b.fcol != 0 {
+                b.fcol += sbase;
+            }
+            if let Some(t) = &tmpl {
+                if b.bg.is_none() {
+                    b.bg = t.bg;
+                    b.bgk = t.bgk;
+                    b.grad = t.grad;
+                }
+                if b.color.is_none() {
+                    b.color = t.color;
+                }
+                if b.flex == 0 && b.fcol == 0 {
+                    b.shadow = t.shadow;
+                    b.outer = t.outer.clone();
+                    b.pad = t.pad;
+                    b.bw = t.bw;
+                    b.bc = t.bc;
+                    b.radius = t.radius;
+                    b.maxw = t.maxw;
+                    b.wpx = t.wpx;
+                    b.center = t.center;
+                    b.flex = t.flex;
+                    b.fcol = t.fcol;
+                    b.fmode = t.fmode;
+                    b.fgap = t.fgap;
+                    b.gcols = t.gcols;
+                    b.fw = t.fw;
+                    b.fwpx = t.fwpx;
+                    b.copy_pos(t);
+                }
+            }
+        }
+        self.adopt_canvases(&mut d);
+        let n = d.elems.len();
+        // böş elementlar (bloksiz): körinmas belgi-blok — tartibi va keyingi tarkib örni saqlansin
+        if d.blocks.is_empty() {
+            if let Some(t) = tmpl.clone().or_else(|| self.blocks.first().cloned()) {
+                for (k, x) in d.elems.iter().enumerate() {
+                    if x.parent == e {
+                        d.blocks.push(Block { kind: Kind::P, spans: Vec::new(), hidden: true, el: off + k as u16, src: String::new(), ..t.clone() });
+                    }
+                }
+            }
+        }
+        self.elems.extend(d.elems);
+        self.place(parent, before, d.blocks, only_inline);
+        off as usize..off as usize + n
+    }
+    /// Elementning HTML ko'rinişi (outer — teg bilan, aks holda — faqat içi).
+    pub fn html_of(&self, el: usize, outer: bool) -> String {
+        let e = el as u16;
+        let Some(info) = self.elems.get(el) else { return String::new() };
+        let mut out = String::new();
+        let open_tag = |k: usize, out: &mut String| {
+            let i = &self.elems[k];
+            out.push('<');
+            out.push_str(&i.tag);
+            for (n, v) in self.attr_list(k) {
+                out.push(' ');
+                out.push_str(&n);
+                out.push_str("=\"");
+                out.push_str(&esc_attr(&v));
+                out.push('"');
+            }
+            out.push('>');
+        };
+        let mut stack: Vec<usize> = Vec::new();
+        if outer {
+            open_tag(el, &mut out);
+        }
+        // ajdodlar yöli: e dan (qöşilmagan) x gaça
+        let path = |x: u16| -> Vec<usize> {
+            let mut p = Vec::new();
+            let mut c = x;
+            let mut n = 0;
+            while c != e && c != NO_EL && c != DETACHED && n < 256 {
+                p.push(c as usize);
+                c = self.elems.get(c as usize).map(|i| i.parent).unwrap_or(NO_EL);
+                n += 1;
+            }
+            p.reverse();
+            p
+        };
+        let go = |x: u16, out: &mut String, stack: &mut Vec<usize>| {
+            let p = path(x);
+            let common = stack.iter().zip(p.iter()).take_while(|(a, b)| a == b).count();
+            while stack.len() > common {
+                let k = stack.pop().unwrap_or(0);
+                out.push_str("</");
+                out.push_str(&self.elems[k].tag);
+                out.push('>');
+            }
+            for &k in &p[common..] {
+                open_tag(k, out);
+                if !VOID.contains(&self.elems[k].tag.as_str()) {
+                    stack.push(k);
+                }
+            }
+        };
+        let list = self.blocks_for(el);
+        let tag_void = VOID.contains(&info.tag.as_str());
+        let mut prev_block: Option<u16> = None;
+        for b in list.iter() {
+            let whole = wi(&self.elems, b.el, e);
+            if !whole && !b.spans.iter().any(|s| wi(&self.elems, s.el, e)) {
+                continue;
+            }
+            if whole {
+                if prev_block.is_some_and(|pb| pb == b.el) && stack.last().is_some_and(|&t| t == b.el as usize) {
+                    // bir elementning bir necha bloki (masalan, <br> bilan ajratilgan)
+                } else {
+                    go(b.el, &mut out, &mut stack);
+                }
+                prev_block = Some(b.el);
+                if b.kind == Kind::Img {
+                    if b.el != e && !self.elems.get(b.el as usize).is_some_and(|i| i.tag == "img") {
+                        out.push_str(&alloc::format!("<img src=\"{}\">", esc_attr(&b.src)));
+                    }
+                    continue;
+                }
+                if b.kind == Kind::Hr {
+                    out.push_str("<hr>");
+                    continue;
+                }
+            }
+            for sp in &b.spans {
+                if !wi(&self.elems, sp.el, e) {
+                    continue;
+                }
+                go(sp.el, &mut out, &mut stack);
+                if sp.br {
+                    out.push_str("<br>");
+                } else {
+                    out.push_str(&esc_text(&sp.text));
+                }
+            }
+        }
+        while let Some(k) = stack.pop() {
+            out.push_str("</");
+            out.push_str(&self.elems[k].tag);
+            out.push('>');
+        }
+        if outer && !tag_void {
+            out.push_str("</");
+            out.push_str(&info.tag);
+            out.push('>');
+        }
+        out
+    }
+
     /// Elementning matni (barça avlodlari bilan).
     pub fn text_of(&self, el: usize) -> String {
         let e = el as u16;
         let mut out = String::new();
-        for b in &self.blocks {
+        for b in self.blocks_for(el) {
             for s in b.spans.iter().filter(|s| self.within(s.el, e)) {
                 out.push_str(&s.text);
             }
@@ -1006,6 +1501,11 @@ impl Doc {
     /// Oddiy tanlagiç böyiça elementlar: "#id", ".klass", "teg", "teg.klass".
     pub fn query_all(&self, sel: &str) -> Vec<usize> {
         let sel = sel.trim();
+        // murakkab tanlagiçlar (kombinatorlar, atributlar, psevdo-klasslar, vergul) — to'liq moslaş
+        if sel.contains(['[', ':', '>', '+', '~', ',']) || sel.split_whitespace().count() > 1 {
+            let list = crate::css::parse_selector_list(sel);
+            return (0..self.elems.len()).filter(|&k| self.connected(k) && self.el_matches(k, &list)).collect();
+        }
         let last = sel.split_whitespace().last().unwrap_or(sel);
         let (tag, rest) = match last.find(['.', '#']) {
             Some(0) => ("", last),
@@ -1034,7 +1534,8 @@ impl Doc {
         (0..self.elems.len())
             .filter(|&k| {
                 let e = &self.elems[k];
-                (tag.is_empty() || tag == "*" || e.tag == tag.to_ascii_lowercase())
+                e.parent != DETACHED
+                    && (tag.is_empty() || tag == "*" || e.tag == tag.to_ascii_lowercase())
                     && (id.is_empty() || e.id == id)
                     && classes.iter().all(|c| e.classes.iter().any(|x| x == c))
             })
@@ -2249,7 +2750,8 @@ impl P {
         // Har bir element ro'yxatga olinadi (JS: querySelectorAll, classList, hodisalar qalqişi)
         let el = if self.doc.elems.len() < 60_000 {
             let label_for = if name == "label" { attr(tag, "for").unwrap_or_default() } else { String::new() };
-            self.doc.elems.push(ElInfo { id: id.clone(), tag: String::from(name), onclick, classes: classes.clone(), parent: self.el(), label_for, style: attr(tag, "style").unwrap_or_default(), attrs: attrs.clone(), nth: 0, after: u32::MAX, ser: self.serial + 1, after_t: u32::MAX, empty: self.next_empty });
+            let all = if attrs.is_empty() { all_attrs(tag) } else { attrs.clone() };
+            self.doc.elems.push(ElInfo { id: id.clone(), tag: String::from(name), onclick, classes: classes.clone(), parent: self.el(), label_for, style: attr(tag, "style").unwrap_or_default(), attrs: all, nth: 0, after: u32::MAX, ser: self.serial + 1, after_t: u32::MAX, empty: self.next_empty });
             (self.doc.elems.len() - 1) as u16
         } else {
             self.el()
