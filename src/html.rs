@@ -820,8 +820,14 @@ impl Doc {
         let list = self.blocks_for(parent);
         let tmpl = self.last_block_in(list, parent).map(|k| list[k].clone());
         let sbase = self.blocks.iter().map(|b| b.flex.max(b.fcol)).max().unwrap_or(0) + 1;
+        // fragment quti seriyalari hujjatdagilar bilan to'qnaşmasin
+        let qser = self.blocks.iter().flat_map(|b| b.outer.iter().map(|c| c.ser).chain(core::iter::once(b.bgk))).max().unwrap_or(0) + 1;
         let only_inline = d.blocks.len() == 1 && d.blocks[0].kind == Kind::P && d.blocks[0].el == NO_EL;
         for b in d.blocks.iter_mut() {
+            // anonim blok (bölakning ota elementga tegişli satr içi matni) ota qutisini meros oladi;
+            // yangi elementning öz bloki esa öz chegarasi/padding/radiusini saqlaydi
+            let anon = b.el == NO_EL;
+            let own = !anon && b.bgk != 0;
             b.el = if b.el == NO_EL { e } else { b.el + off };
             for sp in b.spans.iter_mut() {
                 sp.el = if sp.el == NO_EL { e } else { sp.el + off };
@@ -833,7 +839,7 @@ impl Doc {
                 b.fcol += sbase;
             }
             if let Some(t) = &tmpl {
-                if b.bg.is_none() {
+                if b.bg.is_none() && !own {
                     b.bg = t.bg;
                     b.bgk = t.bgk;
                     b.grad = t.grad;
@@ -841,7 +847,18 @@ impl Doc {
                 if b.color.is_none() {
                     b.color = t.color;
                 }
-                if b.flex == 0 && b.fcol == 0 {
+                if b.flex == 0 && b.fcol == 0 && own {
+                    // öz qutisi (fon/chegara) bor yangi element: ota zanjiri taşqi qutilarga, öz qutisi saqlanadi
+                    let soff = qser;
+                    let mut ch = t.chain();
+                    for c in b.outer.iter_mut() {
+                        c.ser += soff;
+                    }
+                    ch.append(&mut b.outer);
+                    b.outer = ch;
+                    b.bgk += soff;
+                    b.copy_pos(t);
+                } else if b.flex == 0 && b.fcol == 0 {
                     b.shadow = t.shadow;
                     b.outer = t.outer.clone();
                     b.pad = t.pad;
@@ -951,7 +968,9 @@ impl Doc {
                     continue;
                 }
                 if b.kind == Kind::Hr {
-                    out.push_str("<hr>");
+                    if !self.elems.get(b.el as usize).is_some_and(|i| i.tag == "hr") || b.el == e {
+                        out.push_str("<hr>");
+                    }
                     continue;
                 }
             }
@@ -1048,10 +1067,34 @@ impl Doc {
                         x.parent = if x.parent == NO_EL { e } else { x.parent + off };
                     }
                     let remap = |v: u16| if v == NO_EL { e } else { v + off };
+                    let qser = self.blocks.iter().flat_map(|b| b.outer.iter().map(|c| c.ser).chain(core::iter::once(b.bgk))).max().unwrap_or(0) + 1;
                     for b in d.blocks.iter_mut() {
+                        let own = b.el != NO_EL && b.bgk != 0 && b.flex == 0 && b.fcol == 0;
                         b.el = remap(b.el);
                         for sp in b.spans.iter_mut() {
                             sp.el = remap(sp.el);
+                        }
+                        if own {
+                            // yangi elementning öz qutisi (fon, chegara, radius) saqlanadi; ota zanjiri — taşqi
+                            let mut ch = tmpl.chain();
+                            for c in b.outer.iter_mut() {
+                                c.ser += qser;
+                            }
+                            ch.append(&mut b.outer);
+                            b.outer = ch;
+                            b.bgk += qser;
+                            b.flex = tmpl.flex;
+                            b.fcol = tmpl.fcol;
+                            b.fmode = tmpl.fmode;
+                            b.fgap = tmpl.fgap;
+                            b.gcols = tmpl.gcols;
+                            b.fw = tmpl.fw;
+                            b.fwpx = tmpl.fwpx;
+                            b.copy_pos(&tmpl);
+                            if b.color.is_none() {
+                                b.color = tmpl.color;
+                            }
+                            continue;
                         }
                         if b.bg.is_none() {
                             b.bg = tmpl.bg;
@@ -2797,6 +2840,17 @@ impl P {
             b.spans.push(Span { text: String::new(), link: None, bold: false, code: false, br: true, color: None, size, el: NO_EL, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
         }
     }
+    /// Bo'ş (void) element (hr, br, img) ni röyxatga oladi — stekka qöşilmaydi.
+    fn void_el(&mut self, name: &str, tag: &str) -> u16 {
+        if self.doc.elems.len() >= 60_000 {
+            return self.el();
+        }
+        let classes: Vec<String> = attr(tag, "class").unwrap_or_default().split_whitespace().map(String::from).collect();
+        let parent = self.el();
+        let id = attr(tag, "id").unwrap_or_default();
+        self.doc.elems.push(ElInfo { id, tag: String::from(name), onclick: attr(tag, "onclick"), classes, parent, label_for: String::new(), style: attr(tag, "style").unwrap_or_default(), attrs: all_attrs(tag), nth: 0, after: u32::MAX, ser: 0, after_t: u32::MAX, empty: true });
+        (self.doc.elems.len() - 1) as u16
+    }
     fn open(&mut self, name: &str, tag: &str) {
         let mut id = attr(tag, "id").unwrap_or_default();
         if id.is_empty() && name == "a" {
@@ -3648,9 +3702,16 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                 "h2" => p.start(Kind::H(2)),
                 "h3" | "h4" | "h5" | "h6" => p.start(Kind::H(3)),
                 "p" | "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "tr" | "center" | "aside" | "figure" | "body" => p.flush(),
-                "br" => p.br(),
+                "br" => {
+                    p.void_el("br", t);
+                    p.br();
+                }
                 "hr" => {
+                    let k = p.void_el("hr", t);
                     p.start(Kind::Hr);
+                    if let Some(b) = p.cur.as_mut() {
+                        b.el = k;
+                    }
                     p.flush();
                 }
                 "ul" | "menu" => {
@@ -3858,19 +3919,16 @@ fn parse_inner(src: &str, rules: &[Rule], implicit_body: bool, depth: u8) -> Doc
                             }
                         }
                         p.pic_src.clear();
-                        // :has(img) — rasm ham element sifatida (faqat :has() qoidalari bölsa)
-                        if p.doc.elems.len() < 60_000 && css::has_has(&p.rules) {
-                            let classes: Vec<String> = attr(t, "class").unwrap_or_default().split_whitespace().map(String::from).collect();
-                            let parent = p.el();
-                            p.doc.elems.push(ElInfo { id: attr(t, "id").unwrap_or_default(), tag: String::from("img"), onclick: None, classes, parent, label_for: String::new(), style: String::new(), attrs: Vec::new(), nth: 0, after: u32::MAX, ser: 0, after_t: u32::MAX, empty: false });
-                        }
+                        // rasm ham element (querySelector, :has(img), children)
+                        let img_el = p.void_el("img", t);
                         let alt = attr(t, "alt").unwrap_or_default();
                         p.flush();
                         let mut blk = p.new_block(Kind::Img);
                         blk.src = src_url;
                         blk.iw = attr(t, "width").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
                         blk.ih = attr(t, "height").and_then(|v| v.trim_end_matches("px").trim().parse().ok()).unwrap_or(0);
-                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: p.el(), button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
+                        blk.spans.push(Span { text: alt, link: p.stack.iter().rev().find_map(|o| o.link.clone()), bold: false, code: false, br: false, color: None, size: 14.0, el: img_el, button: false, underline: false, input: NO_EL, fx: 0, ls: 0.0, tsh: None, deco: 0, fams: [0; 3] });
+                        blk.el = img_el;
                         p.void_pos(&mut blk, "img", t);
                         p.doc.blocks.push(blk);
                     }

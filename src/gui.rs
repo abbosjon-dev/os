@@ -10964,7 +10964,7 @@ zamin-karta,zamin-hisob{display:block;min-width:220px}
 <p id="jami">…</p>
 <h2>Shriftlar</h2>
 <div class="qator">
-<div class="shrift"><div class="izoh">WOFF2 (Brotli) — Fraunces 600</div><div class="f1">Zamin OS — Brotli va WOFF2</div></div>
+<div class="shrift"><div class="izoh">WOFF2 (Brotli) — Fraunces 600</div><div class="f1">Zamin OS — Ölçam, Ğayrat, Şahar</div></div>
 <div class="shrift"><div class="izoh">OpenType CFF (.otf)</div><div class="f2">Kubik egri çiziqlar 0123</div></div>
 </div>
 <h2>Maxsus elementlar va Shadow DOM</h2>

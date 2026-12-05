@@ -577,6 +577,11 @@ pub fn count() -> usize {
     FONTS.lock().len()
 }
 
+/// Shriftda belgi yöq (bo'şliqlar bundan mustasno) — tizim shriftiga qaytiladi.
+fn missing(e: &Entry, ch: char) -> bool {
+    !ch.is_whitespace() && (ch as u32) > 0x7f && e.ttf.glyph_index(ch as u32) == 0
+}
+
 fn with_glyph<R>(e: &mut Entry, ch: char, px: usize, f: impl FnOnce(&GlyphBmp) -> R) -> Option<R> {
     let key = (ch as u32, px.min(400) as u16);
     if !e.cache.contains_key(&key) {
@@ -600,6 +605,10 @@ pub fn text_width(id: u16, s: &str, px: usize) -> usize {
     let Some(e) = f.get_mut((id as usize).wrapping_sub(1)) else { return 0 };
     let mut w = 0u32;
     for ch in s.chars().filter(|&c| c != '\n') {
+        if missing(e, ch) {
+            w += (super::text_width(ch.encode_utf8(&mut [0; 4]), px) * 64) as u32;
+            continue;
+        }
         w += with_glyph(e, ch, px, |g| g.adv64).unwrap_or(0);
     }
     w.div_ceil(64) as usize
@@ -621,6 +630,13 @@ pub(super) fn draw_on(fb: &Fb, id: u16, x: usize, top: usize, s: &str, c: Color,
     let base = top as i32 + asc;
     for ch in s.chars().filter(|&c| c != '\n') {
         let gx = (pen / 64) as i32;
+        if missing(e, ch) {
+            // shriftda yöq belgi (masalan, Ş, Ğ) — tizim shriftidan
+            let fc = super::face(super::Font::Ui);
+            let gl = &fc.glyphs[super::glyph_index(ch)];
+            pen += (super::draw_glyph(fb, gx.max(0) as usize, top, gl, fc, px, c) * 64) as u32;
+            continue;
+        }
         let adv = with_glyph(e, ch, px, |g| {
             for yy in 0..g.h {
                 let sy = base - g.top + yy as i32;
@@ -756,6 +772,23 @@ pub fn self_test_formats() -> Result<usize, alloc::string::String> {
     let _ = Ttf::parse(&b);
     if !register(0x5a17_0001, false, false, include_bytes!("fonts/zamin-test-cff.otf")) || !register(0x5a17_0002, true, false, include_bytes!("fonts/fraunces-600.woff2")) {
         return Err("@font-face röyxati: OTF/WOFF2".into());
+    }
+    n += 1;
+    // shriftda yöq belgilar (Fraunces qism-töplamida Ş, Ğ yöq) — tizim shriftidan, "?" emas
+    let (id, _) = find(0x5a17_0002, true, false);
+    let fr = Ttf::parse(include_bytes!("fonts/fraunces-600.woff2")).ok_or("Fraunces")?;
+    if fr.glyph_index('Ş' as u32) != 0 || fr.glyph_index('A' as u32) == 0 {
+        return Err("Fraunces qism-töplami kutilganday emas".into());
+    }
+    for ch in ["Ş", "Ğ", "ş"] {
+        let (w, sys, q) = (text_width(id, ch, 30), super::text_width(ch, 30), text_width(id, "?", 30));
+        if w != sys || w == q && sys != q {
+            return Err(format!("zaxira shrift: {} eni {} (tizim {}, ? {})", ch, w, sys, q));
+        }
+    }
+    let mix = text_width(id, "AŞA", 30);
+    if mix != text_width(id, "AA", 30) + super::text_width("Ş", 30) {
+        return Err(format!("aralaş qator eni {}", mix));
     }
     n += 1;
     Ok(n)

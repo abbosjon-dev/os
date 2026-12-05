@@ -257,6 +257,11 @@ Veb dvigatelining oxirgi bo'shliqlari to'ldirildi (0.0.44):
   `paused`, `ended`, `volume`, `videoWidth/Height`, `canPlayType`; hodisalar `loadedmetadata`, `play`,
   `pause`, `timeupdate`, `seeked`, `ended`. Qo'llanmagan format — poster va izoh.
 - Yuklanishda self-testlar: `[ok] Veb komponentlar`, `[ok] Shrift formatlari`, `[ok] Video`.
+- Keyingi tuzatishlar: shadow ildizidagi `<style>` endi elementning o'z qutisini (chegara, radius,
+  padding) saqlaydi — `innerHTML`/`insertHTML` bilan qo'shilgan bloklar ota qutisi bilan almashtirilmaydi;
+  bo'sh (void) elementlar `hr`, `br`, `img` endi haqiqiy DOM elementi (`querySelectorAll('hr')`, `children`);
+  `@font-face` shriftida yo'q belgi (masalan, Fraunces qism-to'plamida `Ş`, `Ğ`) `?` o'rniga tizim
+  shriftidan chiziladi.
 
 ### Brauzer: CSS3 — transform, animation, transition, flex-wrap (`zamin://css3`)
 

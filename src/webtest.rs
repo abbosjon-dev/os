@@ -354,7 +354,9 @@ pub fn self_test_components() -> Result<usize, String> {
             "document.querySelector('u-c b').textContent + !!document.querySelector('u-c').shadowRoot", "Alitrue"),
         // shadow root ga template nusxasini appendChild (slot bilan)
         ("const t = document.getElementById('t'); class TC extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).appendChild(t.content.cloneNode(true)); this.shadowRoot.append(document.createElement('hr')); } } customElements.define('t-c', TC); document.body.insertAdjacentHTML('beforeend', '<t-c>q</t-c>');",
-            "document.querySelector('t-c b').textContent + document.querySelector('t-c').innerHTML.includes('<hr') + document.querySelector('t-c').shadowRoot.innerHTML.includes('<hr')", "Xtruetrue"),
+            "document.querySelector('t-c b').textContent + document.querySelector('t-c').innerHTML.includes('<hr') + document.querySelector('t-c').shadowRoot.innerHTML.includes('<hr') + document.querySelectorAll('t-c hr').length", "Xtruetrue1"),
+        // bo'ş (void) elementlar ham DOM elementi: hr, br, img
+        ("document.body.insertAdjacentHTML('beforeend', '<div id=\"z\"><hr><p>x</p><br><img src=\"a.png\"></div>');", "document.querySelectorAll('#z hr').length + ':' + document.querySelectorAll('hr').length + ':' + document.querySelectorAll('#z img').length + ':' + document.querySelectorAll('#z p').length + ':' + document.getElementById('z').children.length + ':' + document.getElementById('z').innerHTML", "1:1:1:1:4:<hr><p>x</p><img src=\"a.png\">"),
         // tahlilda böş qolgan element: textContent satr içida, töğri joyda paydo bölsin
         ("const es = document.getElementById('es'); es.textContent = 'x'; es.textContent += 'y';", "document.getElementById('pp').textContent + '|' + document.getElementById('pq').textContent + '|' + es.textContent", "A: xy|Z|xy"),
         // bir qatordagi bir neçta xost (template + slot) va böş elementga innerHTML
